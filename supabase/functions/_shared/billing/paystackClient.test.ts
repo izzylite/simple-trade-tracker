@@ -5,6 +5,7 @@ import {
 import {
   chargeAuthorization,
   initializeTransaction,
+  verifyTransaction,
 } from './paystackClient.ts';
 
 function fakeFetch(body: unknown, status = 200): typeof fetch {
@@ -103,4 +104,75 @@ Deno.test('chargeAuthorization maps a successful charge', async () => {
   });
   assertEquals(result.success, true);
   assertEquals(result.authorization?.reusable, true);
+});
+
+Deno.test('verifyTransaction encodes reference and maps successful charge', async () => {
+  Deno.env.set('PAYSTACK_SECRET_KEY', 'sk_test_dummy');
+  let capturedUrl = '';
+  let capturedMethod = '';
+  const fakeFetchWithCapture = ((url: string, init?: RequestInit) => {
+    capturedUrl = url;
+    capturedMethod = init?.method ?? 'GET';
+    return Promise.resolve(
+      new Response(JSON.stringify({
+        status: true,
+        message: 'Verification successful',
+        data: {
+          status: 'success',
+          reference: 'ref with spaces/slash',
+          gateway_response: 'Approved',
+          id: 77,
+        },
+      }), { status: 200 }),
+    );
+  }) as typeof fetch;
+
+  const result = await verifyTransaction('ref with spaces/slash', fakeFetchWithCapture);
+
+  assertEquals(
+    capturedUrl,
+    'https://api.paystack.co/transaction/verify/ref%20with%20spaces%2Fslash',
+  );
+  assertEquals(capturedMethod, 'GET');
+  assertEquals(result.success, true);
+  assertEquals(result.paystackId, 77);
+});
+
+Deno.test('verifyTransaction maps abandoned transaction to success=false', async () => {
+  Deno.env.set('PAYSTACK_SECRET_KEY', 'sk_test_dummy');
+  const result = await verifyTransaction('rnw_u1_2026-08-07_b0', fakeFetch({
+    status: true,
+    message: 'Verification successful',
+    data: {
+      status: 'abandoned',
+      reference: 'rnw_u1_2026-08-07_b0',
+      gateway_response: 'User abandoned transaction',
+      id: 99,
+    },
+  }));
+  assertEquals(result.success, false);
+  assertEquals(result.paystackId, 99);
+});
+
+Deno.test('chargeAuthorization rejects on non-JSON response', async () => {
+  Deno.env.set('PAYSTACK_SECRET_KEY', 'sk_test_dummy');
+  const fakeHtmlFetch = (() =>
+    Promise.resolve(
+      new Response('<html>gateway error</html>', { status: 502 }),
+    )) as typeof fetch;
+
+  await assertRejects(
+    () =>
+      chargeAuthorization({
+        authorizationCode: 'AUTH_x',
+        email: 'a@b.c',
+        amountCents: 1900,
+        currency: 'USD',
+        reference: 'test_ref',
+        metadata: META,
+        fetchFn: fakeHtmlFetch,
+      }),
+    Error,
+    'non-JSON',
+  );
 });
