@@ -15,7 +15,7 @@ const PricingPage: React.FC = () => {
   const [ctaError, setCtaError] = useState<string | null>(null);
   const navigate = useNavigate();
   const { user } = useAuth();
-  const { tier: currentTier, billingCycle, isPaid } = useSubscription();
+  const { tier: currentTier, billingCycle, isPaid, loaded } = useSubscription();
   const [changeTarget, setChangeTarget] = useState<{
     tier: Tier;
     cycle: BillingCycle;
@@ -65,7 +65,7 @@ const PricingPage: React.FC = () => {
   // After they sign in and land back on /pricing, pop the intent and open
   // checkout automatically.
   useEffect(() => {
-    if (!user) return;
+    if (!user || !loaded) return;
     const pendingRaw = sessionStorage.getItem('pendingCheckout');
     if (!pendingRaw) return;
     try {
@@ -77,7 +77,7 @@ const PricingPage: React.FC = () => {
       sessionStorage.removeItem('pendingCheckout');
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [user]);
+  }, [user, loaded]);
 
   return (
     <Box sx={{ minHeight: '100vh', bgcolor: 'custom.pageBackground', py: { xs: 6, md: 10 } }}>

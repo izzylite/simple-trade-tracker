@@ -64,9 +64,7 @@ export const ChangePlanDialog: React.FC<ChangePlanDialogProps> = ({
         | 'reverted'
         | undefined;
       if (invokeError || !applied) {
-        let errorMessage =
-          (data?.error as string | undefined) ??
-          'Could not change plan. Please try again.';
+        let errorMessage = 'Could not change plan. Please try again.';
         try {
           const ctx = (invokeError as { context?: Response } | null)?.context;
           if (ctx && typeof ctx.json === 'function') {
