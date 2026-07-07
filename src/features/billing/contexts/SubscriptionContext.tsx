@@ -5,7 +5,7 @@
  * tier-gated component (was: useSubscription hook re-running on each
  * mount → 4+ round-trips per session). One read at provider mount,
  * then a Supabase realtime channel filtered by `user_id` keeps the
- * row fresh — so a Paddle webhook upsert (e.g. upgrade from Checkout)
+ * row fresh — so a Paystack webhook upsert (e.g. activation after Checkout)
  * is reflected in the UI without a reload.
  *
  * The exposed shape is a SUPERSET of the prior `useSubscription()`
@@ -113,7 +113,7 @@ export const SubscriptionProvider: React.FC<{ children: React.ReactNode }> = ({
     };
   }, [user, refreshTick, refresh]);
 
-  // Realtime channel — Paddle webhook upserts the row → Postgres CDC →
+  // Realtime channel — Paystack webhook upserts the row → Postgres CDC →
   // here → setRefreshTick → effect above refetches authoritative row.
   // (We refetch rather than splice the payload because computing isPaid
   // requires evaluating the grace window against `now`, and `data` may
