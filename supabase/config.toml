@@ -12,6 +12,11 @@
 [functions.paystack-webhook]
 verify_jwt = false
 
+# Called by pg_cron with the x-renew-secret shared secret — no JWT.
+# Must stay verify_jwt=false or every cron invocation 401s at the gateway.
+[functions.paystack-renew]
+verify_jwt = false
+
 # Called by the trades -> notify_trade_changes() DB webhook (no JWT); authenticates
 # via the X-Trade-Webhook-Secret shared secret instead. Must stay verify_jwt=false
 # or the gateway 401s every trigger fire (deploys reset this to true otherwise).
