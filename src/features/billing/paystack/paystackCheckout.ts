@@ -15,6 +15,9 @@ export interface CheckoutResult {
  * subscription row flips only when our webhook lands. Callers show an
  * "activating…" state and let SubscriptionContext's realtime channel
  * deliver the actual tier change; never assume it already happened.
+ *
+ * @throws {Error} if checkout cannot start or the popup library fails to load/open;
+ * resolves only for user-completed or user-cancelled popups.
  */
 export async function startPaystackCheckout(args: {
   tier: Tier;
@@ -29,9 +32,14 @@ export async function startPaystackCheckout(args: {
   const accessCode: string | undefined = data?.data?.access_code;
   const reference: string | undefined = data?.data?.reference;
   if (error || !accessCode) {
-    throw new Error(
-      (data?.error as string | undefined) ?? 'Could not start checkout',
-    );
+    // supabase-js wraps non-2xx into a FunctionsHttpError. The body usually
+    // contains { success:false, error:"..." } from our errorResponse helper.
+    let errorMessage = 'Could not start checkout';
+    try {
+      const ctx = (error as { context?: { error?: string } }).context;
+      if (ctx?.error) errorMessage = ctx.error;
+    } catch { /* fall through */ }
+    throw new Error(errorMessage);
   }
 
   const { default: PaystackPop } = await import('@paystack/inline-js');
