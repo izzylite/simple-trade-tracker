@@ -7,7 +7,9 @@
 # here so future redeploys via the CLI / dashboard don't silently re-enable
 # JWT verification and break billing webhooks in prod.
 
-[functions.paddle-webhook]
+# Paystack calls this with x-paystack-signature (HMAC-SHA512) — no JWT.
+# Must stay verify_jwt=false or the gateway 401s every webhook delivery.
+[functions.paystack-webhook]
 verify_jwt = false
 
 # Called by the trades -> notify_trade_changes() DB webhook (no JWT); authenticates
