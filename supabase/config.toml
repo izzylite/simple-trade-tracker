@@ -2,13 +2,13 @@
 #
 # Functions not listed here use the default (verify_jwt = true).
 #
-# Paddle calls our webhook without an auth header (signed via Paddle-Signature
-# instead), so JWT verification must be disabled for that function. Lock it
-# here so future redeploys via the CLI / dashboard don't silently re-enable
-# JWT verification and break billing webhooks in prod.
-
-# Paystack calls this with x-paystack-signature (HMAC-SHA512) — no JWT.
-# Must stay verify_jwt=false or the gateway 401s every webhook delivery.
+# Paystack calls our webhook without a user JWT — it authenticates the
+# request itself via the x-paystack-signature header (HMAC-SHA512 of the raw
+# request body, verified in supabase/functions/_shared/billing/signature.ts).
+# JWT verification must stay disabled for this function. Lock it here so
+# future redeploys via the CLI / dashboard don't silently re-enable JWT
+# verification and 401 every webhook delivery (charge.success, etc.) before
+# the function body even runs.
 [functions.paystack-webhook]
 verify_jwt = false
 

@@ -57,7 +57,12 @@ Deno.serve(async (req) => {
   const data = event.data ?? {};
   const meta = data.metadata ?? {};
   const reference: string | undefined = data.reference;
-  if (!reference) return errorResponse('Missing reference', 400);
+  if (!reference) {
+    // Defense-in-depth: a signature-valid event with an unexpected shape
+    // must never 4xx (that would trigger a Paystack retry storm we can't act on).
+    log('charge.success without a reference — ignored', 'warn');
+    return successResponse({ applied: false }, 'Missing reference');
+  }
   if (!meta.user_id || !meta.kind) {
     // A charge we didn't initiate (e.g. dashboard test) — nothing to apply.
     log('charge.success without our metadata — ignored', 'warn', { reference });
@@ -66,43 +71,65 @@ Deno.serve(async (req) => {
 
   const service = createServiceClient();
 
-  // Idempotency gate: unique(reference) — first writer wins. Duplicate
-  // deliveries (Paystack retries) and cron-recorded charges no-op here.
-  const { data: inserted, error: ledgerErr } = await service
+  // Duplicate gate is a READ, not a write. Ledgering (below) happens LAST,
+  // after side effects succeed — see the write site for why ordering matters.
+  const { data: existingCharge, error: readErr } = await service
     .from('billing_charges')
-    .upsert(
-      {
-        user_id: meta.user_id,
-        reference,
-        kind: meta.kind,
-        tier: meta.tier ?? 'free',
-        billing_cycle: meta.cycle ?? null,
-        amount: data.amount ?? 0,
-        currency: data.currency ?? 'USD',
-        status: 'success',
-        gateway_response: data.gateway_response ?? null,
-        paystack_id: data.id ?? null,
-      },
-      { onConflict: 'reference', ignoreDuplicates: true },
-    )
     .select('id')
+    .eq('reference', reference)
     .maybeSingle();
-  if (ledgerErr) {
-    log('Ledger insert failed', 'error', ledgerErr);
-    return errorResponse('Ledger write failed', 500);
+  if (readErr) {
+    log('Ledger lookup failed', 'error', readErr);
+    return errorResponse('Ledger lookup failed', 500);
   }
-  if (!inserted) {
+  if (existingCharge) {
     return successResponse({ applied: false }, 'Duplicate reference');
   }
 
   if (meta.kind === 'initial') {
     const result = await applyInitial(service, data, meta);
-    if (!result.ok) return errorResponse(result.reason ?? 'activation failed', 500);
+    if (!result.ok) {
+      // Real DB-write failure: return 500 WITHOUT ledgering, so the Paystack
+      // retry re-enters this handler, re-reads "no row", and re-runs
+      // activation. Do not leak DB error detail to the public endpoint.
+      log('Activation failed', 'error', { reason: result.reason, reference });
+      return errorResponse('activation failed', 500);
+    }
+    // result.ok===true also covers non-activating anomaly branches (invalid
+    // metadata, amount mismatch, stale event) — those fall through to
+    // ledgering below intentionally, so we don't retry-storm on our own bugs.
   } else if (meta.kind === 'card_update') {
     await applyCardUpdate(service, data, meta.user_id);
   }
   // kind renewal / upgrade_proration: paystack-renew / paystack-change-tier
-  // already applied state synchronously; the ledger row above reconciles.
+  // already applied state synchronously; the ledger row below reconciles
+  // (cron may have already inserted this reference — ignoreDuplicates absorbs it).
+
+  // Ledger write is LAST. Side effects above are idempotent re-runs (same
+  // values on retry; applyInitial's subscriptions upsert is safe to repeat —
+  // the stale-guard uses strict `<`, so an equal paid_at re-applies
+  // harmlessly), so it's safe for this insert to be the last thing that can
+  // fail. If it errors, log and still return 200: state is already applied,
+  // and a Paystack retry would re-select (no row), re-apply harmlessly, and
+  // re-attempt this same write.
+  const { error: ledgerErr } = await service.from('billing_charges').upsert(
+    {
+      user_id: meta.user_id,
+      reference,
+      kind: meta.kind,
+      tier: meta.tier ?? 'free',
+      billing_cycle: meta.cycle ?? null,
+      amount: data.amount ?? 0,
+      currency: data.currency ?? 'USD',
+      status: 'success',
+      gateway_response: data.gateway_response ?? null,
+      paystack_id: data.id ?? null,
+    },
+    { onConflict: 'reference', ignoreDuplicates: true },
+  );
+  if (ledgerErr) {
+    log('Ledger insert failed (side effects already applied)', 'error', ledgerErr);
+  }
 
   return successResponse({ applied: true, kind: meta.kind });
 });
