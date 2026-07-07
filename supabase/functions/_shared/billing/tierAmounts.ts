@@ -5,7 +5,7 @@ export type BillingCycle = 'monthly' | 'annual';
  * SINGLE SOURCE OF TRUTH for charge amounts (smallest currency unit — USD
  * cents). The display prices in src/features/billing/pricing/tierData.ts
  * must equal these /100; enforced by the Jest drift test
- * src/features/billing/pricing/__tests__/tierAmounts.drift.test.ts
+ * src/features/billing/pricing/__tests__/tierData.amounts.test.ts
  * (values duplicated intentionally — edge fns can't import from src/).
  */
 export const TIER_AMOUNTS_CENTS: Record<PaidTier, Record<BillingCycle, number>> = {

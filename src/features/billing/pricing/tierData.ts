@@ -75,12 +75,13 @@ export const TIERS: TierDefinition[] = [
 ];
 
 /**
- * Resolve the Paddle price id for a given tier + cycle from env vars.
- * Returns null for `free` (no checkout) or if env var is unset.
+ * Display-price → cents helper. The authoritative charge amounts live
+ * server-side in supabase/functions/_shared/billing/tierAmounts.ts; the
+ * drift test in __tests__/tierData.amounts.test.ts keeps them in sync.
  */
-export function resolvePaddlePriceId(tier: Tier, cycle: BillingCycle): string | null {
-  if (tier === 'free') return null;
-  const key = `REACT_APP_PADDLE_PRICE_${tier.toUpperCase()}_${cycle.toUpperCase()}`;
-  const value = process.env[key];
-  return value && value.length > 0 ? value : null;
+export function amountCents(tier: Tier, cycle: BillingCycle): number {
+  if (tier === 'free') return 0;
+  const def = TIERS.find((t) => t.id === tier);
+  if (!def) return 0;
+  return (cycle === 'monthly' ? def.monthlyPrice : def.annualPriceTotal) * 100;
 }
