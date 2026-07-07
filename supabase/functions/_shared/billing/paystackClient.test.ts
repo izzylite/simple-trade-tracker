@@ -63,14 +63,14 @@ Deno.test('chargeAuthorization maps a declined charge to success=false', async (
     email: 'a@b.c',
     amountCents: 1900,
     currency: 'USD',
-    reference: 'rnw_u1_2026-08-07_a0',
+    reference: 'rnw-u1-2026-08-07-a0',
     metadata: { ...META, kind: 'renewal' },
     fetchFn: fakeFetch({
       status: true,
       message: 'Charge attempted',
       data: {
         status: 'failed',
-        reference: 'rnw_u1_2026-08-07_a0',
+        reference: 'rnw-u1-2026-08-07-a0',
         gateway_response: 'Insufficient Funds',
         id: 42,
       },
@@ -79,6 +79,7 @@ Deno.test('chargeAuthorization maps a declined charge to success=false', async (
   assertEquals(result.success, false);
   assertEquals(result.gatewayResponse, 'Insufficient Funds');
   assertEquals(result.paystackId, 42);
+  assertEquals(result.amountCents, null);
 });
 
 Deno.test('chargeAuthorization maps a successful charge', async () => {
@@ -88,22 +89,24 @@ Deno.test('chargeAuthorization maps a successful charge', async () => {
     email: 'a@b.c',
     amountCents: 2900,
     currency: 'USD',
-    reference: 'rnw_u1_2026-08-07_a0',
+    reference: 'rnw-u1-2026-08-07-a0',
     metadata: { ...META, kind: 'renewal' },
     fetchFn: fakeFetch({
       status: true,
       message: 'Charge attempted',
       data: {
         status: 'success',
-        reference: 'rnw_u1_2026-08-07_a0',
+        reference: 'rnw-u1-2026-08-07-a0',
         gateway_response: 'Approved',
         id: 43,
+        amount: 2900,
         authorization: { authorization_code: 'AUTH_x', reusable: true },
       },
     }),
   });
   assertEquals(result.success, true);
   assertEquals(result.authorization?.reusable, true);
+  assertEquals(result.amountCents, 2900);
 });
 
 Deno.test('verifyTransaction encodes reference and maps successful charge', async () => {
@@ -140,12 +143,12 @@ Deno.test('verifyTransaction encodes reference and maps successful charge', asyn
 
 Deno.test('verifyTransaction maps abandoned transaction to success=false', async () => {
   Deno.env.set('PAYSTACK_SECRET_KEY', 'sk_test_dummy');
-  const result = await verifyTransaction('rnw_u1_2026-08-07_b0', fakeFetch({
+  const result = await verifyTransaction('rnw-u1-2026-08-07-b0', fakeFetch({
     status: true,
     message: 'Verification successful',
     data: {
       status: 'abandoned',
-      reference: 'rnw_u1_2026-08-07_b0',
+      reference: 'rnw-u1-2026-08-07-b0',
       gateway_response: 'User abandoned transaction',
       id: 99,
     },

@@ -77,7 +77,18 @@ Deno.serve(async (req) => {
 
   let renewed = 0;
   let failed = 0;
-  for (const row of (due ?? []) as SubRow[]) {
+  let deferred = 0;
+  const rows = (due ?? []) as SubRow[];
+  const batchStartedMs = Date.now();
+  for (let i = 0; i < rows.length; i++) {
+    if (Date.now() - batchStartedMs > 100_000) {
+      deferred = rows.length - i;
+      log('Wall-clock guard: deferring remaining renewals to next run', 'warn', {
+        remaining: deferred,
+      });
+      break;
+    }
+    const row = rows[i];
     try {
       const ok = await renewOne(service, row);
       if (ok) renewed++;
@@ -91,7 +102,7 @@ Deno.serve(async (req) => {
     }
   }
 
-  return successResponse({ processed: (due ?? []).length, renewed, failed });
+  return successResponse({ processed: rows.length, renewed, failed, deferred });
 });
 
 async function renewOne(service: ServiceClient, sub: SubRow): Promise<boolean> {
@@ -121,8 +132,10 @@ async function renewOne(service: ServiceClient, sub: SubRow): Promise<boolean> {
   // Deterministic per-attempt reference: same attempt re-run (lease expiry
   // after a crash) reuses the reference; Paystack rejects the duplicate and
   // verifyTransaction recovers the true outcome instead of double-charging.
+  // Dash-separated: Paystack's documented reference alphabet is alphanumeric
+  // plus `-`, `.`, `=` — underscores are not documented as allowed.
   const reference =
-    `rnw_${sub.user_id}_${periodEndDate}_a${sub.failed_charge_count}`;
+    `rnw-${sub.user_id}-${periodEndDate}-a${sub.failed_charge_count}`;
 
   let charge = await chargeAuthorization({
     authorizationCode: sub.paystack_authorization_code,
@@ -134,9 +147,26 @@ async function renewOne(service: ServiceClient, sub: SubRow): Promise<boolean> {
   });
   if (!charge.success && /duplicate/i.test(charge.gatewayResponse ?? '')) {
     charge = await verifyTransaction(reference);
+    // Recovery-only entitlement guard: the duplicate reference means a prior
+    // attempt already ran under this exact (tier, cycle, amount) triple, but
+    // if the pending_change was edited between attempts we must not grant
+    // entitlement for a different amount than the one that was actually
+    // charged. Fail safe on missing verify data too.
+    if (
+      charge.success &&
+      (charge.amountCents === null || charge.amountCents !== amountCents)
+    ) {
+      log('CRITICAL: verified charge amount mismatch — refusing to apply', 'error', {
+        userId: sub.user_id,
+        reference,
+        verified: charge.amountCents,
+        expected: amountCents,
+      });
+      charge = { ...charge, success: false };
+    }
   }
 
-  await service.from('billing_charges').upsert(
+  const { error: ledgerErr } = await service.from('billing_charges').upsert(
     {
       user_id: sub.user_id,
       reference: charge.reference ?? reference,
@@ -151,6 +181,12 @@ async function renewOne(service: ServiceClient, sub: SubRow): Promise<boolean> {
     },
     { onConflict: 'reference', ignoreDuplicates: true },
   );
+  if (ledgerErr) {
+    log('Ledger write failed for renewal charge', 'error', {
+      reference,
+      error: ledgerErr.message,
+    });
+  }
 
   if (charge.success) {
     await applySuccess(service, sub, tier, cycle, charge);

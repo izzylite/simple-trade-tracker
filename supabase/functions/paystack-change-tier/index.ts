@@ -111,8 +111,10 @@ Deno.serve(async (req) => {
 
   if (delta > 0) {
     // Time-scoped reference: retries after a decline mint a new reference.
+    // Dash-separated: Paystack's documented reference alphabet is alphanumeric
+    // plus `-`, `.`, `=` — underscores are not documented as allowed.
     const reference =
-      `upg_${authed.user.id}_${targetTier}_${targetCycle}_${Date.now()}`;
+      `upg-${authed.user.id}-${targetTier}-${targetCycle}-${Date.now()}`;
     const charge = await chargeAuthorization({
       authorizationCode: sub.paystack_authorization_code,
       email: sub.billing_email,

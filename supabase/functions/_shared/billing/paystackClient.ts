@@ -25,6 +25,7 @@ export interface ChargeResult {
   gatewayResponse: string | null;
   paystackId: number | null;
   authorization: Record<string, unknown> | null;
+  amountCents: number | null;
 }
 
 function secretKey(): string {
@@ -89,6 +90,7 @@ function toChargeResult(env: PaystackEnvelope<any>, fallbackRef: string | null):
     gatewayResponse: d.gateway_response ?? env.message ?? null,
     paystackId: d.id ?? null,
     authorization: d.authorization ?? null,
+    amountCents: d.amount ?? null,
   };
 }
 
