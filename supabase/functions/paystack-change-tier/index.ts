@@ -66,10 +66,14 @@ Deno.serve(async (req) => {
 
   // Selecting the current plan reverts any scheduled change.
   if (targetTier === sub.tier && targetCycle === currentCycle) {
-    await service
+    const { error } = await service
       .from('subscriptions')
       .update({ pending_change: null })
       .eq('user_id', authed.user.id);
+    if (error) {
+      log('Could not revert pending subscription change', 'error', error);
+      return errorResponse('Could not update subscription', 500);
+    }
     return successResponse({ applied: 'reverted' });
   }
 
@@ -79,10 +83,14 @@ Deno.serve(async (req) => {
 
   if (!immediateUpgrade) {
     // Downgrades and any billing-cycle change apply at period end.
-    await service
+    const { error } = await service
       .from('subscriptions')
       .update({ pending_change: { tier: targetTier, cycle: targetCycle } })
       .eq('user_id', authed.user.id);
+    if (error) {
+      log('Could not schedule subscription change', 'error', error);
+      return errorResponse('Could not update subscription', 500);
+    }
     return successResponse({
       applied: 'scheduled',
       effective_at: sub.current_period_end,
@@ -118,7 +126,7 @@ Deno.serve(async (req) => {
         kind: 'upgrade_proration',
       },
     });
-    await service.from('billing_charges').upsert(
+    const { error: ledgerErr } = await service.from('billing_charges').upsert(
       {
         user_id: authed.user.id,
         reference: charge.reference ?? reference,
@@ -133,6 +141,12 @@ Deno.serve(async (req) => {
       },
       { onConflict: 'reference', ignoreDuplicates: true },
     );
+    if (ledgerErr) {
+      log('Ledger write failed for upgrade charge', 'error', {
+        reference,
+        error: ledgerErr.message,
+      });
+    }
     if (!charge.success) {
       log('Upgrade proration charge declined', 'warn', {
         userId: authed.user.id,
