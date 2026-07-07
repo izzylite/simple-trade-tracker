@@ -1,50 +1,63 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Box, Container, Typography, ToggleButton, ToggleButtonGroup, Grid, Button, Snackbar, Alert } from '@mui/material';
 import { useNavigate } from 'react-router-dom';
-import { TIERS, type BillingCycle, type Tier, resolvePaddlePriceId } from 'features/billing/pricing/tierData';
+import { TIERS, type BillingCycle, type Tier } from 'features/billing/pricing/tierData';
 import { TierCard } from 'features/billing/pricing/TierCard';
 import { ComparisonTable } from 'features/billing/pricing/ComparisonTable';
 import { PricingFAQ } from 'features/billing/pricing/PricingFAQ';
 import { useAuth } from 'contexts/SupabaseAuthContext';
-import { usePaddle } from 'features/billing/paddle/usePaddle';
+import { startPaystackCheckout } from 'features/billing/paystack/paystackCheckout';
+import { useSubscription } from 'features/billing/contexts/SubscriptionContext';
+import ChangePlanDialog from 'features/billing/components/ChangePlanDialog';
 
 const PricingPage: React.FC = () => {
   const [cycle, setCycle] = useState<BillingCycle>('monthly');
   const [ctaError, setCtaError] = useState<string | null>(null);
   const navigate = useNavigate();
   const { user } = useAuth();
-  const paddle = usePaddle();
+  const { tier: currentTier, billingCycle, isPaid } = useSubscription();
+  const [changeTarget, setChangeTarget] = useState<{
+    tier: Tier;
+    cycle: BillingCycle;
+  } | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  // Guards against double-submission from rapid/duplicate CTA clicks while a
+  // startPaystackCheckout call is already in flight (checkout popup init is
+  // async and TierCard's button has no built-in disabled/loading prop to
+  // wire a visual guard through, so this is enforced at the handler level).
+  const ctaBusyRef = useRef(false);
 
-  const handleCta = (tierId: Tier, ctaCycle: BillingCycle = cycle) => {
+  const handleCta = async (tierId: Tier, ctaCycle: BillingCycle = cycle) => {
     if (tierId === 'free') {
       navigate('/');
       return;
     }
     if (!user) {
       // Sign-up first; pricing CTA stores intent and redirects.
-      sessionStorage.setItem('pendingCheckout', JSON.stringify({ tier: tierId, cycle: ctaCycle }));
+      sessionStorage.setItem(
+        'pendingCheckout',
+        JSON.stringify({ tier: tierId, cycle: ctaCycle }),
+      );
       navigate('/?intent=signup');
       return;
     }
-    if (!paddle) {
-      console.error('Paddle not initialized');
+    if (isPaid) {
+      // Card already on file — plan changes go through paystack-change-tier.
+      setChangeTarget({ tier: tierId, cycle: ctaCycle });
+      return;
+    }
+    if (ctaBusyRef.current) return;
+    ctaBusyRef.current = true;
+    try {
+      const result = await startPaystackCheckout({ tier: tierId, cycle: ctaCycle });
+      if (result.status === 'success') {
+        navigate('/account/billing?status=success');
+      }
+    } catch {
       setCtaError('Checkout is unavailable right now. Please try again in a moment.');
-      return;
+    } finally {
+      ctaBusyRef.current = false;
     }
-    const priceId = resolvePaddlePriceId(tierId, ctaCycle);
-    if (!priceId) {
-      console.error('Missing Paddle price id for', tierId, ctaCycle);
-      setCtaError(`The ${tierId} plan is not configured yet. Please contact support.`);
-      return;
-    }
-    paddle.Checkout.open({
-      items: [{ priceId, quantity: 1 }],
-      customer: user.email ? { email: user.email } : undefined,
-      customData: { user_id: user.id },
-      settings: {
-        successUrl: `${window.location.origin}/account/billing?status=success`,
-      },
-    });
   };
 
   // Pending-checkout flow: a user clicked Subscribe while logged out → we
@@ -52,7 +65,7 @@ const PricingPage: React.FC = () => {
   // After they sign in and land back on /pricing, pop the intent and open
   // checkout automatically.
   useEffect(() => {
-    if (!user || !paddle) return;
+    if (!user) return;
     const pendingRaw = sessionStorage.getItem('pendingCheckout');
     if (!pendingRaw) return;
     try {
@@ -64,7 +77,7 @@ const PricingPage: React.FC = () => {
       sessionStorage.removeItem('pendingCheckout');
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [user, paddle]);
+  }, [user]);
 
   return (
     <Box sx={{ minHeight: '100vh', bgcolor: 'custom.pageBackground', py: { xs: 6, md: 10 } }}>
@@ -95,7 +108,15 @@ const PricingPage: React.FC = () => {
               <TierCard
                 tier={tier}
                 cycle={cycle}
-                ctaLabel={tier.id === 'free' ? 'Start free' : 'Subscribe'}
+                ctaLabel={
+                  tier.id === currentTier
+                    ? 'Current plan'
+                    : tier.id === 'free'
+                      ? 'Start free'
+                      : isPaid
+                        ? 'Choose plan'
+                        : 'Subscribe'
+                }
                 onCta={() => handleCta(tier.id)}
               />
             </Grid>
@@ -115,6 +136,26 @@ const PricingPage: React.FC = () => {
           </Typography>
         </Box>
       </Container>
+      {changeTarget && (
+        <ChangePlanDialog
+          open
+          onClose={() => setChangeTarget(null)}
+          current={{
+            tier: currentTier,
+            cycle: (billingCycle as BillingCycle) ?? 'monthly',
+          }}
+          target={changeTarget}
+          onChanged={(applied) =>
+            setNotice(
+              applied === 'upgraded'
+                ? 'Plan upgraded. The prorated difference was charged to your card.'
+                : applied === 'scheduled'
+                  ? 'Change scheduled for your next renewal date.'
+                  : 'Scheduled change reverted.',
+            )
+          }
+        />
+      )}
       <Snackbar
         open={!!ctaError}
         autoHideDuration={6000}
@@ -123,6 +164,16 @@ const PricingPage: React.FC = () => {
       >
         <Alert severity="warning" onClose={() => setCtaError(null)} variant="filled">
           {ctaError}
+        </Alert>
+      </Snackbar>
+      <Snackbar
+        open={!!notice}
+        autoHideDuration={6000}
+        onClose={() => setNotice(null)}
+        anchorOrigin={{ vertical: 'bottom', horizontal: 'center' }}
+      >
+        <Alert severity="success" onClose={() => setNotice(null)} variant="filled">
+          {notice}
         </Alert>
       </Snackbar>
     </Box>
