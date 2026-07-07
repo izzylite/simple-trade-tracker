@@ -8,6 +8,7 @@ import {
 import { verifyPaystackSignature } from '../_shared/billing/signature.ts';
 import {
   amountFor,
+  billingCurrency,
   isBillingCycle,
   isPaidTier,
 } from '../_shared/billing/tierAmounts.ts';
@@ -149,10 +150,11 @@ async function applyInitial(
 
   // Amount defense: what was paid must match the current price sheet.
   const expected = amountFor(tier, cycle);
-  if (data.amount !== expected) {
+  if (data.amount !== expected || data.currency !== billingCurrency()) {
     log('initial charge amount mismatch — NOT activating', 'error', {
       paid: data.amount,
       expected,
+      currency: data.currency,
       userId: meta.user_id,
     });
     return { ok: true }; // ledger row records the anomaly for manual review

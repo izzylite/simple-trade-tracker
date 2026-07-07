@@ -7,17 +7,14 @@ Spec: docs/superpowers/specs/2026-07-07-paystack-billing-design.md
 1. Create the dedicated Paystack account (test mode works pre-CAC).
    Do NOT reuse the shared account — its webhook slot belongs to another
    project and authorization codes are merchant-bound.
-2. Local `.env` (gitignored):
-   REACT_APP_PAYSTACK_PUBLIC_KEY=pk_test_...
-3. Vercel env (Production + Preview): REACT_APP_PAYSTACK_PUBLIC_KEY
-4. Supabase secrets:
+2. Supabase secrets:
    npx supabase secrets set PAYSTACK_SECRET_KEY=sk_test_...
    npx supabase secrets set PAYSTACK_RENEW_SECRET=<long random string>
    # optional: npx supabase secrets set PAYSTACK_CURRENCY=USD
-5. Remove dead Paddle config: REACT_APP_PADDLE_* from .env/Vercel;
+3. Remove dead Paddle config: REACT_APP_PADDLE_* from .env/Vercel;
    PADDLE_API_KEY, PADDLE_WEBHOOK_SECRET, PADDLE_PRICE_ID_* from
    Supabase secrets.
-6. Apply the billing migration: `npx supabase db push` currently refuses
+4. Apply the billing migration: `npx supabase db push` currently refuses
    due to pre-existing remote migration-history drift (~120 remote-tracked
    timestamps with no local files). Either reconcile with
    `npx supabase migration repair` first, or apply
@@ -42,14 +39,20 @@ them but deploys have reset verify_jwt before — known gotcha.)
 Paystack Dashboard → Settings → API Keys & Webhooks → Test Webhook URL:
 https://<project-ref>.supabase.co/functions/v1/paystack-webhook
 
-## Renewal cron (pg_cron, daily 06:00 UTC)
+## Renewal cron (pg_cron, hourly)
 
 Mirror the existing dispatch-orion-tasks cron pattern (pg_cron + pg_net,
 secret from Vault):
 
+Hourly is a documented deviation from the spec's original daily cadence: the
+1h claim lease, the crash-recovery comments in `claim_due_renewals`, and the
+50-row claim limit were all designed for hourly invocation — running this
+daily would cap throughput at 50 renewals/day and stretch crash-recovery
+exposure from 1h to 24h.
+
 select cron.schedule(
-  'paystack-renew-daily',
-  '0 6 * * *',
+  'paystack-renew-hourly',
+  '0 * * * *',
   $$
   select net.http_post(
     url := 'https://<project-ref>.supabase.co/functions/v1/paystack-renew',

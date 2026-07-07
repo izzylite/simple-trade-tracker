@@ -78,4 +78,8 @@ as $$
 $$;
 
 revoke all on function public.claim_due_renewals(int) from public;
+-- Supabase grants EXECUTE on new public-schema functions directly to
+-- anon/authenticated by default; REVOKE ... FROM PUBLIC does not touch those
+-- grants (same pattern as 20260523120001_lock_increment_orion_tokens_exec.sql).
+revoke all on function public.claim_due_renewals(int) from anon, authenticated;
 grant execute on function public.claim_due_renewals(int) to service_role;
