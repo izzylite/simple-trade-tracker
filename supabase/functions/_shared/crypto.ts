@@ -6,8 +6,9 @@
  * functions tree. Single source of truth — every webhook signer, hash
  * helper, and signature verifier imports from here.
  *
- * Consumers: customTools/signing.ts, paddle-webhook/_paddleSignature.ts,
- * process-economic-events, ai-trading-agent/imageRehost.
+ * Consumers: customTools/signing.ts, billing/signature.ts (Paystack
+ * webhook), paystack-renew, process-economic-events,
+ * ai-trading-agent/imageRehost.
  */
 
 /**
@@ -24,8 +25,8 @@ export function bytesToHex(bytes: Uint8Array | ArrayBuffer): string {
 
 /**
  * Compute HMAC-SHA256(secret, body) and return the lowercase hex digest.
- * Standard webhook-signing primitive — used by custom-tool dispatch,
- * Paddle verification, and any future signed-webhook integration.
+ * Standard webhook-signing primitive — used by custom-tool dispatch
+ * and any future signed-webhook integration.
  */
 export async function hmacSha256Hex(
   secret: string,
