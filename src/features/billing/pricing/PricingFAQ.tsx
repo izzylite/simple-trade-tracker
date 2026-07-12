@@ -19,7 +19,7 @@ const FAQ: { q: string; a: string }[] = [
   },
   {
     q: 'What is the refund policy?',
-    a: '14-day refund window from the date of purchase. Email us and we will issue the refund through Paddle.',
+    a: '14-day refund window from the date of purchase. Email us and we will issue the refund through Paystack to your original payment method.',
   },
   {
     q: 'Do you offer team plans?',
@@ -27,7 +27,7 @@ const FAQ: { q: string; a: string }[] = [
   },
   {
     q: 'How do I cancel?',
-    a: 'After signing in, open Account → Billing, click "Manage subscription", and cancel through the Paddle portal. Your access continues until the end of the current billing period.',
+    a: 'After signing in, open Account → Billing and click "Cancel subscription". Your access continues until the end of the current billing period, and you can resume any time before it ends.',
   },
   {
     q: 'Where is my data stored?',

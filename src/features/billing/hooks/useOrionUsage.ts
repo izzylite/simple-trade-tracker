@@ -28,7 +28,7 @@
  *
  * Subscription read: piggybacks on `SubscriptionContext` so the
  * `subscriptions` row is fetched once per session (not once per Orion-aware
- * surface). Realtime updates from Paddle webhooks also propagate through
+ * surface). Realtime updates from Paystack billing writes also propagate through
  * the context — when tier flips mid-session, the next refresh tick reads
  * the new tier without re-querying.
  *
@@ -86,7 +86,7 @@ async function getTierBudgets(): Promise<Record<string, number>> {
 export function useOrionUsage(): UseOrionUsageReturn {
   const { user } = useAuth();
   // Read tier + paid status from the lifted subscription context — no
-  // duplicate `subscriptions` query, and Paddle webhook → realtime keeps
+  // duplicate `subscriptions` query, and Paystack billing writes → realtime keep
   // both this and any sibling consumer in sync.
   const {
     tier,

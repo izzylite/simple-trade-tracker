@@ -24,7 +24,7 @@ const PrivacyContent: React.FC = () => (
     <ul>
       <li><Typography variant="body1" component="span"><strong>Account data</strong> — your email address and either a hashed password (via Supabase Auth) or an OAuth identifier from your sign-in provider.</Typography></li>
       <li><Typography variant="body1" component="span"><strong>Product data</strong> — calendars, trades, notes, tags, uploaded trade images, Orion conversations, and AI memory entries you create.</Typography></li>
-      <li><Typography variant="body1" component="span"><strong>Billing data</strong> — a Paddle customer ID and your current subscription state. We do not store payment card numbers; Paddle handles all card data.</Typography></li>
+      <li><Typography variant="body1" component="span"><strong>Billing data</strong> — a Paystack customer code, a tokenized card authorization (card brand, last four digits, and expiry date), your billing email, your current subscription state, and a record of your charges. We do not store payment card numbers; card details are entered directly into Paystack's payment window and never touch our servers.</Typography></li>
       <li><Typography variant="body1" component="span"><strong>Operational data</strong> — server logs (IP address, user agent, edge function invocations) and error reports needed to keep the Service running and to debug issues.</Typography></li>
     </ul>
 
@@ -62,7 +62,7 @@ const PrivacyContent: React.FC = () => (
     <ul>
       <li><Typography variant="body1" component="span"><strong>Supabase</strong> — Postgres database, file storage, authentication, edge functions, realtime. Data is hosted in the European Union (AWS Europe region).</Typography></li>
       <li><Typography variant="body1" component="span"><strong>Google (Gemini API)</strong> — generates Orion's responses and produces semantic embeddings. Receives the content of your Orion requests at inference time.</Typography></li>
-      <li><Typography variant="body1" component="span"><strong>Paddle</strong> — Merchant of Record for subscriptions. Holds payment data, calculates tax, and sends billing receipts.</Typography></li>
+      <li><Typography variant="body1" component="span"><strong>Paystack</strong> — payment processor for subscriptions. Collects your card details in its payment window, processes charges, and sends payment receipts. JournoTrades, not Paystack, is the seller.</Typography></li>
       <li><Typography variant="body1" component="span"><strong>Resend</strong> — sends transactional email (invites, reminders, account notifications).</Typography></li>
       <li><Typography variant="body1" component="span"><strong>Serper</strong> and <strong>Tavily</strong> — web search providers used by Orion. Receive search queries derived from your requests, not raw conversation history.</Typography></li>
       <li><Typography variant="body1" component="span"><strong>Twelve Data</strong>, <strong>Yahoo Finance</strong>, and <strong>Frankfurter</strong> — price, historical-candle, and forex feeds. Receive ticker or currency codes only; no user identity.</Typography></li>

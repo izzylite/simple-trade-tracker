@@ -5,8 +5,8 @@ const RefundContent: React.FC = () => (
   <>
     <Typography variant="body1">
       This Refund Policy explains when refunds are available on JournoTrades paid plans and how to
-      request one. It applies to all paid subscriptions sold through Paddle, our Merchant of
-      Record.
+      request one. It applies to all paid subscriptions. Subscriptions are sold by JournoTrades;
+      payments are processed by Paystack, our payment processor.
     </Typography>
 
     <Typography variant="h3" component="h2">1. 14-day refund window</Typography>
@@ -20,9 +20,9 @@ const RefundContent: React.FC = () => (
     <Typography variant="body1">
       Email <Link href="mailto:support@journotrades.com">support@journotrades.com</Link> from the
       address on your account, or contact us in-app. Include your account email and, if you have
-      it handy, your Paddle order or transaction ID. We process approved refunds within 5 to 10
-      business days through Paddle to your original payment method. The time it takes to land back
-      in your account depends on your card issuer or bank.
+      it handy, the transaction reference from your Paystack payment receipt. We process approved
+      refunds within 5 to 10 business days through Paystack to your original payment method. The
+      time it takes to land back in your account depends on your card issuer or bank.
     </Typography>
 
     <Typography variant="h3" component="h2">3. After the 14-day window</Typography>
@@ -36,16 +36,16 @@ const RefundContent: React.FC = () => (
     <Typography variant="h3" component="h2">4. Upgrades and downgrades</Typography>
     <Typography variant="body1">
       Upgrading mid-cycle (for example, moving from a lower tier to a higher tier) charges the
-      pro-rata difference through Paddle and takes effect immediately. Downgrading takes effect at
+      pro-rata difference to your card on file and takes effect immediately. Downgrading takes effect at
       the next renewal: you keep your current tier until then, and no refund is issued for the
       remainder of the current period.
     </Typography>
 
     <Typography variant="h3" component="h2">5. Failed payments</Typography>
     <Typography variant="body1">
-      If a renewal payment fails, Paddle will retry on its standard dunning schedule and notify
-      you by email. If retries continue to fail, your account drops to the free plan at the end of
-      the current billing period. No fee or penalty applies.
+      If a renewal payment fails, we retry the charge over the following week and notify you in
+      the app. You keep access to your paid plan while retries are in progress. If the final retry
+      fails, your account drops to the free plan. No fee or penalty applies.
     </Typography>
 
     <Typography variant="h3" component="h2">6. Chargebacks</Typography>

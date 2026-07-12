@@ -57,8 +57,10 @@ const TermsContent: React.FC = () => (
 
     <Typography variant="h3" component="h2">6. Subscriptions and billing</Typography>
     <Typography variant="body1">
-      Paid plans are sold by Paddle.com Market Ltd ("Paddle"), our Merchant of Record. Paddle
-      handles billing, taxes, and payment processing. Plans, prices, and billing cycles are
+      Paid plans are sold by JournoTrades. Payments are processed by Paystack, our payment
+      processor. Your card details are entered directly into Paystack's secure payment window and
+      never touch our servers; we store a tokenized card authorization (card brand, last four
+      digits, and expiry date) so renewals can be charged. Plans, prices, and billing cycles are
       described on our <Link component={RouterLink} to="/pricing">pricing page</Link>. Subscriptions
       auto-renew at the end of each billing cycle until you cancel. Cancellations take effect at the
       end of the current cycle; you retain access through that date. Refunds are governed by our{' '}
