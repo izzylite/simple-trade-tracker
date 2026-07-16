@@ -38,6 +38,27 @@ immersive feature instead of two.
   is NOT coupled to the gallery's load-more. The gallery keeps lazy-loading as it
   paged before.
 
+## Wiring reality (corrected 2026-07-16 during planning)
+
+Two facts discovered while planning override the first-draft wiring below:
+
+1. **The gallery is mounted at 9 sites**, not one: `GlobalTradeViewer`,
+   `NoteMetaPanel`, `SharedNotePage`, `EconomicEventsPage` (via
+   `useEventPageTradeOps`), `NotesBottomSheet`, `NoteViewPanel`,
+   `NoteViewerContent`, `useTradeLinkInsertion`, `TaskResultCard`. Each renders
+   its own sibling `ImageZoomDialog` fed by its own local zoom state.
+2. **`TradeGalleryDialog`'s `setZoomedImage` prop is vestigial** — declared and
+   destructured but never referenced in the component body. In-gallery image
+   clicks actually flow through `tradeOperations.onZoomImage`. And immersive mode
+   was **fully self-contained** inside the gallery (its own state + overlay),
+   which is why it worked at every mount regardless of zoom wiring.
+
+**Consequence:** the multi-trade zoom is rendered **self-contained inside the
+gallery** — the gallery owns a local `multiZoomProp` state and renders its own
+`ImageZoomDialog`. This mirrors how immersive worked, works at all 9 mounts, and
+touches **zero** mount sites, the `TradeViewerContext`, or the `setZoomedImage`
+prop contract.
+
 ## Chosen approach: flatten internally
 
 `ImageZoomProp` gains an optional `tradeGroups` array. When present, the dialog
@@ -45,6 +66,11 @@ flattens all groups into one ordered list of images, each tagged with its
 `tradeIndex`. Navigation stays a **single flat index** — exactly the model the
 dialog already uses for flat mode. Trade boundaries fall out of the flattened
 data rather than being tracked as separate state.
+
+The pure flatten/index math lives in a new sibling `imageZoom/zoomModel.ts`
+(also the new home of the `ImageZoomProp` type, re-exported from
+`ImageZoomDialog.tsx` so the ~15 existing type importers are unaffected and no
+`ImageZoomDialog ⇄ zoomModel` import cycle forms).
 
 Rejected alternatives:
 - **Two-level state (tradeIndex + imageIndex)** — this is how immersive is written
@@ -66,15 +92,21 @@ export interface ZoomTradeGroup {
 }
 
 export interface ImageZoomProp {
-  selectedImageIndex: number;             // renamed from `selectetdImageIndex`
+  selectetdImageIndex: number;            // existing typo KEPT — see rename note below
   allImages: string[];                    // legacy flat mode — unchanged for all existing callers
   useSolidBackground?: boolean;
   // Multi-trade mode. When present and non-empty, overrides `allImages`.
   tradeGroups?: ZoomTradeGroup[];
-  initialTradeIndex?: number;             // which group `selectedImageIndex` indexes into
+  initialTradeIndex?: number;             // which group `selectetdImageIndex` indexes into
   onTradeChange?: (tradeId: string, tradeIndex: number) => void;
 }
 ```
+
+**Rename decision reversed:** the first draft renamed `selectetdImageIndex →
+selectedImageIndex`. Since the corrected wiring touches no mount sites, that
+rename would be pure cosmetic churn across ~13 files carrying real (if small)
+risk. **Keep the existing typo.** New code references `selectetdImageIndex` for
+consistency with all existing callers.
 
 ### `ImageZoomDialog.tsx` — internals
 
@@ -83,7 +115,7 @@ export interface ImageZoomProp {
   - Flat mode: `allImages` → one implicit group, all `tradeIndex = 0`.
   - Multi-trade mode: concatenate `tradeGroups[*].images` in order.
 - Keep a single `currentIndex` (flat) in state. Compute the initial flat index
-  from `initialTradeIndex` + `selectedImageIndex` (multi) or `selectedImageIndex`
+  from `initialTradeIndex` + `selectetdImageIndex` (multi) or `selectetdImageIndex`
   (flat).
 - **Fix the existing state-sync bug:** the current file calls `setImageData(...)`
   during render (lines 42–44). Replace the derived-state pattern with a
@@ -117,62 +149,60 @@ count.
 
 ## Wiring
 
-### `TradeViewerContext.tsx`
-
-- Add `openZoomProp(prop: ImageZoomProp)` that writes the same `zoomedImages`
-  state the existing flat `openImageZoom` writes. Keep `openImageZoom` for the
-  legacy flat callers.
-- The single `ImageZoomDialog` instance in `GlobalTradeViewer` renders whichever
-  shape was set — no second dialog instance.
+**No `TradeViewerContext` change, no mount-site change, no `setZoomedImage`
+contract change.** The gallery renders its own `ImageZoomDialog`.
 
 ### `TradeGalleryDialog.tsx`
 
 - **Delete:** immersive state (`immersiveMode`, `immersiveImageIndex`), the
-  `currentImages` memo if now unused elsewhere, the immersive keyboard branch, the
-  immersive overlay JSX (~lines 1343–1608), and the two immersive menu/button
-  bodies' immersive-specific handlers.
-- **Keep** the Slideshow header button and its phone overflow `MenuItem`, but
-  repoint their `onClick` to open the multi-trade zoom (retitle tooltip/label to
-  "Browse trade images"). Only shown when the current trade has ≥1 non-pending
-  image (unchanged visibility rule).
-- **Build groups** from `effectiveTrades`: for each trade, non-pending images →
-  `{ tradeId, label: "<date> — <name>", images }`. Skip trades with zero images
-  *for the flattened sequence* but keep the trade→flat mapping so `onTradeChange`
-  can map back to `setCurrentIndex`.
-- **Button entry:** open zoom with `initialTradeIndex` = current trade's position
-  in the group list, `selectedImageIndex = 0`.
-- **Image-click entry:** intercept `TradeDetailExpanded`'s zoom callback
-  (`setZoomedImage`, wired through `onZoomImage`) so that inside the gallery it
-  opens the multi-trade zoom starting at the clicked image's group + index,
-  instead of the current flat single-trade zoom.
-- **`onTradeChange`:** `(tradeId) => setCurrentIndex(effectiveTrades.findIndex(t => t.id === tradeId))`.
-- The gallery's `setZoomedImage` prop type widens from
-  `(url, allImages?, initialIndex?) => void` to also accept a full `ImageZoomProp`
-  (either add an overload or a second `openZoomProp` prop). Prefer passing
-  `openZoomProp` down explicitly for the multi-trade path and leaving
-  `setZoomedImage` for any remaining flat needs.
+  `currentImages` memo, the reset-index effect keyed on it, the immersive keyboard
+  branch, the immersive overlay JSX (~lines 1343–1608), and the now-unused
+  `Button` import.
+- **Add local state** `const [multiZoomProp, setMultiZoomProp] = useState<ImageZoomProp | null>(null)`
+  and render `<ImageZoomDialog open={!!multiZoomProp} imageProp={multiZoomProp}
+  onClose={() => setMultiZoomProp(null)} zIndex={Z_INDEX.DIALOG_POPUP + 10} />`
+  when set (self-contained, mirrors where immersive's overlay was mounted).
+- **Build groups** from `effectiveTrades`, memoized: for each trade with ≥1
+  non-pending image → `{ tradeId, label: "<date> — <name>", images: [{url, caption}] }`;
+  trades with zero images are omitted from the group list. `onTradeChange` maps
+  back by `tradeId` → `effectiveTrades` index (so omitted trades don't break the
+  mapping).
+- **Keep** the Slideshow header button and its phone overflow `MenuItem`; repoint
+  their `onClick` to open the multi-trade zoom (retitle tooltip/label to "Browse
+  trade images"). Visibility rule unchanged (`currentTrade?.images?.length > 0`).
+- **Button entry:** open with `initialTradeIndex` = current trade's position in the
+  group list, `selectetdImageIndex = 0`.
+- **Image-click entry:** override `onZoomImage` in the `tradeOperations` passed to
+  `TradeDetailExpanded` so an in-gallery image click builds the same multi-trade
+  prop, with `initialTradeIndex` = current trade's group index and
+  `selectetdImageIndex` = the clicked image's index (the `initialIndex` arg
+  `TradeDetailExpanded` already passes, computed against the current trade's
+  non-pending images — same filter/order as the group builder, so indices align).
+- **`onTradeChange`:** `(tradeId) => { const i = effectiveTrades.findIndex(t => t.id === tradeId); if (i >= 0) setCurrentIndex(i); }`.
 
 ### Keyboard
 
-The gallery currently owns Arrow-key handling and had a special immersive branch.
-After removal: the gallery keeps its own Arrow keys for paging trades / scrolling
-when the zoom is closed. When the zoom dialog is open it owns Arrow keys (capture
-phase, as it does today) and the gallery's handler must not double-fire. Confirm
-the zoom dialog's `stopPropagation` + capture already prevents the gallery handler
-from also running while zoom is open; if not, gate the gallery handler on the zoom
-being closed.
+The gallery owns Arrow-key handling via a `window` `keydown` listener (bubble
+phase). `ImageZoomDialog` registers its own `window` listener in the **capture**
+phase and calls `stopPropagation()`, so while the zoom is open the gallery's
+bubble-phase handler never fires. This is the **already-proven** behavior today:
+clicking a gallery image opens the (flat) zoom and arrows navigate the zoom, not
+the gallery. No gallery keyboard change needed; verify empirically.
 
-## Out of scope / untouched (flat mode only)
+## Out of scope / untouched
 
-`SharedTradeView`, `TradeFormDialog`, Orion chat (`ChatMessage`,
-`HtmlMessageRenderer`, `TaskResultCard`), notes viewers, `PerformanceCharts`,
-`EconomicEventsPage`, `SharedNotePage`. These only touch the mechanical rename
-`selectetdImageIndex → selectedImageIndex` and must keep compiling (verified by
-`tsc`). No multi-trade behavior added to them.
+`SharedTradeView`, `TradeFormDialog`, Orion chat, notes viewers,
+`PerformanceCharts`, `EconomicEventsPage`, `SharedNotePage`, `TaskResultCard`,
+`TradeViewerContext`, and all 9 gallery mount sites. **Nothing outside
+`ImageZoomDialog.tsx`, the new `imageZoom/zoomModel.ts`, and
+`TradeGalleryDialog.tsx` changes.** No rename, so existing `ImageZoomProp`
+importers are untouched.
 
 ## Testing / verification
 
-- `tsc` clean across all `ImageZoomProp` consumers after the rename.
+- `zoomModel.ts` pure helpers: Jest unit tests (flat + multi flatten, initial
+  index clamping, group offsets, `isMultiTrade`).
+- `tsc` clean; `npm run build` succeeds.
 - Manual (via `/run` or dev server):
   1. Gallery → Slideshow button → zoom opens at current trade's first image;
      arrow past last image crosses into next trade; counter shows `Trade k/m`;
@@ -183,16 +213,18 @@ being closed.
   4. A flat-mode caller (e.g. Orion chart, shared trade) still opens a plain
      single-list zoom with the counter `i / n` and no trade chrome.
   5. Phone (≤600px): full-screen zoom, horizontal thumbnail scroll, no overflow.
-- Existing `tagColors`/other unrelated coverage thresholds unaffected.
 
 ## Risks
 
-- **`selectetdImageIndex` rename churn** — touches ~10 files. Mechanical; `tsc`
-  catches misses. Could keep the typo to reduce churn, but the spec renames it
-  since we're already editing the interface (low-risk, one pass).
+- **Two `ImageZoomDialog` instances at a mount** — the mount's sibling zoom (fed
+  by its own `onZoomImage`) plus the gallery's own. Only one is ever open at a
+  time; the gallery overrides `onZoomImage` locally so in-gallery clicks open the
+  gallery's instance. No conflict, but confirm the gallery's zoom stacks above the
+  gallery Dialog — hence the explicit `zIndex={Z_INDEX.DIALOG_POPUP + 10}` (matches
+  immersive's old z-index; clears the gallery's action menu at `+1`).
+- **Groups rebuild identity** — passing a fresh `tradeGroups` array each render
+  would thrash the dialog's reset effect. Memoize `zoomGroups` in the gallery, and
+  set `multiZoomProp` only on an explicit open action (button / image click), not
+  on every render — so the prop identity is stable while the zoom is open.
 - **Keyboard double-handling** while zoom is open over the gallery — addressed in
   the Keyboard section; verify empirically.
-- **Groups rebuild identity** — passing a fresh `tradeGroups` array each render
-  could thrash the reset effect. Memoize the groups in the gallery and key the
-  reset effect on a stable identity (e.g. `open` + `initialTradeIndex` +
-  `selectedImageIndex`), not array reference.
