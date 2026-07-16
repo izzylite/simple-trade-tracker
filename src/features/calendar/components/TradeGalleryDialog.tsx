@@ -3,7 +3,6 @@ import {
   Dialog,
   Box,
   IconButton,
-  Button,
   Typography,
   useTheme,
   alpha,
@@ -31,6 +30,7 @@ import { Trade, Calendar } from '../types/dualWrite';
 import { EconomicEvent } from 'features/events/types/economicCalendar';
 import { Note, DayAbbreviation } from 'features/notes/types/note';
 import TradeDetailExpanded from './TradeDetailExpanded';
+import ImageZoomDialog, { ImageZoomProp, ZoomTradeGroup } from './ImageZoomDialog';
 import { scrollbarStyles } from 'styles/scrollbarStyles';
 import { EYEBROW_SX, TNUM, getInsetTileSx } from 'styles/designTokens';
 import { TradeOperationsProps } from '../types/tradeOperations';
@@ -476,9 +476,10 @@ const TradeGalleryDialog: React.FC<TradeGalleryDialogProps> = ({
     }
   }, [currentTrade, calendarId, gamePlanCache, handleOpenNote, handleOpenNoteLoading]);
 
-  // Immersive mode state
-  const [immersiveMode, setImmersiveMode] = useState(false);
-  const [immersiveImageIndex, setImmersiveImageIndex] = useState(0);
+  // Multi-trade image zoom — the gallery renders its own ImageZoomDialog
+  // (self-contained, as the old full-screen overlay was) so this works at
+  // every mount site.
+  const [multiZoomProp, setMultiZoomProp] = useState<ImageZoomProp | null>(null);
 
   // Track previous trade ID to detect trade changes
   const previousTradeIdRef = useRef<string | null>(null);
@@ -509,6 +510,7 @@ const TradeGalleryDialog: React.FC<TradeGalleryDialogProps> = ({
       setViewerNoteId(null);
       setViewerLoading(false);
       setEventsOpen(false);
+      setMultiZoomProp(null);
     }
   }, [open]);
 
@@ -637,46 +639,12 @@ const TradeGalleryDialog: React.FC<TradeGalleryDialogProps> = ({
     }
   }, []);
 
-  // Get current trade's images for immersive mode
-  const currentImages = useMemo(() => {
-    if (!currentTrade?.images) return [];
-    return currentTrade.images.filter(img => !img.pending);
-  }, [currentTrade?.images]);
-
-  // Reset immersive image index when trade changes
-  useEffect(() => {
-    setImmersiveImageIndex(0);
-  }, [safeCurrentIndex]);
-
-  // Handle keyboard navigation
+  // Handle keyboard navigation. When the multi-trade zoom is open it owns
+  // arrow/escape via its own capture-phase listener + stopPropagation, so
+  // this bubble-phase handler stays dormant behind it.
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (!open) return;
-
-      if (immersiveMode) {
-        if (e.key === 'Escape') {
-          e.preventDefault();
-          e.stopPropagation();
-          setImmersiveMode(false);
-          return;
-        }
-        if (e.key === 'ArrowLeft') {
-          e.preventDefault();
-          if (immersiveImageIndex > 0) {
-            setImmersiveImageIndex(prev => prev - 1);
-          } else {
-            navigatePrevious();
-          }
-        } else if (e.key === 'ArrowRight') {
-          e.preventDefault();
-          if (immersiveImageIndex < currentImages.length - 1) {
-            setImmersiveImageIndex(prev => prev + 1);
-          } else {
-            navigateNext();
-          }
-        }
-        return;
-      }
 
       if (e.key === 'ArrowLeft') {
         e.preventDefault();
@@ -700,14 +668,51 @@ const TradeGalleryDialog: React.FC<TradeGalleryDialogProps> = ({
     return () => {
       window.removeEventListener('keydown', handleKeyDown);
     };
-  }, [
-    open, immersiveMode, immersiveImageIndex, currentImages.length,
-    navigatePrevious, navigateNext, scrollUp, scrollDown, onClose
-  ]);
+  }, [open, navigatePrevious, navigateNext, scrollUp, scrollDown, onClose]);
+
+  // Build multi-trade zoom groups from the loaded trades (non-pending images
+  // only; trades with no images are omitted from the sequence).
+  const zoomGroups = useMemo<ZoomTradeGroup[]>(() => {
+    return effectiveTrades
+      .map((t) => ({
+        tradeId: t.id,
+        label: `${format(new Date(t.trade_date), 'MMM d, yyyy')}${t.name ? ` — ${t.name}` : ''}`,
+        images: (t.images || [])
+          .filter((img) => !img.pending)
+          .map((img) => ({ url: img.url, caption: img.caption })),
+      }))
+      .filter((g) => g.images.length > 0);
+  }, [effectiveTrades]);
+
+  const openMultiTradeZoom = useCallback(
+    (selectedImageIndex: number) => {
+      if (zoomGroups.length === 0) return;
+      const tradeIndex = Math.max(
+        0,
+        zoomGroups.findIndex((g) => g.tradeId === currentTrade?.id)
+      );
+      setMultiZoomProp({
+        selectetdImageIndex: selectedImageIndex,
+        allImages: [],
+        tradeGroups: zoomGroups,
+        initialTradeIndex: tradeIndex,
+        onTradeChange: (tradeId) => {
+          const idx = effectiveTrades.findIndex((t) => t.id === tradeId);
+          if (idx >= 0) setCurrentIndex(idx);
+        },
+      });
+    },
+    [zoomGroups, currentTrade?.id, effectiveTrades]
+  );
 
   // Determine if we're in initial loading state (fetch mode, loading, no trades yet)
   const isInitialLoading =
     externalLoading || (isFetchMode && isLoadingTrades && effectiveTrades.length === 0);
+
+  // Gate multi-trade zoom button on at least one non-pending image
+  const currentTradeHasZoomableImage = (currentTrade?.images || []).some(
+    (img) => !img.pending
+  );
 
   // Shared header action button — neutral state with subtle violet hover,
   // toggle states use tintViolet.strong + primary.main for an active pill.
@@ -898,26 +903,22 @@ const TradeGalleryDialog: React.FC<TradeGalleryDialogProps> = ({
           </Box>
         </Box>
 
-        {/* Tabs, Immersive, and History Controls.
+        {/* Tabs, Slideshow, and History Controls.
             On phones this inline cluster is hidden and the same actions
             move into the MoreVert overflow menu below so the header fits
             at 360px. */}
         <Box sx={{ display: { xs: 'none', sm: 'flex' }, alignItems: 'center', gap: 0.5, ml: 2 }}>
-          {/* Immersive Mode Button */}
-          {!isInitialLoading && currentTrade?.images &&
-            currentTrade.images.length > 0 && (
+          {/* Browse trade images — opens the multi-trade zoom viewer */}
+          {!isInitialLoading && currentTradeHasZoomableImage && (
             <Tooltip
-              title="Immersive Mode — browse trade images"
+              title="Browse trade images"
               slotProps={{
                 popper: { sx: { zIndex: Z_INDEX.TOOLTIP } }
               }}
             >
               <IconButton
                 size="small"
-                onClick={() => {
-                  setImmersiveImageIndex(0);
-                  setImmersiveMode(true);
-                }}
+                onClick={() => openMultiTradeZoom(0)}
                 sx={actionBtnSx}
               >
                 <SlideshowIcon sx={{ fontSize: 20 }} />
@@ -1003,20 +1004,18 @@ const TradeGalleryDialog: React.FC<TradeGalleryDialogProps> = ({
             transformOrigin={{ vertical: 'top', horizontal: 'right' }}
             sx={{ zIndex: Z_INDEX.DIALOG_POPUP + 1 }}
           >
-            {!isInitialLoading && currentTrade?.images &&
-              currentTrade.images.length > 0 && (
+            {!isInitialLoading && currentTradeHasZoomableImage && (
               <MenuItem
                 onClick={() => {
                   closeActionMenu();
-                  setImmersiveImageIndex(0);
-                  setImmersiveMode(true);
+                  openMultiTradeZoom(0);
                 }}
                 sx={{ minHeight: 44 }}
               >
                 <ListItemIcon>
                   <SlideshowIcon sx={{ fontSize: 20 }} />
                 </ListItemIcon>
-                <ListItemText>Immersive mode</ListItemText>
+                <ListItemText>Browse trade images</ListItemText>
               </MenuItem>
             )}
 
@@ -1227,7 +1226,12 @@ const TradeGalleryDialog: React.FC<TradeGalleryDialogProps> = ({
               trades={trades}
               tradeOperations={{
                 ...tradeOperations,
-                onOpenGalleryMode: undefined
+                onOpenGalleryMode: undefined,
+                // In-gallery image clicks open the gallery's own multi-trade
+                // zoom (initialIndex is the clicked image's position within
+                // the current trade's non-pending images).
+                onZoomImage: (_url, _allImages, initialIndex) =>
+                  openMultiTradeZoom(initialIndex ?? 0),
               }}
             />
           ) : null}
@@ -1239,7 +1243,7 @@ const TradeGalleryDialog: React.FC<TradeGalleryDialogProps> = ({
           • sm+ : `display: contents` so each panel stays a direct flex
             sibling of the body row and its % width resolves correctly.
           • xs  : when a panel is open, this wrapper becomes a full-screen
-            fixed overlay (mirrors the immersive overlay) so the panel
+            fixed overlay (mirrors the old full-screen overlay) so the panel
             covers the dialog instead of squeezing into a flex row. The
             panels' own `width: { xs: '100%' }` fills it. When nothing is
             open we keep `display: contents` so the empty overlay never
@@ -1340,271 +1344,16 @@ const TradeGalleryDialog: React.FC<TradeGalleryDialogProps> = ({
         />
       )}
 
-      {/* Immersive Mode Overlay */}
-      {immersiveMode && currentTrade && currentImages.length > 0 && (
-        <Box
-          sx={{
-            position: 'fixed',
-            top: 0,
-            left: 0,
-            right: 0,
-            bottom: 0,
-            zIndex: Z_INDEX.DIALOG_POPUP + 10,
-            backgroundColor: '#000',
-            display: 'flex',
-            flexDirection: 'column',
-            userSelect: 'none'
-          }}
-        >
-          {/* Top bar: date + counter + exit */}
-          <Box sx={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            flexWrap: { xs: 'wrap', sm: 'nowrap' },
-            rowGap: { xs: 1, sm: 0 },
-            gap: { xs: 1, sm: 0 },
-            px: { xs: 1.5, sm: 3 },
-            py: 1.5,
-            pt: fullScreen ? SAFE_AREA_TOP : 1.5,
-            background:
-              'linear-gradient(to bottom, rgba(0,0,0,0.7), transparent)',
-            position: 'absolute',
-            top: 0,
-            left: 0,
-            right: 0,
-            zIndex: 2
-          }}>
-            <Box sx={{
-              display: 'flex', alignItems: 'center', gap: 1.5,
-              flexWrap: 'wrap', minWidth: 0
-            }}>
-              <CalendarIcon sx={{ fontSize: 18, color: '#fff' }} />
-              <Typography sx={{
-                color: '#fff', fontWeight: 600, fontSize: '0.95rem'
-              }}>
-                {format(
-                  new Date(currentTrade.trade_date), 'MMM d, yyyy'
-                )}
-              </Typography>
-              {currentTrade.name && (
-                <Typography sx={{
-                  color: alpha('#fff', 0.6),
-                  fontSize: '0.85rem',
-                  ml: 0.5
-                }}>
-                  — {currentTrade.name}
-                </Typography>
-              )}
-            </Box>
-
-            <Box sx={{
-              display: 'flex', alignItems: 'center', gap: { xs: 1, sm: 1.5 },
-              flexWrap: 'wrap'
-            }}>
-              {/* Phones: a single combined counter chip so the top bar
-                  doesn't overflow. sm+ keeps the two separate chips. */}
-              <Chip
-                size="small"
-                label={(() => {
-                  const tradeTotal = isFetchMode ? totalTradeCount : effectiveTrades.length;
-                  return `${immersiveImageIndex + 1}/${currentImages.length} · Trade ${safeCurrentIndex + 1}/${tradeTotal}`;
-                })()}
-                sx={{
-                  display: { xs: 'inline-flex', sm: 'none' },
-                  backgroundColor: alpha('#fff', 0.15),
-                  color: '#fff',
-                  fontWeight: 600,
-                  fontSize: '0.8rem',
-                  fontFeatureSettings: TNUM,
-                  borderRadius: `${theme.palette.custom.radius.md}px`
-                }}
-              />
-              <Chip
-                size="small"
-                label={`${immersiveImageIndex + 1} / ${currentImages.length}`}
-                sx={{
-                  display: { xs: 'none', sm: 'inline-flex' },
-                  backgroundColor: alpha('#fff', 0.15),
-                  color: '#fff',
-                  fontWeight: 600,
-                  fontSize: '0.8rem',
-                  fontFeatureSettings: TNUM,
-                  borderRadius: `${theme.palette.custom.radius.md}px`
-                }}
-              />
-              <Chip
-                size="small"
-                label={isFetchMode
-                  ? `Trade ${safeCurrentIndex + 1} of ${totalTradeCount}`
-                  : `Trade ${safeCurrentIndex + 1} of ${effectiveTrades.length}`
-                }
-                sx={{
-                  display: { xs: 'none', sm: 'inline-flex' },
-                  backgroundColor: alpha('#fff', 0.15),
-                  color: '#fff',
-                  fontWeight: 600,
-                  fontSize: '0.8rem',
-                  fontFeatureSettings: TNUM,
-                  borderRadius: `${theme.palette.custom.radius.md}px`
-                }}
-              />
-              <Button
-                variant="contained"
-                size="small"
-                startIcon={<CloseIcon sx={{ fontSize: 16 }} />}
-                onClick={() => setImmersiveMode(false)}
-                sx={{
-                  backgroundColor: alpha('#fff', 0.15),
-                  color: '#fff',
-                  textTransform: 'none',
-                  fontWeight: 600,
-                  fontSize: '0.8rem',
-                  borderRadius: `${theme.palette.custom.radius.md}px`,
-                  boxShadow: 'none',
-                  '&:hover': {
-                    backgroundColor: alpha('#fff', 0.25),
-                    boxShadow: 'none'
-                  }
-                }}
-              >
-                Exit
-              </Button>
-            </Box>
-          </Box>
-
-          {/* Image area */}
-          <Box sx={{
-            flex: 1,
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            position: 'relative',
-            overflow: 'hidden'
-          }}>
-            {/* Previous arrow */}
-            <IconButton
-              onClick={() => {
-                if (immersiveImageIndex > 0) {
-                  setImmersiveImageIndex(prev => prev - 1);
-                } else {
-                  navigatePrevious();
-                }
-              }}
-              disabled={immersiveImageIndex === 0 &&
-                (isAtStart && isFetchMode)}
-              sx={{
-                position: 'absolute',
-                left: 16,
-                zIndex: 3,
-                color: '#fff',
-                backgroundColor: alpha('#fff', 0.1),
-                borderRadius: `${theme.palette.custom.radius.md}px`,
-                '&:hover': {
-                  backgroundColor: alpha('#fff', 0.2)
-                },
-                '&.Mui-disabled': {
-                  color: alpha('#fff', 0.2)
-                }
-              }}
-            >
-              <ArrowBackIcon />
-            </IconButton>
-
-            {/* Current image */}
-            <Box
-              component="img"
-              src={currentImages[immersiveImageIndex]?.url}
-              alt={currentImages[immersiveImageIndex]?.caption
-                || `Trade image ${immersiveImageIndex + 1}`}
-              sx={{
-                maxWidth: '90%',
-                maxHeight: '85vh',
-                objectFit: 'contain',
-                borderRadius: `${theme.palette.custom.radius.md}px`,
-                transition: 'opacity 0.2s ease'
-              }}
-            />
-
-            {/* Next arrow */}
-            <IconButton
-              onClick={() => {
-                if (immersiveImageIndex < currentImages.length - 1) {
-                  setImmersiveImageIndex(prev => prev + 1);
-                } else {
-                  navigateNext();
-                }
-              }}
-              disabled={
-                immersiveImageIndex === currentImages.length - 1 &&
-                isAtEnd && !hasMoreTrades && isFetchMode
-              }
-              sx={{
-                position: 'absolute',
-                right: 16,
-                zIndex: 3,
-                color: '#fff',
-                backgroundColor: alpha('#fff', 0.1),
-                borderRadius: `${theme.palette.custom.radius.md}px`,
-                '&:hover': {
-                  backgroundColor: alpha('#fff', 0.2)
-                },
-                '&.Mui-disabled': {
-                  color: alpha('#fff', 0.2)
-                }
-              }}
-            >
-              <ArrowForwardIcon />
-            </IconButton>
-          </Box>
-
-          {/* Thumbnail strip */}
-          {currentImages.length > 1 && (
-            <Box sx={{
-              display: 'flex',
-              // Phones: scroll the strip horizontally and left-align so a
-              // long set of thumbnails doesn't overflow / shrink. sm+ keeps
-              // the centered static strip.
-              justifyContent: { xs: 'flex-start', sm: 'center' },
-              overflowX: { xs: 'auto', sm: 'visible' },
-              gap: 1,
-              pb: 2,
-              px: 3,
-              ...scrollbarStyles(theme),
-              background:
-                'linear-gradient(to top, rgba(0,0,0,0.7), transparent)',
-              position: 'absolute',
-              bottom: 0,
-              left: 0,
-              right: 0,
-              pt: 3
-            }}>
-              {currentImages.map((img, idx) => (
-                <Box
-                  key={img.id}
-                  onClick={() => setImmersiveImageIndex(idx)}
-                  component="img"
-                  src={img.url}
-                  alt={img.caption || `Thumbnail ${idx + 1}`}
-                  sx={{
-                    width: 56,
-                    height: 40,
-                    flexShrink: 0,
-                    objectFit: 'cover',
-                    borderRadius: `${theme.palette.custom.radius.xs}px`,
-                    cursor: 'pointer',
-                    border: idx === immersiveImageIndex
-                      ? '2px solid #fff'
-                      : '2px solid transparent',
-                    opacity: idx === immersiveImageIndex ? 1 : 0.5,
-                    transition: `all 0.2s ${theme.palette.custom.easing.smooth}`,
-                    '&:hover': { opacity: 0.8 }
-                  }}
-                />
-              ))}
-            </Box>
-          )}
-        </Box>
+      {/* Multi-trade image zoom — self-contained viewer. Stacks above the
+          gallery with zIndex (DIALOG_POPUP + 10) to clear the action menu
+          and all panels. */}
+      {multiZoomProp && (
+        <ImageZoomDialog
+          open={!!multiZoomProp}
+          onClose={() => setMultiZoomProp(null)}
+          imageProp={multiZoomProp}
+          zIndex={Z_INDEX.DIALOG_POPUP + 10}
+        />
       )}
 
     </Dialog>
