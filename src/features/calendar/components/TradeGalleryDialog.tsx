@@ -709,6 +709,11 @@ const TradeGalleryDialog: React.FC<TradeGalleryDialogProps> = ({
   const isInitialLoading =
     externalLoading || (isFetchMode && isLoadingTrades && effectiveTrades.length === 0);
 
+  // Gate multi-trade zoom button on at least one non-pending image
+  const currentTradeHasZoomableImage = (currentTrade?.images || []).some(
+    (img) => !img.pending
+  );
+
   // Shared header action button — neutral state with subtle violet hover,
   // toggle states use tintViolet.strong + primary.main for an active pill.
   const actionBtnSx = useMemo(
@@ -904,8 +909,7 @@ const TradeGalleryDialog: React.FC<TradeGalleryDialogProps> = ({
             at 360px. */}
         <Box sx={{ display: { xs: 'none', sm: 'flex' }, alignItems: 'center', gap: 0.5, ml: 2 }}>
           {/* Browse trade images — opens the multi-trade zoom viewer */}
-          {!isInitialLoading && currentTrade?.images &&
-            currentTrade.images.length > 0 && (
+          {!isInitialLoading && currentTradeHasZoomableImage && (
             <Tooltip
               title="Browse trade images"
               slotProps={{
@@ -1000,8 +1004,7 @@ const TradeGalleryDialog: React.FC<TradeGalleryDialogProps> = ({
             transformOrigin={{ vertical: 'top', horizontal: 'right' }}
             sx={{ zIndex: Z_INDEX.DIALOG_POPUP + 1 }}
           >
-            {!isInitialLoading && currentTrade?.images &&
-              currentTrade.images.length > 0 && (
+            {!isInitialLoading && currentTradeHasZoomableImage && (
               <MenuItem
                 onClick={() => {
                   closeActionMenu();
@@ -1341,9 +1344,9 @@ const TradeGalleryDialog: React.FC<TradeGalleryDialogProps> = ({
         />
       )}
 
-      {/* Multi-trade image zoom (replaces the old full-screen overlay).
-          Rendered here so it stacks above the gallery; zIndex clears the
-          gallery's action menu (DIALOG_POPUP + 1). */}
+      {/* Multi-trade image zoom — self-contained viewer. Stacks above the
+          gallery with zIndex (DIALOG_POPUP + 10) to clear the action menu
+          and all panels. */}
       {multiZoomProp && (
         <ImageZoomDialog
           open={!!multiZoomProp}
