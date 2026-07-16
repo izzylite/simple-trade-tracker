@@ -3,10 +3,8 @@ import {
   Dialog,
   Box,
   IconButton,
-  Chip,
   Typography,
   useTheme,
-  alpha,
 } from '@mui/material';
 import {
   Close as CloseIcon,
@@ -188,14 +186,9 @@ const ImageZoomDialog: React.FC<ImageZoomDialogProps> = ({
   const localIndex = multi ? currentIndex - (offsets[tradeIndex] ?? 0) : currentIndex;
   const localCount = currentGroup?.images.length ?? flat.length;
 
-  const overlayChipSx = {
-    backgroundColor: alpha('#fff', 0.15),
-    color: '#fff',
-    fontWeight: 600,
-    fontSize: '0.8rem',
-    fontFeatureSettings: TNUM,
-    borderRadius: `${theme.palette.custom.radius.md}px`,
-  };
+  const tradeCounter = multi
+    ? `Trade ${tradeIndex + 1}/${imageProp.tradeGroups!.length}`
+    : '';
 
   return (
     <Dialog
@@ -327,7 +320,7 @@ const ImageZoomDialog: React.FC<ImageZoomDialogProps> = ({
               }}
             >
               {multi
-                ? `${localIndex + 1}/${localCount} · Trade ${tradeIndex + 1}/${imageProp.tradeGroups!.length}`
+                ? `${localIndex + 1}/${localCount} · ${tradeCounter}`
                 : `${currentIndex + 1} / ${flat.length}`}
             </Box>
           )}
