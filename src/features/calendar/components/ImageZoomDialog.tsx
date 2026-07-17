@@ -25,6 +25,7 @@ import {
   groupOffsets,
   initialFlatIndex,
 } from './imageZoom/zoomModel';
+import ThumbnailImage from './imageZoom/ThumbnailImage';
 
 export type { ImageZoomProp, ZoomTradeGroup, FlatZoomImage } from './imageZoom/zoomModel';
 
@@ -434,24 +435,12 @@ const ImageZoomDialog: React.FC<ImageZoomDialogProps> = ({
               }}
             >
               {currentGroup.images.map((img, idx) => (
-                <Box
+                <ThumbnailImage
                   key={`${currentGroup.tradeId}-${idx}`}
-                  component="img"
-                  src={img.url}
+                  url={img.url}
                   alt={img.caption || `Thumbnail ${idx + 1}`}
+                  active={idx === localIndex}
                   onClick={() => goTo((offsets[tradeIndex] ?? 0) + idx)}
-                  sx={{
-                    width: 56,
-                    height: 40,
-                    flexShrink: 0,
-                    objectFit: 'cover',
-                    borderRadius: `${theme.palette.custom.radius.xs}px`,
-                    cursor: 'pointer',
-                    border: idx === localIndex ? '2px solid #fff' : '2px solid transparent',
-                    opacity: idx === localIndex ? 1 : 0.5,
-                    transition: `all 0.2s ${theme.palette.custom.easing.smooth}`,
-                    '&:hover': { opacity: 0.8 },
-                  }}
                 />
               ))}
             </Box>
