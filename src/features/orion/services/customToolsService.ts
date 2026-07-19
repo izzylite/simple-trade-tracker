@@ -29,13 +29,17 @@ async function callAction<T>(action: string, payload: Record<string, unknown> = 
   });
 
   if (error) {
-    // supabase-js wraps non-2xx into a FunctionsHttpError. The body usually
-    // contains { success:false, error:"..." } from our errorResponse helper.
+    // supabase-js wraps non-2xx into a FunctionsHttpError whose `context` is
+    // the raw fetch Response. Its JSON body carries { success:false, error:"..." }
+    // from our errorResponse helper, so parse it asynchronously.
     let serverMessage = error.message;
     try {
-      const ctx = (error as { context?: { error?: string } }).context;
-      if (ctx?.error) serverMessage = ctx.error;
-    } catch { /* fall through */ }
+      const ctx = (error as { context?: Response }).context;
+      if (ctx && typeof ctx.json === 'function') {
+        const body = await ctx.json();
+        if (typeof body?.error === 'string') serverMessage = body.error;
+      }
+    } catch { /* non-JSON body or consumed stream — keep generic message */ }
     throw new CustomToolsError(serverMessage);
   }
 

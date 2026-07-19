@@ -9,6 +9,9 @@ import {
   filterTagsByGroup,
   getUniqueTagGroups,
   formatTagForDisplay,
+  isTagWithinLengthLimit,
+  MAX_TAG_NAME_LENGTH,
+  MAX_TAG_GROUP_LENGTH,
 } from 'utils/tagColors';
 import { Theme } from '@mui/material';
 
@@ -104,6 +107,35 @@ describe('getUniqueTagGroups', () => {
   it('returns the sorted unique set of groups', () => {
     const tags = ['Session:NY', 'Strategy:Volume', 'Strategy:Breakout', 'plain'];
     expect(getUniqueTagGroups(tags)).toEqual(['Session', 'Strategy']);
+  });
+});
+
+describe('isTagWithinLengthLimit', () => {
+  const name = (n: number) => 'a'.repeat(n);
+
+  it('accepts an ungrouped tag at the limit', () => {
+    expect(isTagWithinLengthLimit(name(MAX_TAG_NAME_LENGTH))).toBe(true);
+  });
+
+  it('rejects an ungrouped tag over the limit', () => {
+    expect(isTagWithinLengthLimit(name(MAX_TAG_NAME_LENGTH + 1))).toBe(false);
+  });
+
+  it('accepts a grouped tag with both segments within their limits', () => {
+    const tag = `${name(MAX_TAG_GROUP_LENGTH)}:${name(MAX_TAG_NAME_LENGTH)}`;
+    expect(isTagWithinLengthLimit(tag)).toBe(true);
+  });
+
+  it('rejects a grouped tag whose name segment is too long', () => {
+    expect(isTagWithinLengthLimit(`Strategy:${name(MAX_TAG_NAME_LENGTH + 1)}`)).toBe(false);
+  });
+
+  it('rejects a grouped tag whose group segment is too long', () => {
+    expect(isTagWithinLengthLimit(`${name(MAX_TAG_GROUP_LENGTH + 1)}:Volume`)).toBe(false);
+  });
+
+  it('ignores surrounding whitespace when measuring', () => {
+    expect(isTagWithinLengthLimit(`  ${name(MAX_TAG_NAME_LENGTH)}  `)).toBe(true);
   });
 });
 

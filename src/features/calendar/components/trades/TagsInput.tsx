@@ -14,7 +14,9 @@ import {
   getTagChipStyles,
   formatTagForDisplay,
   isGroupedTag,
-  getTagGroup
+  getTagGroup,
+  isTagWithinLengthLimit,
+  MAX_TAG_NAME_LENGTH
 } from 'utils/tagColors';
 import TagFormDialog from '../TagFormDialog';
 import { scrollbarStyles } from 'styles/scrollbarStyles';
@@ -37,7 +39,7 @@ const TagsInput: React.FC<TagsInputProps> = ({
 }) => {
   const theme = useTheme();
   const [tagToEdit, setTagToEdit] = useState<string | null>(null);
-  const [showWarning, setShowWarning] = useState(false);
+  const [warningMessage, setWarningMessage] = useState<string | null>(null);
 
   const handleTagEditSuccess = (oldTag: string, newTag: string, tradesUpdated: number) => {
     if (onTagUpdated) {
@@ -60,25 +62,42 @@ const TagsInput: React.FC<TagsInputProps> = ({
     }
   };
 
-  // Validate and filter tags to prevent multiple colons
+  // Validate and filter tags: reject multiple colons, and reject newly typed
+  // tags that exceed the length limit. Only *novel* freeSolo entries are
+  // length-checked against `known` — existing vocabulary tags (including any
+  // legacy over-long ones) pass through so editing other tags never strips them.
   const handleTagsChangeWithValidation = (event: React.SyntheticEvent, value: string[]) => {
+    const known = new Set([...(tags || []), ...allTags]);
     const validTags: string[] = [];
-    let hasInvalidTags = false;
+    let hasColonError = false;
+    let hasLengthError = false;
 
     value.forEach(tag => {
       // Count colons in the tag
       const colonCount = (tag.match(/:/g) || []).length;
-
-      if (colonCount <= 1) {
-        validTags.push(tag);
-      } else {
-        hasInvalidTags = true;
+      if (colonCount > 1) {
+        hasColonError = true;
+        return;
       }
+
+      if (!known.has(tag) && !isTagWithinLengthLimit(tag)) {
+        hasLengthError = true;
+        return;
+      }
+
+      validTags.push(tag);
     });
 
-    // Show warning if invalid tags were filtered out
-    if (hasInvalidTags) {
-      setShowWarning(true);
+    // Show a warning if anything was filtered out. Colon takes precedence
+    // since it's the harder formatting rule.
+    if (hasColonError) {
+      setWarningMessage(
+        'Tags can only contain one colon (:) for category formatting. Invalid tags were removed.'
+      );
+    } else if (hasLengthError) {
+      setWarningMessage(
+        `Tag names must be ${MAX_TAG_NAME_LENGTH} characters or less. Long tags were removed.`
+      );
     }
 
     // Call the original handler with filtered tags
@@ -186,18 +205,18 @@ const TagsInput: React.FC<TagsInputProps> = ({
       )}
 
       <Snackbar
-        open={showWarning}
+        open={!!warningMessage}
         autoHideDuration={4000}
-        onClose={() => setShowWarning(false)}
+        onClose={() => setWarningMessage(null)}
         anchorOrigin={{ vertical: 'bottom', horizontal: 'center' }}
         sx={{ zIndex: Z_INDEX.DIALOG_POPUP }}
       >
         <Alert
-          onClose={() => setShowWarning(false)}
+          onClose={() => setWarningMessage(null)}
           severity="warning"
           sx={{ width: '100%' }}
         >
-          Tags can only contain one colon (:) for category formatting. Invalid tags were removed.
+          {warningMessage}
         </Alert>
       </Snackbar>
     </>

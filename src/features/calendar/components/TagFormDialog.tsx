@@ -26,6 +26,8 @@ import {
     getTagGroup,
     isGroupedTag,
     getTagColor,
+    MAX_TAG_NAME_LENGTH,
+    MAX_TAG_GROUP_LENGTH,
 } from 'utils/tagColors';
 import { logger } from 'utils/logger';
 import { scrollbarStyles } from 'styles/scrollbarStyles';
@@ -225,6 +227,23 @@ const TagFormDialog: React.FC<TagFormDialogProps> = ({
         }
 
         const fullTag = formatTagWithCapitalizedGroup(previewTag);
+
+        // Enforce length limits on new / renamed tags. Legacy tags created
+        // before the limit are grandfathered, so editing only their definition
+        // (name unchanged) stays allowed.
+        const isNewOrRenamed = !isEdit || fullTag !== editTag;
+        if (isNewOrRenamed) {
+            if (trimmedName.length > MAX_TAG_NAME_LENGTH) {
+                setError(`Tag name must be ${MAX_TAG_NAME_LENGTH} characters or less`);
+                return;
+            }
+            // Only enforce on a custom-typed group — reusing an existing group
+            // chip shouldn't be blocked even if a legacy group exceeds the cap.
+            if (otherActive && effectiveGroup.length > MAX_TAG_GROUP_LENGTH) {
+                setError(`Group name must be ${MAX_TAG_GROUP_LENGTH} characters or less`);
+                return;
+            }
+        }
 
         if (isEdit && editTag) {
             const tagChanged = fullTag !== editTag;
@@ -502,6 +521,7 @@ const TagFormDialog: React.FC<TagFormDialogProps> = ({
                         placeholder="e.g. 1H Order Block"
                         disabled={busy}
                         size="small"
+                        inputProps={{ maxLength: MAX_TAG_NAME_LENGTH }}
                         sx={{
                             ...inputSx,
                             '& .MuiOutlinedInput-input': {
@@ -568,6 +588,7 @@ const TagFormDialog: React.FC<TagFormDialogProps> = ({
                             placeholder="New group name"
                             size="small"
                             disabled={busy}
+                            inputProps={{ maxLength: MAX_TAG_GROUP_LENGTH }}
                             sx={{
                                 ...inputSx,
                                 mt: 0.5,

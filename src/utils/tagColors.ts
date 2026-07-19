@@ -27,6 +27,20 @@ const TAG_COLORS = [
 ];
 
 /**
+ * Maximum character length for a tag name — the part after the group prefix,
+ * or the whole tag when ungrouped. Tag names are short labels; anything longer
+ * belongs in the tag's definition. Enforced wherever a user types a tag (the
+ * New Tag dialog and the trade-form tag input).
+ */
+export const MAX_TAG_NAME_LENGTH = 40;
+
+/**
+ * Maximum character length for a tag group name — the part before the colon.
+ * Groups are coarse buckets (e.g. "Strategy", "Mistake") so they stay short.
+ */
+export const MAX_TAG_GROUP_LENGTH = 30;
+
+/**
  * Generates a consistent color hash from a string
  * @param str The string to generate a color for
  * @returns A number between 0 and TAG_COLORS.length
@@ -72,6 +86,24 @@ export const getTagName = (tag: string): string => {
   if (!isGroupedTag(tag)) return tag;
   const parts = tag.split(':');
   return parts.length > 1 ? parts[1] : parts[0];
+};
+
+/**
+ * Checks whether a tag is within the per-segment length limits.
+ * A grouped tag `Group:Name` is validated segment-by-segment; an ungrouped tag
+ * is validated as a name. Single source of truth for the length rule shared by
+ * the New Tag dialog and the trade-form tag input.
+ * @param tag The tag to validate (group prefix optional)
+ * @returns True if the tag's group and name are both within their limits
+ */
+export const isTagWithinLengthLimit = (tag: string): boolean => {
+  if (isGroupedTag(tag)) {
+    return (
+      getTagGroup(tag).trim().length <= MAX_TAG_GROUP_LENGTH &&
+      getTagName(tag).trim().length <= MAX_TAG_NAME_LENGTH
+    );
+  }
+  return tag.trim().length <= MAX_TAG_NAME_LENGTH;
 };
 
 /**
