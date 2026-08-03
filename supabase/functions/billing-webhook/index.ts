@@ -115,9 +115,11 @@ Deno.serve(async (req) => {
     return successResponse({ applied: false }, 'Reference mismatch');
   }
 
-  // Metadata is echoed on the verified transaction; fall back to the webhook
-  // body only for its position, never for its figures.
-  const meta = (event.data?.meta ?? event.meta ?? {}) as Partial<EventMeta>;
+  // Metadata comes from the VERIFIED transaction. E2E-verified 2026-08-03:
+  // Flutterwave's charge.completed webhook body does not include meta at all —
+  // only verify_by_reference returns it. The webhook-body fallback is kept for
+  // hypothetical deliveries that do carry it, but the verified copy wins.
+  const meta = (verified.meta ?? event.data?.meta ?? event.meta ?? {}) as Partial<EventMeta>;
   if (!meta.user_id || !meta.kind) {
     // A charge we didn't initiate (e.g. a dashboard test) — nothing to apply.
     log('charge.completed without our metadata — ignored', 'warn', { reference });
@@ -247,6 +249,10 @@ async function applyInitial(
       billing_cycle: cycle,
       gateway_customer_code: charge.customerId,
       gateway_card_token: charge.cardToken,
+      // Display-only card fields (sanitized, token stripped) — without this the
+      // billing page shows no card-on-file until the first card update.
+      // E2E finding 2026-08-03: was missing from the initial-activation write.
+      gateway_card_details: charge.cardDetails,
       // Flutterwave tokens expire a year after capture; stamp it so the
       // pre-expiry re-tokenization prompt has something to measure against.
       gateway_token_captured_at: charge.cardToken ? paidAt.toISOString() : null,

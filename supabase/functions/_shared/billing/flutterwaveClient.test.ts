@@ -317,6 +317,30 @@ Deno.test('verifyByReference queries by tx_ref and url-encodes it', async () => 
   assertEquals(captured[0].url.includes('rnw-u%2F1-a0'), true);
 });
 
+Deno.test('verifyByReference surfaces the transaction meta (webhook body has none)', async () => {
+  // E2E finding 2026-08-03: charge.completed webhook deliveries carry NO meta;
+  // the only way to map a charge to a user/tier is the verified transaction.
+  // If this mapping breaks, every activation silently no-ops with
+  // "No metadata" — exactly the bug this test pins.
+  const result = await verifyByReference(
+    'r1',
+    stubFetch({
+      status: 'success',
+      message: 'ok',
+      data: {
+        id: 7,
+        tx_ref: 'r1',
+        status: 'successful',
+        amount: 19,
+        currency: 'USD',
+        meta: { user_id: 'u-1', tier: 'lite', cycle: 'monthly', kind: 'initial' },
+      },
+    }),
+  );
+  assertEquals(result?.meta?.user_id, 'u-1');
+  assertEquals(result?.meta?.kind, 'initial');
+});
+
 Deno.test('verifyByReference returns null for an unknown reference', async () => {
   // Distinguishes "never charged" from "charged and failed" — crash recovery
   // must not treat an unknown reference as a failed charge.

@@ -73,6 +73,13 @@ export interface ChargeResult {
   /** Normalised to minor units so callers never juggle both scales. */
   amountCents: number | null;
   currency: string | null;
+  /**
+   * The `meta` we attached at initialize, echoed back on the transaction.
+   * E2E-verified 2026-08-03: Flutterwave's charge.completed WEBHOOK body does
+   * NOT carry meta, but verify_by_reference does — so entitlement mapping must
+   * read it from here, never from the webhook payload.
+   */
+  meta: Record<string, unknown> | null;
 }
 
 function secretKey(): string {
@@ -207,6 +214,7 @@ function toChargeResult(env: FlutterwaveEnvelope<any>, fallbackRef: string | nul
     customerId: d.customer?.id != null ? String(d.customer.id) : null,
     amountCents: typeof d.amount === 'number' ? centsFromMajor(d.amount) : null,
     currency: d.currency ?? null,
+    meta: d.meta && typeof d.meta === 'object' ? d.meta : null,
   };
 }
 
