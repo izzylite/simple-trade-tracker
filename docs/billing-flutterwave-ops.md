@@ -134,6 +134,15 @@ body, **every** event is re-verified against `verify_by_reference` before any
 entitlement is granted; the webhook payload is trusted only for the event type
 and the `tx_ref`.
 
+Two behaviours observed E2E (2026-08-03, sandbox):
+
+- The `charge.completed` **body carries no `meta`** — entitlement mapping reads
+  meta from the verify response, never the delivery payload.
+- Delivery is **slow** (~97s observed; sometimes longer). The billing page's
+  realtime subscription flips the tier whenever it lands. If an activation seems
+  missing, check `verify_by_reference` for the tx_ref first, then re-deliver the
+  event (signed) — the duplicate gate makes re-delivery safe.
+
 ## Renewal cron (pg_cron, hourly)
 
 Hourly is required, not a preference: the 1h claim lease in
