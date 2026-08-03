@@ -6,7 +6,7 @@ const RefundContent: React.FC = () => (
     <Typography variant="body1">
       This Refund Policy explains when refunds are available on JournoTrades paid plans and how to
       request one. It applies to all paid subscriptions. Subscriptions are sold by JournoTrades;
-      payments are processed by Paystack, our payment processor.
+      payments are processed by Flutterwave, our payment processor.
     </Typography>
 
     <Typography variant="h3" component="h2">1. 14-day refund window</Typography>
@@ -20,8 +20,8 @@ const RefundContent: React.FC = () => (
     <Typography variant="body1">
       Email <Link href="mailto:support@journotrades.com">support@journotrades.com</Link> from the
       address on your account, or contact us in-app. Include your account email and, if you have
-      it handy, the transaction reference from your Paystack payment receipt. We process approved
-      refunds within 5 to 10 business days through Paystack to your original payment method. The
+      it handy, the transaction reference from your Flutterwave payment receipt. We process approved
+      refunds within 5 to 10 business days through Flutterwave to your original payment method. The
       time it takes to land back in your account depends on your card issuer or bank.
     </Typography>
 

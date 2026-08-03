@@ -36,7 +36,7 @@ export async function checkOrionAccess(userId: string): Promise<TierGateResult> 
   const currentPeriodEnd = sub?.current_period_end as string | undefined;
 
   // Access policy:
-  // - active / trialing / past_due: full access (paystack-renew's dunning
+  // - active / trialing / past_due: full access (billing-renew's dunning
   //   ladder retries during past_due; access holds until the final retry fails)
   // - cancelled: grace access while now < current_period_end (cancellation is
   //   scheduled at period end; we mirror that). Once period_end passes, denied.

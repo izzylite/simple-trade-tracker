@@ -6,7 +6,7 @@ import { TierCard } from 'features/billing/pricing/TierCard';
 import { ComparisonTable } from 'features/billing/pricing/ComparisonTable';
 import { PricingFAQ } from 'features/billing/pricing/PricingFAQ';
 import { useAuth } from 'contexts/SupabaseAuthContext';
-import { startPaystackCheckout } from 'features/billing/paystack/paystackCheckout';
+import { startFlutterwaveCheckout } from 'features/billing/flutterwave/flutterwaveCheckout';
 import { useSubscription } from 'features/billing/contexts/SubscriptionContext';
 import ChangePlanDialog from 'features/billing/components/ChangePlanDialog';
 
@@ -22,9 +22,9 @@ const PricingPage: React.FC = () => {
   } | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   // Guards against double-submission from rapid/duplicate CTA clicks while a
-  // startPaystackCheckout call is already in flight (checkout popup init is
-  // async and TierCard's button has no built-in disabled/loading prop to
-  // wire a visual guard through, so this is enforced at the handler level).
+  // startFlutterwaveCheckout call is already in flight (initialize is async and
+  // TierCard's button has no built-in disabled/loading prop to wire a visual
+  // guard through, so this is enforced at the handler level).
   const ctaBusyRef = useRef(false);
 
   const handleCta = async (tierId: Tier, ctaCycle: BillingCycle = cycle) => {
@@ -42,20 +42,19 @@ const PricingPage: React.FC = () => {
       return;
     }
     if (isPaid) {
-      // Card already on file — plan changes go through paystack-change-tier.
+      // Card already on file — plan changes go through billing-change-tier.
       setChangeTarget({ tier: tierId, cycle: ctaCycle });
       return;
     }
     if (ctaBusyRef.current) return;
     ctaBusyRef.current = true;
     try {
-      const result = await startPaystackCheckout({ tier: tierId, cycle: ctaCycle });
-      if (result.status === 'success') {
-        navigate('/account/billing?status=success');
-      }
+      // Redirects to Flutterwave's hosted checkout on success — nothing after
+      // this resolves in the happy path, and Flutterwave brings the user back
+      // to /account/billing itself. Only failures return control here.
+      await startFlutterwaveCheckout({ tier: tierId, cycle: ctaCycle });
     } catch {
       setCtaError('Checkout is unavailable right now. Please try again in a moment.');
-    } finally {
       ctaBusyRef.current = false;
     }
   };

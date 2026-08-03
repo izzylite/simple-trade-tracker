@@ -57,13 +57,16 @@ const TermsContent: React.FC = () => (
 
     <Typography variant="h3" component="h2">6. Subscriptions and billing</Typography>
     <Typography variant="body1">
-      Paid plans are sold by JournoTrades. Payments are processed by Paystack, our payment
-      processor. Your card details are entered directly into Paystack's secure payment window and
-      never touch our servers; we store a tokenized card authorization (card brand, last four
-      digits, and expiry date) so renewals can be charged. Plans, prices, and billing cycles are
+      Paid plans are sold by JournoTrades. Payments are processed by Flutterwave, our payment
+      processor. Your card details are entered on Flutterwave's secure checkout page and never touch
+      our servers; we store a tokenized card reference (card type, first six and last four digits,
+      and expiry date) so renewals can be charged. Plans, prices, and billing cycles are
       described on our <Link component={RouterLink} to="/pricing">pricing page</Link>. Subscriptions
-      auto-renew at the end of each billing cycle until you cancel. Cancellations take effect at the
-      end of the current cycle; you retain access through that date. Refunds are governed by our{' '}
+      auto-renew at the end of each billing cycle until you cancel. Stored card authorizations
+      expire after one year, and your bank may occasionally require you to re-authorise a renewal;
+      if that happens we will notify you and ask you to re-enter your card to keep the plan active.
+      Cancellations take effect at the end of the current cycle; you retain access through that
+      date. Refunds are governed by our{' '}
       <Link component={RouterLink} to="/refunds">refund policy</Link>.
     </Typography>
 

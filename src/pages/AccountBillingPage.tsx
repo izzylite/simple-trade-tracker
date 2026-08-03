@@ -15,7 +15,10 @@ import CardShell from 'components/common/CardShell';
 import { supabase } from 'config/supabase';
 import { useAuth } from 'contexts/SupabaseAuthContext';
 import { useSubscription } from 'features/billing/contexts/SubscriptionContext';
-import { startPaystackCheckout } from 'features/billing/paystack/paystackCheckout';
+import {
+  readRedirectOutcome,
+  startFlutterwaveCheckout,
+} from 'features/billing/flutterwave/flutterwaveCheckout';
 import InvoiceHistoryTable from 'features/billing/components/InvoiceHistoryTable';
 import type { BillingCycle, Tier } from 'features/billing/pricing/tierData';
 
@@ -25,7 +28,12 @@ interface SubRow {
   billing_cycle: string | null;
   current_period_end: string | null;
   cancel_at_period_end: boolean;
-  paystack_authorization: { brand?: string; last4?: string } | null;
+  /** Display-only card fields; the reusable token is never exposed here. */
+  gateway_card_details: {
+    last_4digits?: string;
+    issuer?: string;
+    type?: string;
+  } | null;
   pending_change: { tier?: string; cycle?: string } | null;
 }
 
@@ -66,7 +74,10 @@ const AccountBillingPage: React.FC = () => {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const justPurchased = searchParams.get('status') === 'success';
+  // Advisory only: Flutterwave appends this on the redirect back, and anyone can
+  // forge it. It picks which message to show while the webhook lands — the tier
+  // itself always comes from the subscription row.
+  const redirectOutcome = readRedirectOutcome(searchParams);
 
   const loadSub = useCallback(async () => {
     if (!user) return;
@@ -74,7 +85,7 @@ const AccountBillingPage: React.FC = () => {
       .from('subscriptions')
       .select(
         'tier, status, billing_cycle, current_period_end, ' +
-          'cancel_at_period_end, paystack_authorization, pending_change',
+          'cancel_at_period_end, gateway_card_details, pending_change',
       )
       .eq('user_id', user.id)
       .maybeSingle();
@@ -100,7 +111,7 @@ const AccountBillingPage: React.FC = () => {
     setError(null);
     try {
       const { data, error: invokeError } = await supabase.functions.invoke(
-        'paystack-cancel',
+        'billing-cancel',
         { body: { cancel } },
       );
       if (invokeError || !data?.success) {
@@ -127,24 +138,20 @@ const AccountBillingPage: React.FC = () => {
     setBusy(true);
     setError(null);
     try {
-      const result = await startPaystackCheckout({
+      // Redirects to Flutterwave on success; the confirmation message is shown
+      // when the user lands back here, driven by the webhook updating the row.
+      // Deliberately no setBusy(false) on that path — the page is leaving.
+      await startFlutterwaveCheckout({
         tier: sub.tier,
         cycle: (sub.billing_cycle as BillingCycle) ?? 'monthly',
         kind: 'card_update',
       });
-      if (result.status === 'success') {
-        setNotice(
-          'Card updated. A small one-time verification charge was made.',
-        );
-        await loadSub();
-      }
     } catch (err) {
       setError(
         err instanceof Error && err.message
           ? err.message
           : 'Could not start the card update. Please try again.',
       );
-    } finally {
       setBusy(false);
     }
   };
@@ -157,7 +164,7 @@ const AccountBillingPage: React.FC = () => {
     );
   }
 
-  const auth = sub?.paystack_authorization;
+  const card = sub?.gateway_card_details;
   const isPaidTier = sub && sub.tier !== 'free';
 
   return (
@@ -176,9 +183,20 @@ const AccountBillingPage: React.FC = () => {
           {notice}
         </Alert>
       )}
-      {justPurchased && (
+      {redirectOutcome === 'successful' && (
         <Alert severity="success" sx={{ mb: 3 }}>
-          Thanks for subscribing. Your plan may take a few seconds to activate.
+          Payment received. Your plan may take a few seconds to activate.
+        </Alert>
+      )}
+      {redirectOutcome === 'cancelled' && (
+        <Alert severity="info" sx={{ mb: 3 }}>
+          Checkout was cancelled — nothing has been charged.
+        </Alert>
+      )}
+      {redirectOutcome === 'failed' && (
+        <Alert severity="error" sx={{ mb: 3 }}>
+          That payment didn't go through. No charge was made — please try again
+          or use a different card.
         </Alert>
       )}
 
@@ -215,9 +233,10 @@ const AccountBillingPage: React.FC = () => {
               : 'next renewal'}
           </Typography>
         )}
-        {isPaidTier && auth?.last4 && (
+        {isPaidTier && card?.last_4digits && (
           <Typography variant="body2" sx={{ color: 'text.secondary', mb: 2 }}>
-            Card on file: {(auth.brand ?? 'card').trim()} •••• {auth.last4}
+            Card on file: {(card.type ?? card.issuer ?? 'card').trim()} ••••{' '}
+            {card.last_4digits}
           </Typography>
         )}
 
@@ -264,7 +283,7 @@ const AccountBillingPage: React.FC = () => {
           variant="caption"
           sx={{ display: 'block', mt: 2, color: 'text.secondary' }}
         >
-          Payments are processed securely by Paystack. Card details never
+          Payments are processed securely by Flutterwave. Card details never
           touch our servers.
         </Typography>
       </CardShell>

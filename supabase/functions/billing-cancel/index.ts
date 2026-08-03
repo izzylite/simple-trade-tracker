@@ -24,10 +24,10 @@ Deno.serve(async (req) => {
   const service = createServiceClient();
   const { data } = await service
     .from('subscriptions')
-    .select('tier, status')
+    .select('tier')
     .eq('user_id', authed.user.id)
     .maybeSingle();
-  const sub = data as { tier: string; status: string } | null;
+  const sub = data as { tier: string } | null;
   if (!sub || sub.tier === 'free') {
     return errorResponse('No paid subscription on file', 400);
   }

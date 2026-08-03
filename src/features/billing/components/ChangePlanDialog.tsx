@@ -32,7 +32,7 @@ interface ChangePlanDialogProps {
 /**
  * Confirms a plan change for an already-subscribed user. Same-cycle price
  * increases charge a prorated difference today; everything else applies at
- * the next renewal (mirrors paystack-change-tier's branching).
+ * the next renewal (mirrors billing-change-tier's branching).
  */
 export const ChangePlanDialog: React.FC<ChangePlanDialogProps> = ({
   open,
@@ -55,7 +55,7 @@ export const ChangePlanDialog: React.FC<ChangePlanDialogProps> = ({
     setError(null);
     try {
       const { data, error: invokeError } = await supabase.functions.invoke(
-        'paystack-change-tier',
+        'billing-change-tier',
         { body: { tier: target.tier, cycle: target.cycle } },
       );
       const applied = data?.data?.applied as
@@ -73,6 +73,19 @@ export const ChangePlanDialog: React.FC<ChangePlanDialogProps> = ({
           }
         } catch {
           /* non-JSON body or consumed stream — keep the message above */
+        }
+        // Machine-readable codes from billing-change-tier get human copy here.
+        // A Flutterwave token can need fresh 3DS or be past its one-year life;
+        // either way retrying the same saved card can't fix it, so point the
+        // user at Update card instead of implying the charge might work later.
+        if (errorMessage === 'card_reauth_required') {
+          errorMessage =
+            'Your saved card needs to be re-authorised before we can charge ' +
+            'it. Use "Update card" in Billing, then try changing plan again.';
+        } else if (errorMessage === 'no_card_on_file') {
+          errorMessage =
+            'We don\'t have a card on file for you. Add one from Billing to ' +
+            'change your plan.';
         }
         setError(errorMessage);
         return;

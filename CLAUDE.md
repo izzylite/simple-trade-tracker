@@ -400,6 +400,46 @@ opensrc path draft-js
 # then: Grep pattern "convertFromHTML" path <that-path>/src
 ```
 
+### Payment Gateway Documentation (Flutterwave) — STRICT
+
+Billing runs on **Flutterwave v3**. Never implement, change, or debug a billing
+code path from memory — check the docs every time. Payment bugs cost real money
+and are often silent.
+
+**⚠️ Version hazard — read before opening any link.**
+`https://developer.flutterwave.com/docs/…` (no version segment) serves **v4.0**
+documentation. We are on **v3**. v4 differs in ways that break silently if
+cross-applied: OAuth client-credentials instead of a static secret key,
+`payment_method_id` instead of card tokens, `X-Idempotency-Key`, and different
+webhook signing. Always confirm which version a page describes before trusting it.
+
+**Source-of-truth ladder — walk top-down, stop at the first that answers:**
+
+1. **v3 REST reference** — `https://developer.flutterwave.com/v3.0/docs/` and
+   `https://developer.flutterwave.com/v3.0/reference/`. Authoritative for exact
+   endpoint paths, request/response shapes, and required fields. Official REST
+   paths beat SDK shorthand (the Node SDK docs abbreviate
+   `/v3/tokenized-charges` as `/tokenized/charge` — the full REST path is correct).
+2. **Context7 `/flutterwave/node-v3`** — v3-specific, High reputation, benchmark
+   85.5. Best source for *required-field lists* and real response payloads, which
+   the prose docs frequently omit. Use for concrete examples.
+3. **Best practices** — `https://developer.flutterwave.com/docs/best-practices`
+   (v4 page, but the guidance is version-agnostic and binding on us):
+   - Verify every payment before giving value: confirm **amount, currency,
+     transaction reference, and customer details**.
+   - Give value only on *definite* API responses — never on an ambiguous one.
+   - Set a webhook signature in Settings → Webhooks and verify every delivery.
+   - Token-protected calls from the backend only, never the client.
+   - Credentials in env/secrets managers, never hardcoded. HTTPS, TLS 1.2+.
+   - Log privileged and sensitive-data operations; never leak internals to users.
+4. **Context7 `/llmstxt/developer_flutterwave_llms_txt`** — official site mirror,
+   broad coverage but low benchmark (28.33) and tracks the v4 site. Last resort,
+   and verify the version of anything it returns.
+
+**Before touching billing code, re-read `docs/billing-flutterwave-ops.md`** — its
+"Operational invariants" section encodes the traps that already bit us (major-unit
+amounts, frozen reference formats, never trusting webhook figures, token expiry).
+
 ### UI/UX Preferences
 - Rounded tab styling and curved cards
 - Tooltips for calculations and complex UI elements

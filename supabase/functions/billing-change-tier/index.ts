@@ -14,7 +14,9 @@ import {
   isPaidTier,
 } from '../_shared/billing/tierAmounts.ts';
 import { prorateUpgradeCents } from '../_shared/billing/proration.ts';
-import { chargeAuthorization } from '../_shared/billing/paystackClient.ts';
+import { chargeToken, clientIpFrom } from '../_shared/billing/flutterwaveClient.ts';
+
+const TOKEN_LIFETIME_MS = 365 * 24 * 60 * 60 * 1000;
 
 interface SubRow {
   tier: string;
@@ -22,7 +24,8 @@ interface SubRow {
   billing_cycle: string | null;
   current_period_start: string | null;
   current_period_end: string | null;
-  paystack_authorization_code: string | null;
+  gateway_card_token: string | null;
+  gateway_token_captured_at: string | null;
   billing_email: string | null;
   currency: string | null;
 }
@@ -47,7 +50,7 @@ Deno.serve(async (req) => {
     .from('subscriptions')
     .select(
       'tier, status, billing_cycle, current_period_start, current_period_end, ' +
-        'paystack_authorization_code, billing_email, currency',
+        'gateway_card_token, gateway_token_captured_at, billing_email, currency',
     )
     .eq('user_id', authed.user.id)
     .maybeSingle();
@@ -97,8 +100,16 @@ Deno.serve(async (req) => {
     });
   }
 
-  if (!sub.paystack_authorization_code || !sub.billing_email) {
+  if (!sub.gateway_card_token || !sub.billing_email) {
     return errorResponse('no_card_on_file', 409);
+  }
+  if (
+    sub.gateway_token_captured_at &&
+    Date.now() - new Date(sub.gateway_token_captured_at).getTime() > TOKEN_LIFETIME_MS
+  ) {
+    // Flutterwave tokens die at one year. Charging would just decline, so send
+    // the user to re-tokenize instead of taking them through a failure first.
+    return errorResponse('card_reauth_required', 409);
   }
 
   const delta = prorateUpgradeCents({
@@ -111,22 +122,19 @@ Deno.serve(async (req) => {
 
   if (delta > 0) {
     // Time-scoped reference: retries after a decline mint a new reference.
-    // Dash-separated: Paystack's documented reference alphabet is alphanumeric
-    // plus `-`, `.`, `=` — underscores are not documented as allowed.
+    // Dash-separated to stay inside Flutterwave's reference alphabet.
     const reference =
       `upg-${authed.user.id}-${targetTier}-${targetCycle}-${Date.now()}`;
-    const charge = await chargeAuthorization({
-      authorizationCode: sub.paystack_authorization_code,
+    const charge = await chargeToken({
+      token: sub.gateway_card_token,
       email: sub.billing_email,
       amountCents: delta,
       currency: sub.currency ?? billingCurrency(),
       reference,
-      metadata: {
-        user_id: authed.user.id,
-        tier: targetTier,
-        cycle: targetCycle,
-        kind: 'upgrade_proration',
-      },
+      narration: `JournoTrades upgrade to ${targetTier}`,
+      // The user is present for an upgrade, so send their real IP rather than
+      // the merchant-initiated placeholder.
+      ip: clientIpFrom(req),
     });
     const { error: ledgerErr } = await service.from('billing_charges').upsert(
       {
@@ -139,7 +147,7 @@ Deno.serve(async (req) => {
         currency: sub.currency ?? billingCurrency(),
         status: charge.success ? 'success' : 'failed',
         gateway_response: charge.gatewayResponse,
-        paystack_id: charge.paystackId,
+        gateway_txn_id: charge.transactionId,
       },
       { onConflict: 'reference', ignoreDuplicates: true },
     );
@@ -150,10 +158,17 @@ Deno.serve(async (req) => {
       });
     }
     if (!charge.success) {
-      log('Upgrade proration charge declined', 'warn', {
+      log('Upgrade proration charge not completed', 'warn', {
         userId: authed.user.id,
         reason: charge.gatewayResponse,
+        authRequired: charge.authRequired,
       });
+      // A 3DS demand is not a decline. We can't complete it inline here (the
+      // saved token has no browser attached), so route the user to re-enter the
+      // card, which produces a freshly authorised token.
+      if (charge.authRequired) {
+        return errorResponse('card_reauth_required', 409);
+      }
       return errorResponse(
         `Card declined: ${charge.gatewayResponse ?? 'charge failed'}`,
         402,

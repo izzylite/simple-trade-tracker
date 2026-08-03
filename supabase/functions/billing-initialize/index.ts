@@ -15,9 +15,9 @@ import {
   isPaidTier,
 } from '../_shared/billing/tierAmounts.ts';
 import {
-  initializeTransaction,
-  type PaystackMetadata,
-} from '../_shared/billing/paystackClient.ts';
+  type FlutterwaveMeta,
+  initializePayment,
+} from '../_shared/billing/flutterwaveClient.ts';
 
 Deno.serve(async (req) => {
   const cors = handleCors(req);
@@ -29,12 +29,18 @@ Deno.serve(async (req) => {
   const email = authed.user.email;
   if (!email) return errorResponse('Account has no email on file', 400);
 
+  const appBase = Deno.env.get('APP_BASE_URL');
+  if (!appBase) {
+    log('APP_BASE_URL not configured — cannot build redirect_url', 'error');
+    return errorResponse('Checkout not configured', 500);
+  }
+
   const body = await parseJsonBody<{
     tier?: string;
     cycle?: string;
     kind?: string;
   }>(req);
-  const kind: PaystackMetadata['kind'] =
+  const kind: FlutterwaveMeta['kind'] =
     body?.kind === 'card_update' ? 'card_update' : 'initial';
 
   const service = createServiceClient();
@@ -57,6 +63,13 @@ Deno.serve(async (req) => {
     if (!subRow || subRow.tier === 'free') {
       return errorResponse('No paid subscription on file', 400);
     }
+    // Gate on status too, not just tier: a cancelled or paused subscription has
+    // nothing to renew, so taking a verification charge to re-tokenize a card we
+    // will never charge again is just billing someone for nothing. past_due IS
+    // allowed — that user needs a working card more than anyone.
+    if (!['active', 'trialing', 'past_due'].includes(subRow.status)) {
+      return errorResponse('Subscription is not active', 400);
+    }
     tier = subRow.tier;
     cycle = subRow.billing_cycle ?? 'monthly';
     amountCents = CARD_UPDATE_AMOUNT_CENTS;
@@ -64,7 +77,7 @@ Deno.serve(async (req) => {
     if (!isPaidTier(body?.tier) || !isBillingCycle(body?.cycle)) {
       return errorResponse('Invalid tier or cycle', 400);
     }
-    // Users with a live paid sub change plans via paystack-change-tier
+    // Users with a live paid sub change plans via billing-change-tier
     // (card already on file) — a second checkout would double-bill.
     const hasLivePaidSub = !!subRow && subRow.tier !== 'free' &&
       ['active', 'trialing', 'past_due'].includes(subRow.status);
@@ -76,19 +89,30 @@ Deno.serve(async (req) => {
     amountCents = amountFor(body.tier, body.cycle);
   }
 
+  // Flutterwave requires the caller to mint tx_ref (Paystack generated its own
+  // reference server-side). Time-scoped so an abandoned checkout never blocks a
+  // retry: an unpaid reference is dead weight, and reusing one gets rejected.
+  // Dash-separated to stay inside Flutterwave's reference alphabet.
+  const reference = `ini-${authed.user.id}-${Date.now()}`;
+
   try {
-    const result = await initializeTransaction({
+    const result = await initializePayment({
       email,
       amountCents,
       currency: billingCurrency(),
-      metadata: { user_id: authed.user.id, tier, cycle, kind },
+      reference,
+      // Hosted checkout returns the browser here. The page reads the
+      // subscription row rather than trusting the redirect's query params —
+      // anyone can forge a GET back to this URL.
+      redirectUrl: `${appBase.replace(/\/$/, '')}/account/billing`,
+      meta: { user_id: authed.user.id, tier, cycle, kind },
     });
     return successResponse({
-      access_code: result.access_code,
+      payment_link: result.paymentLink,
       reference: result.reference,
     });
   } catch (err) {
-    log('Paystack initialize failed', 'error', err);
+    log('Flutterwave initialize failed', 'error', err);
     return errorResponse('Could not start checkout', 502);
   }
 });

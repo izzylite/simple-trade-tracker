@@ -19,7 +19,7 @@ const FAQ: { q: string; a: string }[] = [
   },
   {
     q: 'What is the refund policy?',
-    a: '14-day refund window from the date of purchase. Email us and we will issue the refund through Paystack to your original payment method.',
+    a: '14-day refund window from the date of purchase. Email us and we will issue the refund through Flutterwave to your original payment method.',
   },
   {
     q: 'Do you offer team plans?',

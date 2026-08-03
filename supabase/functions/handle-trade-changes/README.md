@@ -44,7 +44,7 @@ hardened since:
 ## Auth
 
 Deployed `verify_jwt = false` (a DB webhook can't present a user JWT), so the
-function authenticates itself with a **shared secret**, mirroring `paystack-renew`
+function authenticates itself with a **shared secret**, mirroring `billing-renew`
 and `dispatch-reminders`:
 
 - `notify_trade_changes()` reads `trade_webhook_secret` from `vault.decrypted_secrets`

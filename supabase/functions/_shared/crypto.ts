@@ -6,8 +6,8 @@
  * functions tree. Single source of truth — every webhook signer, hash
  * helper, and signature verifier imports from here.
  *
- * Consumers: customTools/signing.ts, billing/signature.ts (Paystack
- * webhook), paystack-renew, process-economic-events,
+ * Consumers: customTools/signing.ts, billing/signature.ts (Flutterwave
+ * webhook), billing-renew, process-economic-events,
  * ai-trading-agent/imageRehost.
  */
 

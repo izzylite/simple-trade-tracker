@@ -2,19 +2,20 @@
 #
 # Functions not listed here use the default (verify_jwt = true).
 #
-# Paystack calls our webhook without a user JWT — it authenticates the
-# request itself via the x-paystack-signature header (HMAC-SHA512 of the raw
-# request body, verified in supabase/functions/_shared/billing/signature.ts).
+# Flutterwave calls our webhook without a user JWT — it authenticates the
+# request itself via the flutterwave-signature header (HMAC-SHA256 of the raw
+# request body) or the verif-hash header, both verified in
+# supabase/functions/_shared/billing/signature.ts.
 # JWT verification must stay disabled for this function. Lock it here so
 # future redeploys via the CLI / dashboard don't silently re-enable JWT
-# verification and 401 every webhook delivery (charge.success, etc.) before
+# verification and 401 every webhook delivery (charge.completed, etc.) before
 # the function body even runs.
-[functions.paystack-webhook]
+[functions.billing-webhook]
 verify_jwt = false
 
 # Called by pg_cron with the x-renew-secret shared secret — no JWT.
 # Must stay verify_jwt=false or every cron invocation 401s at the gateway.
-[functions.paystack-renew]
+[functions.billing-renew]
 verify_jwt = false
 
 # Called by the trades -> notify_trade_changes() DB webhook (no JWT); authenticates
