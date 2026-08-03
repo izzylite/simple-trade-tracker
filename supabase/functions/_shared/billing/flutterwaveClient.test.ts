@@ -129,13 +129,30 @@ Deno.test('chargeToken sends every documented required field', async () => {
     reference: 'r1',
     fetchFn: stubFetch({ status: 'success', message: 'ok', data: { status: 'successful', amount: 19 } }, captured),
   });
-  for (const field of ['token', 'currency', 'country', 'amount', 'email', 'ip', 'narration', 'tx_ref']) {
+  // redirect_url: E2E-verified required (gateway rejects its absence) and must
+  // be a public https URL — localhost is refused with "valid redirect url".
+  for (const field of ['token', 'currency', 'country', 'amount', 'email', 'ip', 'narration', 'tx_ref', 'redirect_url']) {
     assertEquals(
       captured[0].body?.[field] !== undefined,
       true,
       `missing required field: ${field}`,
     );
   }
+});
+
+Deno.test('tokenized redirect_url falls back to production when APP_BASE_URL is not public https', async () => {
+  const captured: Captured[] = [];
+  Deno.env.set('APP_BASE_URL', 'http://localhost:3000');
+  try {
+    await chargeToken({
+      token: 'tok', email: 'a@b.com', amountCents: 1900, currency: 'USD',
+      reference: 'r1',
+      fetchFn: stubFetch({ status: 'success', message: 'ok', data: { status: 'successful', amount: 19 } }, captured),
+    });
+  } finally {
+    Deno.env.delete('APP_BASE_URL');
+  }
+  assertEquals(captured[0].body?.redirect_url, 'https://journotrades.com/account/billing');
 });
 
 Deno.test('chargeToken prefers a supplied cardholder IP over the MIT placeholder', async () => {

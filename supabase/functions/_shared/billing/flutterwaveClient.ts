@@ -12,6 +12,22 @@ const FLW_API_BASE = 'https://api.flutterwave.com/v3';
  */
 const MIT_PLACEHOLDER_IP = '0.0.0.0';
 
+/**
+ * Redirect target for tokenized charges. E2E-verified 2026-08-03:
+ * /v3/tokenized-charges REJECTS requests without a redirect_url, and rejects
+ * non-public URLs (localhost fails "Please enter a valid redirect url").
+ * The URL is only ever visited if a cardholder completes a 3DS challenge, so
+ * the production billing page is the correct constant fallback even when
+ * APP_BASE_URL points at a dev machine.
+ */
+export function tokenizedRedirectUrl(): string {
+  const base = Deno.env.get('APP_BASE_URL') ?? '';
+  const publicBase = base.startsWith('https://')
+    ? base.replace(/\/$/, '')
+    : 'https://journotrades.com';
+  return `${publicBase}/account/billing`;
+}
+
 /** Extract the caller's IP from proxy headers, for user-present charges. */
 export function clientIpFrom(req: Request): string | undefined {
   const fwd = req.headers.get('x-forwarded-for');
@@ -254,6 +270,7 @@ export async function chargeToken(args: {
         ip: args.ip ?? MIT_PLACEHOLDER_IP,
         tx_ref: args.reference,
         narration: args.narration ?? 'JournoTrades subscription',
+        redirect_url: tokenizedRedirectUrl(),
       },
     },
     args.fetchFn,

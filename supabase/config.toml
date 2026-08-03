@@ -18,6 +18,17 @@ verify_jwt = false
 [functions.billing-renew]
 verify_jwt = false
 
+# User-facing billing functions REQUIRE a user JWT at the gateway. Pinned
+# explicitly because a one-off `--no-verify-jwt` deploy on 2026-08-03 proved
+# the flag is sticky across later plain deploys — the config entry is what
+# resets it.
+[functions.billing-initialize]
+verify_jwt = true
+[functions.billing-change-tier]
+verify_jwt = true
+[functions.billing-cancel]
+verify_jwt = true
+
 # Called by the trades -> notify_trade_changes() DB webhook (no JWT); authenticates
 # via the X-Trade-Webhook-Secret shared secret instead. Must stay verify_jwt=false
 # or the gateway 401s every trigger fire (deploys reset this to true otherwise).

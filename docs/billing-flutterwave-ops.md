@@ -35,15 +35,16 @@ Request via the dashboard support widget (routes to your account). Ask for:
 4. Whether `country` on a USD tokenized charge should be `NG` (our default, see
    `FLUTTERWAVE_COUNTRY`) or the cardholder's country.
 
-**You can determine (1) yourself without waiting.** Once
-`FLUTTERWAVE_SECRET_KEY` is set, run smoke step 1 to capture a token, then fire
-one tokenized charge (step 10):
+**DETERMINED EMPIRICALLY 2026-08-03: NOAUTH is OFF on this account.** A $1
+tokenized-charge probe returned `status: "pending"` + `auth_model: VBVSECURECODE`
++ a 3DS redirect. Every unattended renewal will soft-fail into the
+"Card needs re-authorising" path until support enables it. The ticket above is
+REQUIRED before opening signups. Re-run the probe after support confirms.
 
-- immediate `data.status === "successful"` → NOAUTH is on, silent renewals work
-- `auth_model` / `pending` / redirect → NOAUTH is off, the ticket is required
-
-Do not open signups until NOAUTH is confirmed working, either empirically or in
-writing.
+Also verified the same day: `ip: "0.0.0.0"` (MIT placeholder) is accepted, and
+`/v3/tokenized-charges` REQUIRES a public-https `redirect_url` (absent or
+localhost → "Please enter a valid redirect url"; handled by
+`tokenizedRedirectUrl()` in flutterwaveClient).
 
 ## Paystack decommission — DONE 2026-08-03
 
