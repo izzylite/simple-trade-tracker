@@ -353,8 +353,11 @@ async function handleFailure(
     sub.user_id,
     needsUserAction ? 'Card needs re-authorising' : 'Payment failed',
     needsUserAction
+      // No parenthetical reason here: for a 3DS demand the gateway's message is
+      // "Approved"/"Charge initiated", which reads as nonsense next to
+      // "needs re-authorising" (observed E2E 2026-08-03).
       ? `We couldn't renew your ${tier} plan because your card needs to be ` +
-        `re-authorised (${reason}). Please re-enter your card in Billing to ` +
+        `re-authorised. Please re-enter your card in Billing to ` +
         `keep your plan active.`
       : `We couldn't charge your card for the ${tier} plan (${reason}). ` +
         `We'll retry in ${delayDays} day${delayDays === 1 ? '' : 's'}. ` +
