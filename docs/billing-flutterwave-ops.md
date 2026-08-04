@@ -37,9 +37,35 @@ Request via the dashboard support widget (routes to your account). Ask for:
 
 **DETERMINED EMPIRICALLY 2026-08-03: NOAUTH is OFF on this account.** A $1
 tokenized-charge probe returned `status: "pending"` + `auth_model: VBVSECURECODE`
-+ a 3DS redirect. Every unattended renewal will soft-fail into the
-"Card needs re-authorising" path until support enables it. The ticket above is
-REQUIRED before opening signups. Re-run the probe after support confirms.
++ a 3DS redirect.
+
+**SUPPORT RESPONSE 2026-08-04 (agent "Lisa") — three binding facts:**
+
+1. **"NOAUTH recurring charge is currently unavailable for all Merchants."**
+   Not account-gated — platform-wide. Their recommended alternative is
+   Flutterwave-managed subscriptions (Payment Plans / recurring payment links),
+   where Flutterwave holds the token and auto-debits on schedule after the
+   customer's first 3DS-authenticated payment. Consequence: the self-managed
+   renewal engine (`claim_due_renewals` → `billing-renew` → tokenized charge)
+   CANNOT perform unattended renewals on v3 as things stand. See
+   "Renewal architecture decision" below.
+2. **International payments are BLOCKED until the business is CAC-registered.**
+   The account currently cannot accept non-Nigerian cards at all, so USD-priced
+   global launch is gated on CAC regardless of anything else. International
+   settlement is 5 working days once enabled.
+3. **`country` on a USD tokenized charge must be the CARDHOLDER's country**, not
+   `NG`. Our `FLUTTERWAVE_COUNTRY=NG` default is wrong per support; the
+   cardholder's country is available at `card.country` on the verify response
+   and could be persisted from `gateway_card_details`. Only relevant if
+   tokenized charges ever become usable.
+
+**Renewal architecture decision (OPEN):** with NOAUTH unavailable platform-wide,
+automated renewals on Flutterwave require adopting their **Payment Plans**
+(create plan via `/v3/payment-plans`, attach `payment_plan` at initialize;
+Flutterwave owns the charge schedule and retries; our webhook keeps owning
+entitlement per cycle). That parks `billing-renew`'s charge path, the dunning
+ladder, and self-managed proration as built. Do not start this rework without an
+explicit decision — recorded in the project memory as the open question.
 
 Also verified the same day: `ip: "0.0.0.0"` (MIT placeholder) is accepted, and
 `/v3/tokenized-charges` REQUIRES a public-https `redirect_url` (absent or
