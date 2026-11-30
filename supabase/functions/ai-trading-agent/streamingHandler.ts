@@ -34,8 +34,6 @@ export interface StreamingParams {
   allTools: GeminiFunctionDeclaration[];
   userId: string;
   calendarId: string | undefined;
-  projectRef: string;
-  supabaseAccessToken: string;
   supabaseUrl: string;
   userImages?: Array<{ url: string; mimeType: string }>;
   calendarTags?: string[];
@@ -157,7 +155,6 @@ async function runToolRound(s: TurnState, round: ChatRound, writeKeys: Set<strin
   }
   const results = await executeToolCalls(round.calls, {
     userId: s.p.userId, calendarId: s.p.calendarId, conversationId: s.p.conversationId,
-    projectRef: s.p.projectRef, supabaseAccessToken: s.p.supabaseAccessToken,
     supabaseClient: createServiceClient(),
   }, writeKeys, '');
   for (const { call, result } of results) {

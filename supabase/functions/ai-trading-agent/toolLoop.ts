@@ -5,7 +5,7 @@
  */
 
 import { log, createServiceClient } from '../_shared/supabase.ts';
-import { callMCPTool } from '../_shared/orionMcp.ts';
+import { ORION_SQL_TOOL_NAMES, executeOrionSqlTool } from '../_shared/orionSql.ts';
 import { dispatchWebhookTool, isWebhookTool } from '../_shared/customTools/runtime.ts';
 import { CUSTOM_TOOL_NAMES, executeCustomTool } from './tools.ts';
 import type { GeminiFunctionDeclaration } from './tools.ts';
@@ -31,8 +31,6 @@ export interface ToolExecContext {
   userId: string;
   calendarId: string | undefined;
   conversationId: string | undefined;
-  projectRef: string;
-  supabaseAccessToken: string;
   supabaseClient: ReturnType<typeof createServiceClient>;
 }
 
@@ -48,7 +46,10 @@ async function dispatchToolCall(call: ChatCall, ctx: ToolExecContext): Promise<s
       conversationId: ctx.conversationId ?? null,
     });
   }
-  return await callMCPTool(ctx.projectRef, ctx.supabaseAccessToken, call.name, call.args);
+  if (ORION_SQL_TOOL_NAMES.has(call.name)) {
+    return await executeOrionSqlTool(call.name, call.args, ctx.userId, ctx.supabaseClient);
+  }
+  return `Error: tool ${call.name} is not available.`;
 }
 
 /**

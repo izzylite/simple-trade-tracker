@@ -88,8 +88,8 @@ interface CustomTool {
 /**
  * Registry. Order here is the order Gemini sees in the function-declarations
  * array; the model leans on the first few when descriptions tie. Keep the
- * heavily-used tools (execute_sql is in the MCP set; search_web / market_data
- * lead the custom set) near the top.
+ * heavily-used tools near the top: execute_sql/list_tables come first (from
+ * _shared/orionSql.ts), then search_web / market_data lead the custom set.
  */
 const CUSTOM_TOOLS: readonly CustomTool[] = [
   { definition: searchWebTool, execute: (a, _c, s) => executeSearchWeb(a, s) },

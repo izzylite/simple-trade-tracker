@@ -1,25 +1,21 @@
 /**
- * Stopgap guard for Orion's Supabase-MCP tools (execute_sql / list_tables).
+ * Pre-filter for Orion's execute_sql (see _shared/orionSql.ts).
  *
- * WHY: the MCP server runs SQL as `supabase_read_only_user`, which has BYPASSRLS and
- * pg_read_all_data — it can read vault.decrypted_secrets, auth.users and every user's
- * rows. Until model-written SQL runs under a restricted, RLS-bound role (see
- * .planning/architecture/orion-sql-rls.md), this guard blocks the catastrophic paths:
- * non-Orion tools, sensitive schemas/catalogs, GUC tampering, non-allowlisted tables.
- *
- * It is a defence-in-depth filter, NOT a sandbox: cross-user reads inside the
- * allowlisted tables are still prevented only by the prompt's user_id rule.
+ * NOT the security boundary: the model's SQL runs in the database as orion_sql_reader
+ * (RLS-bound, read-only, per-user RESTRICTIVE policies, 8s timeout) — migration
+ * 20261130130000_orion_sql_reader_rls.sql. This filter rejects obviously out-of-scope
+ * queries early with a helpful message, and keeps defence in depth if a grant drifts.
  */
-
-/** MCP tools Orion may call. Anything else the model names is refused. */
-export const ALLOWED_MCP_TOOLS: ReadonlySet<string> = new Set(['execute_sql', 'list_tables']);
 
 /** Tables Orion's SQL may read (SCHEMA_REFERENCE in ai-trading-agent/systemPrompt.ts). */
 const ALLOWED_TABLES = new Set(['trades', 'calendars', 'notes', 'economic_events']);
 
-/** Set-returning functions allowed directly after FROM/JOIN. */
+/**
+ * Set-returning functions allowed directly after FROM/JOIN. generate_series is deliberately
+ * absent: an unbounded series spills to temp files (filled the disk in testing).
+ */
 const ALLOWED_FROM_FUNCTIONS = new Set([
-  'unnest', 'generate_series', 'jsonb_array_elements', 'jsonb_array_elements_text',
+  'unnest', 'jsonb_array_elements', 'jsonb_array_elements_text',
   'json_array_elements', 'json_array_elements_text', 'jsonb_each', 'jsonb_each_text',
   'jsonb_to_recordset',
 ]);
@@ -94,24 +90,4 @@ export function checkOrionSql(sql: unknown): string | null {
   if (!/^\s*(select|with)\b/.test(q)) return 'only SELECT / WITH queries are allowed';
   for (const [re, reason] of DENIED_PATTERNS) if (re.test(q)) return reason;
   return checkFromTargets(q);
-}
-
-/**
- * Gate one MCP call. Returns an "Error: ..." string (the MCP tool error contract)
- * when refused, or the (possibly constrained) args to forward.
- */
-export function guardMcpCall(
-  toolName: string,
-  args: Record<string, unknown>,
-): { refused: string } | { args: Record<string, unknown> } {
-  if (!ALLOWED_MCP_TOOLS.has(toolName)) {
-    return { refused: `Error: tool ${toolName} is not available.` };
-  }
-  if (toolName === 'list_tables') return { args: { ...args, schemas: ['public'] } };
-  const reason = checkOrionSql(args.query);
-  if (reason) {
-    return { refused: `Error: query refused (${reason}). Query only trades, calendars, notes ` +
-      'and economic_events, filtered to the current user.' };
-  }
-  return { args };
 }

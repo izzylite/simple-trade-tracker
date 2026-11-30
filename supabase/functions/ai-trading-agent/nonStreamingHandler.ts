@@ -36,8 +36,6 @@ export interface NonStreamingParams {
   calendarId: string | undefined;
   conversationId: string;
   supabaseUrl: string;
-  projectRef: string;
-  supabaseAccessToken: string;
   serviceClientForPersistence: ReturnType<typeof createServiceClient>;
 }
 
@@ -63,7 +61,6 @@ async function runLoop(
     model, transcript, system: p.systemPrompt, tools: p.allTools, first, usage,
     exec: {
       userId: p.userId, calendarId: p.calendarId, conversationId: p.conversationId,
-      projectRef: p.projectRef, supabaseAccessToken: p.supabaseAccessToken,
     },
     clientForBatch: () => createServiceClient(),
     logPrefix: '[non-streaming] ',

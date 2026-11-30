@@ -24,9 +24,7 @@
  */
 
 import { corsHeaders, handleCors, log, createServiceClient, successResponse } from '../_shared/supabase.ts';
-import {
-  getCachedMCPTools,
-} from '../_shared/orionMcp.ts';
+import { ORION_SQL_TOOLS } from '../_shared/orionSql.ts';
 import { fetchMemory } from '../_shared/memory/index.ts';
 import { fetchGuidelineReminder } from '../_shared/orionGuideline.ts';
 import { GUIDELINE_TAG } from '../_shared/noteTags.ts';
@@ -243,23 +241,15 @@ Deno.serve(async (req: Request) => {
     log(`Message length: ${effectiveMessage.length}, History: ${priorHistory.length}, Images: ${images?.length || 0}`, 'info');
 
     const supabaseUrl = Deno.env.get('SUPABASE_URL')!;
-    const projectRef = supabaseUrl.match(/https:\/\/([^.]+)\.supabase\.co/)?.[1];
-    const supabaseAccessToken = Deno.env.get('AGENT_SUPABASE_ACCESS_TOKEN');
-    if (!projectRef || !supabaseAccessToken) {
-      throw new Error('Supabase configuration missing');
-    }
-
-    log(`Getting MCP tools for project ${projectRef}`, 'info');
-    const [geminiMcpTools, preloadedMemory, guidelineReminder] = await Promise.all([
-      getCachedMCPTools(projectRef, supabaseAccessToken, ['execute_sql', 'list_tables']),
+    const [preloadedMemory, guidelineReminder] = await Promise.all([
       fetchMemory(userId, calendarId),
       fetchGuidelineReminder(userId, calendarId),
     ]);
-    log(`Using ${geminiMcpTools.length} MCP tools (filtered)`, 'info');
 
     const customTools = getAllCustomTools();
     const userWebhookTools = await loadUserWebhookTools(userId);
-    const allTools = [...geminiMcpTools, ...customTools, ...userWebhookTools];
+    // SQL tools run natively as the RLS-bound orion_sql_reader (no Supabase MCP).
+    const allTools = [...ORION_SQL_TOOLS, ...customTools, ...userWebhookTools];
 
     const preloadedTrade = focusedTradeId
       ? await fetchFocusedTrade(focusedTradeId, userId)
@@ -309,8 +299,6 @@ Deno.serve(async (req: Request) => {
         allTools,
         userId,
         calendarId,
-        projectRef,
-        supabaseAccessToken,
         supabaseUrl,
         userImages: allImages.length > 0 ? allImages : images,
         calendarTags: calendarContext?.tags,
@@ -329,8 +317,6 @@ Deno.serve(async (req: Request) => {
       calendarId,
       conversationId,
       supabaseUrl,
-      projectRef,
-      supabaseAccessToken,
       serviceClientForPersistence,
     });
 

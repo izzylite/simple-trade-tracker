@@ -1,6 +1,6 @@
 // Run with: deno test --allow-env supabase/functions/_shared/orionSqlGuard.test.ts
 import { assert, assertEquals } from 'https://deno.land/std@0.224.0/assert/mod.ts';
-import { checkOrionSql, guardMcpCall } from './orionSqlGuard.ts';
+import { checkOrionSql } from './orionSqlGuard.ts';
 
 const U = "user_id = '3d72a36e-ce9a-4531-a1ee-5eb4b815ada1'";
 
@@ -47,11 +47,6 @@ Deno.test('blocks writes, multi-statements and non-allowlisted tables', () => {
   assert(checkOrionSql('') !== null);
 });
 
-Deno.test('guardMcpCall: only execute_sql/list_tables; list_tables pinned to public', () => {
-  assert('refused' in guardMcpCall('get_logs', {}));
-  assert('refused' in guardMcpCall('apply_migration', { query: 'select 1' }));
-  const lt = guardMcpCall('list_tables', { schemas: ['vault', 'auth'] });
-  assert('args' in lt && JSON.stringify(lt.args.schemas) === '["public"]');
-  const bad = guardMcpCall('execute_sql', { query: 'select * from vault.secrets' });
-  assert('refused' in bad && bad.refused.startsWith('Error: '));
+Deno.test('blocks unbounded generate_series (temp-file disk exhaustion)', () => {
+  assert(checkOrionSql('select count(*) from generate_series(1, 3000000000) g') !== null);
 });

@@ -8,9 +8,7 @@
  */
 
 import { log, createServiceClient, errorResponse, successResponse } from '../_shared/supabase.ts';
-import {
-  getCachedMCPTools,
-} from '../_shared/orionMcp.ts';
+import { ORION_SQL_TOOLS } from '../_shared/orionSql.ts';
 import { formatResponseWithHtmlAndCitations } from './formatters.ts';
 import type { ToolCall } from './types.ts';
 import type { AgentRequest } from './types.ts';
@@ -184,9 +182,7 @@ export async function handleReminderRequest(req: Request, body: AgentRequest): P
     return errorResponse('AI service is not configured.', 500);
   }
   const supabaseUrl = Deno.env.get('SUPABASE_URL');
-  const projectRef = supabaseUrl?.match(/https:\/\/([^.]+)\.supabase\.co/)?.[1];
-  const supabaseAccessToken = Deno.env.get('AGENT_SUPABASE_ACCESS_TOKEN');
-  if (!supabaseUrl || !projectRef || !supabaseAccessToken) {
+  if (!supabaseUrl) {
     await serviceClient.from('reminders')
       .update({ status: 'failed', last_error: 'Supabase configuration missing' }).eq('id', reminderId);
     return errorResponse('Supabase configuration missing', 500);
@@ -199,15 +195,14 @@ export async function handleReminderRequest(req: Request, body: AgentRequest): P
   let roundUsages: Array<Record<string, unknown>> = [];
 
   try {
-    const geminiMcpTools = await getCachedMCPTools(projectRef, supabaseAccessToken, ['execute_sql', 'list_tables']);
     const customTools = getAllCustomTools();
     const userWebhookTools = await loadUserWebhookTools(userId);
-    const allTools = [...geminiMcpTools, ...customTools, ...userWebhookTools];
+    const allTools = [...ORION_SQL_TOOLS, ...customTools, ...userWebhookTools];
 
     const loopResult = await reminderAgentLoop({
       model: getChatModel(googleApiKey), systemPrompt, userTurnMessage: claimed.instructions,
       conversationHistory, allTools, userId, calendarId, conversationId,
-      projectRef, supabaseAccessToken, serviceClient,
+      serviceClient,
     });
     finalText = loopResult.finalText;
     functionCalls = loopResult.functionCalls;

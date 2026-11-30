@@ -24,8 +24,6 @@ export interface ReminderAgentLoopParams {
   userId: string;
   calendarId: string | undefined;
   conversationId: string;
-  projectRef: string;
-  supabaseAccessToken: string;
   serviceClient: ReturnType<typeof import('../_shared/supabase.ts').createServiceClient>;
 }
 
@@ -55,7 +53,6 @@ export async function reminderAgentLoop(
     model, transcript, system: p.systemPrompt, tools: p.allTools, first, usage,
     exec: {
       userId: p.userId, calendarId: p.calendarId, conversationId: p.conversationId,
-      projectRef: p.projectRef, supabaseAccessToken: p.supabaseAccessToken,
     },
     clientForBatch: () => p.serviceClient,
     logPrefix: '[reminder] ',
