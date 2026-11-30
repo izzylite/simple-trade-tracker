@@ -46,9 +46,10 @@ async function captureBilling(run: () => void): Promise<number[]> {
   return calls;
 }
 
-Deno.test('precondition: reference model is the default gemini-2.5-flash', () => {
-  assertEquals(MODEL, 'gemini-2.5-flash');
-});
+// Hand-computed numbers below pin the reference model explicitly: MODEL is read
+// once at module load, and other test files in the same process may set
+// GEMINI_MODEL first.
+const REF = 'gemini-2.5-flash';
 
 Deno.test('Gemini rounds: raw delta billing unchanged', () => {
   const r1 = { promptTokenCount: 12000, candidatesTokenCount: 150, thoughtsTokenCount: 400 };
@@ -66,10 +67,10 @@ Deno.test('Gemini rounds: raw delta billing unchanged', () => {
 });
 
 Deno.test('Claude rounds: Gemini-equivalent weighting with delta', () => {
-  assertEquals(computeRoundBilling(CLAUDE_R1), {
+  assertEquals(computeRoundBilling(CLAUDE_R1, 0, REF), {
     rawTokens: 24500, billedTokens: 40334, claudeModel: 'claude-sonnet-5-5',
   });
-  assertEquals(computeRoundBilling(CLAUDE_R2, 24000), {
+  assertEquals(computeRoundBilling(CLAUDE_R2, 24000, REF), {
     rawTokens: 3600, billedTokens: 35934, claudeModel: 'claude-sonnet-5-5',
   });
 });
@@ -93,7 +94,12 @@ Deno.test('billOrionTokensForRound: Claude multi-round bills weighted counts', a
     billOrionTokensForRound('u1', CLAUDE_R1);
     billOrionTokensForRound('u1', CLAUDE_R2, 24000);
   });
-  assertEquals(calls, [40334, 35934]);
+  // The meter uses the loaded reference model (MODEL) — must match the pure calc.
+  assertEquals(calls, [
+    computeRoundBilling(CLAUDE_R1, 0).billedTokens,
+    computeRoundBilling(CLAUDE_R2, 24000).billedTokens,
+  ]);
+  if (MODEL === REF) assertEquals(calls, [40334, 35934]);
 });
 
 Deno.test('logTurnAudit: cost model follows usage.model for Claude, MODEL for Gemini', () => {

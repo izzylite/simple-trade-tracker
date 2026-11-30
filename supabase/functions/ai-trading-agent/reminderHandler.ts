@@ -22,6 +22,7 @@ import { buildSecureSystemPrompt } from './systemPrompt.ts';
 import { checkOrionAccess } from '../_shared/tierEnforcement.ts';
 import { logTurnAudit } from './billing.ts';
 import { reminderAgentLoop } from './reminderAgentLoop.ts';
+import { getChatModel } from './chatModel.ts';
 
 /**
  * Constant-time string comparison for service-role bearer match.
@@ -238,7 +239,7 @@ export async function handleReminderRequest(req: Request, body: AgentRequest): P
     const allTools = [...geminiMcpTools, ...customTools, ...userWebhookTools];
 
     const loopResult = await reminderAgentLoop({
-      googleApiKey, systemPrompt, userTurnMessage: claimed.instructions,
+      model: getChatModel(googleApiKey), systemPrompt, userTurnMessage: claimed.instructions,
       conversationHistory, allTools, userId, calendarId, conversationId,
       projectRef, supabaseAccessToken, serviceClient,
     });

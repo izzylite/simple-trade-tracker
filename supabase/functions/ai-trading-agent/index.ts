@@ -4,6 +4,12 @@
  *
  * Entry point only — all business logic lives in focused sub-modules:
  *   agentConfig.ts          — env-driven model/thinking/media config
+ *   chatModel.ts            — provider-neutral ChatModel seam (getChatModel)
+ *   geminiChatModel.ts      — Gemini ChatModel over the gemini* callers
+ *   toolLoop.ts             — tool dispatch/dedup, loop guards, forced synthesis
+ *   bufferedToolLoop.ts     — non-SSE loop (non-streaming chat + reminders)
+ *   idCorrection.ts         — reference-ID validation/correction loop
+ *   turnUsage.ts            — per-turn usage billing bookkeeping
  *   geminiHelpers.ts        — URL builder, request-shape helpers, preflight
  *   billing.ts              — token billing + per-turn audit logging
  *   functionCallHelpers.ts  — parsing, dedup, part builders
@@ -32,7 +38,9 @@ import { appendUserMessage, MAX_USER_MESSAGE_BYTES } from './conversationStore.t
 import { handleBackfillEmbeddings } from './tools/recall-conversations.ts';
 import { buildSecureSystemPrompt, buildTemporalContext } from "./systemPrompt.ts";
 import { checkOrionAccess } from '../_shared/tierEnforcement.ts';
-import { MODEL, resolveChatThinkingLevel } from './agentConfig.ts';
+import { resolveChatThinkingLevel } from './agentConfig.ts';
+import { activeModel } from '../_shared/llm/config.ts';
+import { getChatModel } from './chatModel.ts';
 import { fetchFocusedTrade, fetchTradeImages } from './requestHelpers.ts';
 import { frameBareSlashCommand } from './sseHelpers.ts';
 import { handleStreamingRequest } from './streamingHandler.ts';
@@ -262,7 +270,8 @@ Deno.serve(async (req: Request) => {
       log('Framed bare slash-command message with execute directive', 'info');
     }
 
-    log('Sending request to Gemini with tools', 'info');
+    const chatModel = getChatModel(googleApiKey);
+    log(`Sending request to ${chatModel.provider} (${chatModel.model}) with tools`, 'info');
 
     const url = new URL(req.url);
     const streamParam = url.searchParams.get('stream');
@@ -272,16 +281,26 @@ Deno.serve(async (req: Request) => {
 
     if (wantsStreaming) {
       log(`Using streaming mode (thinkingLevel=${chatThinkingLevel})`, 'info');
-      return handleStreamingRequest(
-        googleApiKey, systemPrompt, messageWithReminder, priorHistory, allTools,
-        userId, calendarId, projectRef, supabaseAccessToken, supabaseUrl,
-        allImages.length > 0 ? allImages : images,
-        calendarContext?.tags, conversationId, chatThinkingLevel
-      );
+      return handleStreamingRequest({
+        model: chatModel,
+        systemPrompt,
+        message: messageWithReminder,
+        conversationHistory: priorHistory,
+        allTools,
+        userId,
+        calendarId,
+        projectRef,
+        supabaseAccessToken,
+        supabaseUrl,
+        userImages: allImages.length > 0 ? allImages : images,
+        calendarTags: calendarContext?.tags,
+        conversationId,
+        thinkingLevel: chatThinkingLevel,
+      });
     }
 
     return await handleNonStreamingRequest({
-      googleApiKey,
+      model: chatModel,
       systemPrompt,
       messageWithReminder,
       priorHistory,
@@ -299,7 +318,7 @@ Deno.serve(async (req: Request) => {
     log(`Error in AI agent: ${error instanceof Error ? error.message : 'Unknown'}`, 'error', error);
     const errResponse = formatErrorResponse(
       error instanceof Error ? error : new Error('Unknown error'),
-      MODEL
+      activeModel()
     );
     return new Response(JSON.stringify(errResponse), {
       status: 500,

@@ -62,7 +62,8 @@ export interface RoundBilling {
  */
 export function computeRoundBilling(
   usage: Record<string, unknown>,
-  prevPromptTokens = 0
+  prevPromptTokens = 0,
+  referenceGeminiModel: string = MODEL
 ): RoundBilling {
   const promptDelta = Math.max(0, finiteOrZero(usage.promptTokenCount) - prevPromptTokens);
   const rawTokens =
@@ -73,7 +74,7 @@ export function computeRoundBilling(
   if (typeof model !== 'string' || !model.startsWith('claude')) {
     return { rawTokens, billedTokens: rawTokens };
   }
-  const billedTokens = geminiEquivalentTokens(usage as UsageRound, promptDelta, MODEL);
+  const billedTokens = geminiEquivalentTokens(usage as UsageRound, promptDelta, referenceGeminiModel);
   return { rawTokens, billedTokens, claudeModel: model };
 }
 
