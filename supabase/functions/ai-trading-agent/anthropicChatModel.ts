@@ -45,6 +45,7 @@ import type {
   ToolRoundResult,
 } from './chatModel.ts';
 import { loadInjectedImage, sendSSE } from './sseHelpers.ts';
+import { splitSystemPromptForCache } from './systemPrompt.ts';
 
 /** Agent-loop wall-clock budget (leaves headroom under the 150 s edge limit). */
 export const ANTHROPIC_WALL_CLOCK_BUDGET_MS = 110_000;
@@ -93,7 +94,28 @@ function startTranscript(
     content: m.content,
   }));
   const messages = historyToMessages(turns, message, images?.map((i) => i.url));
+  markHistoryBreakpoint(messages);
   return wrap({ messages, startedAtMs: Date.now() });
+}
+
+/**
+ * Cache breakpoint on the last stored-history message (just before the current user
+ * message). Stored history is append-only text, so next turn's prefix matches up to
+ * here and the whole history is read from cache instead of re-written. Breakpoint
+ * budget: 2 system blocks + this + the automatic end-of-request one = the API max of 4.
+ */
+function markHistoryBreakpoint(messages: MessageParam[]): void {
+  if (messages.length < 2) return;
+  const i = messages.length - 2;
+  const m = messages[i];
+  if (!m.content) return;
+  const blocks = typeof m.content === 'string'
+    ? [{ type: 'text' as const, text: m.content }]
+    : [...m.content];
+  const last = blocks.length - 1;
+  if (last < 0) return;
+  blocks[last] = { ...blocks[last], cache_control: { type: 'ephemeral' } } as typeof blocks[number];
+  messages[i] = { ...m, content: blocks } as MessageParam;
 }
 
 /**
@@ -209,7 +231,7 @@ async function generate(t: ChatTranscript, opts: GenerateOpts): Promise<ChatRoun
   let message: ClaudeMessage;
   try {
     message = await streamClaude({
-      system: opts.system,
+      system: splitSystemPromptForCache(opts.system),
       messages: [...c.messages],
       tools,
       // tool_choice only matters (and is only sent) when tools are defined.

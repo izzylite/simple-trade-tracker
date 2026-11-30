@@ -171,3 +171,15 @@ Deno.test("streamClaude: missing ANTHROPIC_API_KEY throws a clear error", async 
     if (prev !== undefined) Deno.env.set('ANTHROPIC_API_KEY', prev);
   }
 });
+
+Deno.test("streamClaude: system array → one cached block per part, empties dropped", async () => {
+  const { body } = await run({ ...BASE, system: ['STATIC', '', 'PER-USER'] });
+  assertEquals(body.system, [
+    { type: 'text', text: 'STATIC', cache_control: { type: 'ephemeral' } },
+    { type: 'text', text: 'PER-USER', cache_control: { type: 'ephemeral' } },
+  ]);
+});
+
+Deno.test("streamClaude: more than 2 system blocks is refused (breakpoint budget)", async () => {
+  await assertRejects(() => run({ ...BASE, system: ['a', 'b', 'c'] }), Error, 'at most 2');
+});

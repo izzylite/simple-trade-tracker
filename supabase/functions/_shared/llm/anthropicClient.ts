@@ -16,7 +16,13 @@ type StreamParams = Parameters<Anthropic['beta']['messages']['stream']>[0];
 type StreamEvent = Anthropic.Beta.BetaRawMessageStreamEvent;
 
 export interface ClaudeRequest {
-  system: string;
+  /**
+   * One string = one cached system block. An array = one cached block per entry
+   * (put the part shared across users/requests first so it can be reused alone).
+   * At most 2 entries: with the history + automatic breakpoints that is the
+   * API's limit of 4 cache breakpoints.
+   */
+  system: string | string[];
   messages: MessageParam[];
   tools?: ClaudeTool[];
   /** 'auto' → tool_choice omitted (API default). */
@@ -63,6 +69,22 @@ export function __setClientForTests(fake: ClaudeClientLike | null): void {
   client = fake;
 }
 
+const MAX_SYSTEM_BLOCKS = 2;
+
+/** System text → cached text blocks (empty parts dropped). */
+function systemBlocks(system: string | string[]): NonNullable<StreamParams['system']> {
+  const parts = (Array.isArray(system) ? system : [system]).filter((p) => p.length > 0);
+  if (parts.length > MAX_SYSTEM_BLOCKS) {
+    const got = parts.length;
+    throw new Error(`streamClaude: at most ${MAX_SYSTEM_BLOCKS} system blocks (got ${got})`);
+  }
+  return parts.map((text) => ({
+    type: 'text' as const,
+    text,
+    cache_control: { type: 'ephemeral' as const },
+  }));
+}
+
 /** Build the exact request body sent to `client.beta.messages.stream`. */
 function buildClaudeRequest(req: ClaudeRequest): StreamParams {
   const outputConfig: NonNullable<StreamParams['output_config']> = { effort: req.effort };
@@ -71,7 +93,7 @@ function buildClaudeRequest(req: ClaudeRequest): StreamParams {
   const body: StreamParams = {
     model: ANTHROPIC_MODEL,
     max_tokens: req.maxTokens ?? CLAUDE_MAX_TOKENS,
-    system: [{ type: 'text', text: req.system, cache_control: { type: 'ephemeral' } }],
+    system: systemBlocks(req.system),
     cache_control: { type: 'ephemeral' },
     thinking: { type: 'adaptive', display: 'summarized' },
     output_config: outputConfig,

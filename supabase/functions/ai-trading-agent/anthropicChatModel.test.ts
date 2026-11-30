@@ -456,3 +456,34 @@ Deno.test('missingChatModelKey: ANTHROPIC_API_KEY only required for anthropic', 
     else Deno.env.set('ANTHROPIC_API_KEY', prev);
   }
 });
+
+Deno.test('anthropic caching: history breakpoint on the last stored message only', async () => {
+  const bodies: Body[] = [];
+  __setClientForTests(streamingClient([{ message: claudeMessage([textBlock('ok')]) }], bodies));
+  try {
+    const t = model.startTranscript(
+      [{ role: 'user', content: 'u1' }, { role: 'assistant', content: 'a1' }], 'now',
+    );
+    await model.generate(t, base('continuation'));
+    const msgs = bodies[0].messages as MessageParam[];
+    const marked = msgs.flatMap((m, i) =>
+      (typeof m.content === 'string' ? [] : m.content ?? [])
+        .filter((b) => 'cache_control' in b && b.cache_control).map(() => i));
+    assertEquals(marked, [msgs.length - 2], 'exactly one breakpoint, on the last history message');
+    assertEquals(msgs[msgs.length - 2].role, 'assistant');
+  } finally {
+    __setClientForTests(null);
+  }
+});
+
+Deno.test('anthropic caching: no history → no message breakpoint', async () => {
+  const bodies: Body[] = [];
+  __setClientForTests(streamingClient([{ message: claudeMessage([textBlock('ok')]) }], bodies));
+  try {
+    await model.generate(model.startTranscript([], 'first'), base('continuation'));
+    const raw = JSON.stringify(bodies[0].messages);
+    assert(!raw.includes('cache_control'), 'single new message carries no breakpoint');
+  } finally {
+    __setClientForTests(null);
+  }
+});

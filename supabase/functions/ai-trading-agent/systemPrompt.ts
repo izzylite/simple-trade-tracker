@@ -664,3 +664,15 @@ ${focusBlock}`;
 
   return `${STATIC_PREFIX}\n${userContext}`;
 }
+
+/**
+ * Split a prompt from buildSecureSystemPrompt into [static prefix, per-user suffix]
+ * for providers with explicit cache breakpoints (Claude). The static prefix is
+ * byte-identical for every user, so a breakpoint after it lets all users share one
+ * cache entry (with the same tool list). Prompts not built here are returned whole.
+ * The Gemini path keeps sending the joined string unchanged.
+ */
+export function splitSystemPromptForCache(prompt: string): string[] {
+  const head = `${STATIC_PREFIX}\n`;
+  return prompt.startsWith(head) ? [STATIC_PREFIX, prompt.slice(head.length)] : [prompt];
+}
