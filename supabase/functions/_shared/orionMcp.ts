@@ -13,6 +13,7 @@
 
 import { log } from './supabase.ts';
 import type { GeminiFunctionDeclaration } from './gemini.ts';
+import { guardMcpCall } from './orionSqlGuard.ts';
 
 interface ToolCache {
   tools: GeminiFunctionDeclaration[];
@@ -233,6 +234,13 @@ export async function callMCPTool(
   args: Record<string, unknown>,
   _sessionRetried = false
 ): Promise<string> {
+  // Security gate: the MCP role bypasses RLS and can read vault/auth — see orionSqlGuard.ts.
+  const gate = guardMcpCall(toolName, args);
+  if ('refused' in gate) {
+    log('Orion MCP call refused by guard', 'warn', { toolName, reason: gate.refused });
+    return gate.refused;
+  }
+  args = gate.args;
   try {
     const sessionId = await initializeMCPSession(projectRef, accessToken);
     const headers: Record<string, string> = {
