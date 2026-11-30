@@ -108,9 +108,27 @@ Deno.test('malformed codes still count against the limit and never hit the table
     );
     const body = await result.json();
     assertEquals(body.valid ?? false, false, inviteCode);
-    assertEquals(calls.filter(isRateRpc).length, 1, inviteCode);
+    // per-IP bucket + global backstop, both counted before validation
+    assertEquals(calls.filter(isRateRpc).length, 2, inviteCode);
     assertEquals(calls.filter(isInviteLookup).length, 0, inviteCode);
   }
+});
+
+Deno.test('global backstop blocks even when the per-IP bucket allows', async () => {
+  const { result, calls } = await withFetchStub(
+    (c: RecordedCall) => {
+      if (isRateRpc(c)) {
+        const global = JSON.parse(c.body!).p_bucket === 'verify_invite_global';
+        return json([{ allowed: !global, retry_after_seconds: 120 }]);
+      }
+      return isInviteLookup(c) ? json(live) : json({}, 599);
+    },
+    () => quietly(() => handler(post({ inviteCode: 'ABC123' }))),
+  );
+  assertEquals(result.status, 429);
+  const buckets = calls.filter(isRateRpc).map((c) => JSON.parse(c.body!).p_bucket);
+  assertEquals(buckets, ['verify_invite', 'verify_invite_global']);
+  assertEquals(calls.filter(isInviteLookup).length, 0);
 });
 
 // ------------------------------------------------------ uniform responses

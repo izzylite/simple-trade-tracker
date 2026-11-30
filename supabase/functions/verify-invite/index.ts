@@ -49,6 +49,18 @@ export const VERIFY_RATE_LIMIT: RateLimitPolicy = {
   max: 10,
 };
 
+/**
+ * Backstop across ALL callers. The per-IP limit keys on the first X-Forwarded-For entry,
+ * which Supabase's proxy overwrites with the real client IP (verified 2026-11-30: spoofed
+ * values still hit 429 at attempt 11). If that ever changed, rotating fake IPs could dodge
+ * the per-IP bucket — this global cap still bounds brute-force throughput.
+ */
+export const VERIFY_GLOBAL_RATE_LIMIT: RateLimitPolicy = {
+  bucket: 'verify_invite_global',
+  windowSeconds: 10 * 60,
+  max: 300,
+};
+
 const MAX_CODE_LENGTH = 128;
 const CODE_PATTERN = /^[A-Za-z0-9_-]+$/;
 export const INVALID_INVITE_MESSAGE = 'Invalid or expired invite code';
@@ -72,7 +84,10 @@ function respond(body: Record<string, unknown>, status = 200): Response {
 /** Returns a response when the caller is blocked (or the limiter is down), else null. */
 async function enforceRateLimit(req: Request, admin: ReturnType<typeof createServiceClient>) {
   try {
-    const decision = await checkRateLimit(admin, VERIFY_RATE_LIMIT, await clientIpSubject(req));
+    let decision = await checkRateLimit(admin, VERIFY_RATE_LIMIT, await clientIpSubject(req));
+    if (decision.allowed) {
+      decision = await checkRateLimit(admin, VERIFY_GLOBAL_RATE_LIMIT, 'all');
+    }
     if (decision.allowed) return null;
     log('verify-invite rate limited', 'warn');
     const message = 'Too many attempts. Please wait a few minutes and try again.';
