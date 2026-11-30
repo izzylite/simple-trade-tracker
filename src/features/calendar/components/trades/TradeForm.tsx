@@ -19,7 +19,8 @@ import {
 import { useDialogTokens } from 'styles/dialogTokens';
 import { getShadow } from 'styles/designTokens';
 import { DatePicker } from '@mui/x-date-pickers';
-import { Trade, TradeEconomicEvent, PinnedEvent } from '../../types/dualWrite';
+import { Trade, TradeEconomicEvent, PinnedEvent, TradeDirection } from '../../types/dualWrite';
+import DirectionField from './DirectionField';
 import { FormField } from '../StyledComponents';
 import ImageUploader from './ImageUploader';
 import { GridImage, GridPendingImage } from './ImageGrid';
@@ -48,6 +49,7 @@ export interface NewTradeForm {
   tags: string[];
   partials_taken: boolean;
   session: 'Asia' | 'London' | 'NY AM' | 'NY PM' | '';
+  direction: TradeDirection | '';
   notes: string;
   pending_images: Array<PendingImage>;
   uploaded_images: Array<TradeImage>;
@@ -101,6 +103,7 @@ interface TradeFormProps {
   onRiskToRewardChange: (risk_to_reward: number) => void;
   onPartialsTakenChange: (e: React.ChangeEvent<HTMLInputElement>) => void;
   onSessionChange: (e: any) => void;
+  onDirectionChange: (direction: TradeDirection | '') => void;
   onNotesChange: (value: string) => void;
   onTagsChange: (event: React.SyntheticEvent, newValue: string[]) => void;
   onDateChange?: (trade_date: Date | null) => void;
@@ -140,6 +143,7 @@ const TradeForm: React.FC<TradeFormProps> = ({
   onRiskToRewardChange,
   onPartialsTakenChange,
   onSessionChange,
+  onDirectionChange,
   onNotesChange,
   onTagsChange,
   onDateChange,
@@ -618,6 +622,11 @@ const TradeForm: React.FC<TradeFormProps> = ({
             sx={numericInputSx}
           />
         </Box>
+      </FormField>
+
+      {/* Direction */}
+      <FormField>
+        <DirectionField value={newTrade.direction} onChange={onDirectionChange} />
       </FormField>
 
       {/* Session */}

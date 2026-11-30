@@ -30,6 +30,7 @@ export const createNewTradeData = (): NewTradeForm => ({
   risk_to_reward: 0,
   partials_taken: false,
   session: '',
+  direction: '',
   notes: '',
   pending_images: [],
   uploaded_images: [],
@@ -54,6 +55,7 @@ export const createEditTradeData = (trade: Trade): NewTradeForm => ({
   partials_taken: trade.partials_taken || false,
   session:
     (trade.session as '' | 'Asia' | 'London' | 'NY AM' | 'NY PM') || '',
+  direction: trade.direction || '',
   notes: trade.notes || '',
   pending_images: [],
   is_temporary: trade.is_temporary,

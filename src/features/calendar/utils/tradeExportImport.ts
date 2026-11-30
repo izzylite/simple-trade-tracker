@@ -36,6 +36,7 @@ const prepareTradeDataForExport = (trades: Trade[], initial_balance: number = 0)
     Tags: trade.tags?.join(', ') || '',
     'Risk to Reward': trade.risk_to_reward?.toFixed(2) || '',
     Session: trade.session || '',
+    Direction: trade.direction || '',
     Notes: trade.notes || '',
     Images: trade.images?.map(img => img.url).join(', ') || ''
   }));
@@ -280,7 +281,8 @@ const importFromCsv = async (data: string): Promise<Trade[]> => {
 const knownTradeProperties = [
   'id', 'date', 'Date', 'amount', 'Amount', 'P&L', 'type', 'Type', 'name', 'Name',
   'entry', 'Entry Price', 'exit', 'Exit Price', 'tags', 'Tags', 'riskToReward', 'Risk to Reward',
-  'partialsTaken', 'Partials Taken', 'session', 'Session', 'notes', 'Notes',
+  'partialsTaken', 'Partials Taken', 'session', 'Session', 'direction', 'Direction',
+  'notes', 'Notes',
   'images', 'Images', 'Cumulative P&L', 'Account Balance'
 ];
 
@@ -417,6 +419,9 @@ const parseTradeData = (jsonData: any[]): Trade[] => {
       ...(tags.length > 0 && { tags }),
       ...(row['Risk to Reward'] && { riskToReward: parseFloat(row['Risk to Reward']) }),
       ...(row.Session && { session: row.Session }),
+      ...(/^(bullish|bearish)$/i.test(String(row.Direction ?? '').trim()) && {
+        direction: String(row.Direction).trim().toLowerCase(),
+      }),
       ...(row.Notes && { notes: row.Notes })
     };
   });

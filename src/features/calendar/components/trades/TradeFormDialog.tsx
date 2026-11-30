@@ -15,7 +15,7 @@ import {
   Edit as EditIcon,
 } from '@mui/icons-material';
 import { endOfDay, format, isSameDay } from 'date-fns';
-import { Trade, Calendar } from '../../types/dualWrite';
+import { Trade, Calendar, TradeDirection } from '../../types/dualWrite';
 import { BaseDialog } from 'components/common';
 import * as calendarService from '../../services/calendarService';
 import { DayHeader, TradeForm, NewTradeForm } from './';
@@ -503,6 +503,7 @@ const TradeFormDialog: React.FC<FormDialogProps> = ({
       ...(newTrade.risk_to_reward && { risk_to_reward: newTrade.risk_to_reward }),
       partials_taken: newTrade.partials_taken,
       session: newTrade.session || '', // Always include session
+      direction: newTrade.direction || null, // Always include so clearing persists
       ...(newTrade.notes && { notes: newTrade.notes }),
       images: newTrade.uploaded_images || [],
       // Economic events will be fetched automatically by TradeRepository
@@ -553,6 +554,10 @@ const TradeFormDialog: React.FC<FormDialogProps> = ({
 
   const handleSessionChange = (e: any) => {
     setNewTrade(prev => ({ ...prev!, session: e.target.value }));
+  };
+
+  const handleDirectionChange = (direction: TradeDirection | '') => {
+    setNewTrade(prev => ({ ...prev!, direction }));
   };
 
   const handleNotesChange = (value: string) => {
@@ -720,6 +725,7 @@ const TradeFormDialog: React.FC<FormDialogProps> = ({
             ...(newTrade!.risk_to_reward && { risk_to_reward: newTrade!.risk_to_reward }),
             partials_taken: newTrade!.partials_taken,
             session: newTrade!.session || '', // Always include session
+            direction: newTrade!.direction || null,
             ...(newTrade!.notes && { notes: newTrade!.notes }),
             images: newTrade!.uploaded_images || [],
             calendar_id: calendar.id!,
@@ -1443,6 +1449,7 @@ const TradeFormDialog: React.FC<FormDialogProps> = ({
               onRiskToRewardChange={handleRiskToRewardChange}
               onPartialsTakenChange={handlePartialsTakenChange}
               onSessionChange={handleSessionChange}
+              onDirectionChange={handleDirectionChange}
               onNotesChange={handleNotesChange}
               onTagsChange={handleTagsChange}
               onDateChange={handleDateChange}

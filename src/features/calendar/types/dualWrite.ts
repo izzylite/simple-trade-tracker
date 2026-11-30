@@ -56,6 +56,8 @@ export interface TradeEconomicEvent {
  * Matches exact Supabase database schema with snake_case fields
  * Used everywhere: frontend, backend, Edge Functions
  */
+export type TradeDirection = 'bullish' | 'bearish'
+
 export interface Trade {
   id: string
   calendar_id: string
@@ -75,6 +77,8 @@ export interface Trade {
   risk_to_reward?: number
   partials_taken?: boolean
   session?: string
+  /** bullish = long, bearish = short; null/undefined = not recorded */
+  direction?: TradeDirection | null
   notes?: string
 
   // Categorization
