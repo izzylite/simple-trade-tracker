@@ -5,7 +5,7 @@
  *
  * Design language: paper-surface card + hairline border, 12 px radius,
  * eyebrow date · session, colored PnL with arrow glyph (tnum), optional
- * tag chips, optional meta footer (R:R, notes, images, partials).
+ * tag chips, optional meta footer (R:R, notes, images, partials, direction).
  */
 
 import React, { useMemo } from 'react';
@@ -19,6 +19,8 @@ import {
   Balance as RiskIcon,
   PieChartOutline as PartialsIcon,
   Schedule as SessionIcon,
+  TrendingUp as BullishIcon,
+  TrendingDown as BearishIcon,
 } from '@mui/icons-material';
 import { useTheme } from '@mui/material/styles';
 import { format } from 'date-fns';
@@ -290,6 +292,16 @@ const TradeCard: React.FC<TradeCardProps> = ({
                 <Box sx={metaItemSx}>
                   <PartialsIcon sx={{ fontSize: '0.85rem' }} />
                   Partials
+                </Box>
+              </Tooltip>
+            )}
+            {trade.direction && (
+              <Tooltip title={trade.direction === 'bullish' ? 'Long' : 'Short'} arrow>
+                <Box sx={metaItemSx}>
+                  {trade.direction === 'bullish'
+                    ? <BullishIcon sx={{ fontSize: '0.9rem' }} />
+                    : <BearishIcon sx={{ fontSize: '0.9rem' }} />}
+                  {trade.direction === 'bullish' ? 'Bullish' : 'Bearish'}
                 </Box>
               </Tooltip>
             )}

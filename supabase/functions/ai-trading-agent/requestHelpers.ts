@@ -57,7 +57,7 @@ export async function fetchFocusedTrade(
     const { data, error } = await supabase
       .from('trades')
       .select(
-        'id, name, amount, trade_type, trade_date, session, ' +
+        'id, name, amount, trade_type, trade_date, session, direction, ' +
         'entry_price, exit_price, stop_loss, take_profit, ' +
         'risk_to_reward, tags, notes, economic_events, images'
       )

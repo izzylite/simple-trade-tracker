@@ -49,6 +49,7 @@ const SCHEMA_REFERENCE = `
 Required: id, calendar_id, user_id, trade_type, trade_date, amount
 Price: entry_price, exit_price, stop_loss, take_profit, risk_to_reward
 Session: session — ENUM ('Asia'|'London'|'NY AM'|'NY PM')
+Direction: direction — 'bullish' (long) | 'bearish' (short) | NULL (not recorded). Use for long-vs-short questions; exclude NULL rather than counting it as either side.
 Tags: tags[] — ARRAY. Filter: 'TagName' = ANY(tags). Aggregate: unnest(tags) GROUP BY.
 Meta: notes, images[], economic_events[], is_pinned
 Enums: trade_type ('win'|'loss'|'breakeven')
@@ -556,6 +557,7 @@ function formatTradeContext(trade: Record<string, unknown>): string {
   lines.push(`Result: ${trade.trade_type} | P&L: ${trade.amount}`);
   if (trade.trade_date) lines.push(`Date: ${trade.trade_date}`);
   if (trade.session) lines.push(`Session: ${trade.session}`);
+  if (trade.direction) lines.push(`Direction: ${trade.direction}`);
   if (trade.entry_price) lines.push(`Entry: ${trade.entry_price}`);
   if (trade.exit_price) lines.push(`Exit: ${trade.exit_price}`);
   if (trade.stop_loss) lines.push(`Stop Loss: ${trade.stop_loss}`);

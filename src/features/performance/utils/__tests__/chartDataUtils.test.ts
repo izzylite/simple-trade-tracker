@@ -9,6 +9,7 @@ import {
   calculateSessionStatsAsync,
   calculateComparisonWinLossDataAsync,
   calculateAllTagsAsync,
+  calculateDirectionStats,
 } from 'features/performance/utils/chartDataUtils';
 import { makeTrade, win, loss, breakeven } from 'test-utils/makeTrade';
 
@@ -254,5 +255,35 @@ describe('calculateAllTagsAsync', () => {
       breakeven(0),
     ]);
     expect(result).toEqual(['a', 'b', 'c']);
+  });
+});
+
+describe('calculateDirectionStats', () => {
+  it('splits trades by direction and counts unlabelled ones separately', () => {
+    const { stats, unlabelled } = calculateDirectionStats([
+      win(300, undefined, { direction: 'bullish' }),
+      loss(-100, undefined, { direction: 'bullish' }),
+      breakeven(0, undefined, { direction: 'bullish' }),
+      loss(-50, undefined, { direction: 'bearish' }),
+      win(999),
+      makeTrade({ direction: null }),
+    ]);
+    const [bullish, bearish] = stats;
+    expect(bullish).toMatchObject({
+      direction: 'bullish', total_trades: 3, winners: 1, losers: 1, breakevens: 1,
+      total_pnl: 200,
+    });
+    // Breakevens are excluded from the win-rate denominator.
+    expect(bullish.win_rate).toBeCloseTo(50);
+    expect(bullish.averagePnL).toBeCloseTo(200 / 3);
+    expect(bearish).toMatchObject({ total_trades: 1, win_rate: 0, total_pnl: -50 });
+    expect(unlabelled).toBe(2);
+  });
+
+  it('returns zeroed sides for an empty period', () => {
+    const { stats, unlabelled } = calculateDirectionStats([]);
+    expect(stats.map((s) => s.total_trades)).toEqual([0, 0]);
+    expect(stats.map((s) => s.win_rate)).toEqual([0, 0]);
+    expect(unlabelled).toBe(0);
   });
 });

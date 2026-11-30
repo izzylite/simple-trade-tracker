@@ -125,6 +125,7 @@ export interface Trade {
   risk_to_reward?: number
   partials_taken?: boolean
   session?: 'Asia' | 'London' | 'NY AM' | 'NY PM'
+  direction?: 'bullish' | 'bearish' | null
   notes?: string
   tags?: string[]
   is_temporary?: boolean

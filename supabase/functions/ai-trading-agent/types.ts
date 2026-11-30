@@ -102,6 +102,7 @@ export interface Trade {
   risk_to_reward?: number;
   partials_taken?: boolean;
   session?: string;
+  direction?: 'bullish' | 'bearish' | null;
   notes?: string;
 
   // Categorization

@@ -10,7 +10,7 @@ import {
   endOfQuarter,
   startOfYear,
 } from 'date-fns';
-import { Trade } from 'features/calendar/types/dualWrite';
+import { Trade, TradeDirection } from 'features/calendar/types/dualWrite';
 import { Theme } from '@mui/material';
 
 export type TimePeriod = 'month' | 'quarter' | 'ytd' | 'year' | 'all';
@@ -326,8 +326,49 @@ export const calculateSessionStats = (
   });
 };
 
+export interface DirectionStats {
+  direction: TradeDirection;
+  total_trades: number;
+  winners: number;
+  losers: number;
+  breakevens: number;
+  /** Excludes breakevens from the denominator, matching session stats. */
+  win_rate: number;
+  total_pnl: number;
+  averagePnL: number;
+}
+
+/**
+ * Bullish vs bearish performance for an already-filtered set of trades.
+ * Trades without a direction are counted in `unlabelled`, not in either side.
+ */
+export const calculateDirectionStats = (
+  trades: Trade[]
+): { stats: DirectionStats[]; unlabelled: number } => {
+  const directions: TradeDirection[] = ['bullish', 'bearish'];
+  const stats = directions.map((direction) => {
+    const sideTrades = trades.filter((trade) => trade.direction === direction);
+    const winners = sideTrades.filter((trade) => trade.trade_type === 'win').length;
+    const losers = sideTrades.filter((trade) => trade.trade_type === 'loss').length;
+    const decided = winners + losers;
+    const totalPnL = sideTrades.reduce((sum, trade) => sum + trade.amount, 0);
+    return {
+      direction,
+      total_trades: sideTrades.length,
+      winners,
+      losers,
+      breakevens: sideTrades.length - winners - losers,
+      win_rate: decided > 0 ? (winners / decided) * 100 : 0,
+      total_pnl: totalPnL,
+      averagePnL: sideTrades.length > 0 ? totalPnL / sideTrades.length : 0,
+    };
+  });
+  const unlabelled = trades.filter((trade) => !trade.direction).length;
+  return { stats, unlabelled };
+};
+
 // Calculate target value for monthly target
-export const calculateTargetValue = (monthlyTarget: number | undefined, accountBalance: number): number | null => {
+export const calculateTargetValue =(monthlyTarget: number | undefined, accountBalance: number): number | null => {
   if (monthlyTarget === undefined || accountBalance <= 0) return null;
   return (monthlyTarget / 100) * accountBalance;
 };

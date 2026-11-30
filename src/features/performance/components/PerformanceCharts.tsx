@@ -8,6 +8,7 @@ import TagPatternAnalysis from 'features/performance/components/TagPatternAnalys
 import RoundedTabs from 'components/common/RoundedTabs';
 import KpiStrip from 'features/performance/components/KpiStrip';
 import WeekdayWinRate from 'features/performance/components/WeekdayWinRate';
+import DirectionPerformance from 'features/performance/components/DirectionPerformance';
 import { logger } from 'utils/logger';
 import { getFilteredTrades, getNormalizedDate } from 'features/performance/utils/chartDataUtils';
 import {
@@ -612,6 +613,11 @@ const PerformanceCharts: React.FC<PerformanceChartsProps> = ({
       {/* Weekday win-rate breakdown */}
       {!basicOnly && !isLoadingData && filteredTrades.length > 0 && (
         <WeekdayWinRate trades={filteredTrades} />
+      )}
+
+      {/* Bullish vs bearish breakdown */}
+      {!basicOnly && !isLoadingData && filteredTrades.length > 0 && (
+        <DirectionPerformance trades={filteredTrades} />
       )}
 
       {/* Loading State */}
