@@ -12,3 +12,4 @@ demos/
 .playwright-mcp/
 .superpowers/
 docs/superpowers/
+.vercel
