@@ -1,185 +1,131 @@
 /**
  * Verify Invite Edge Function
  *
- * Validates invite codes before allowing user sign-up.
- * This function is called BEFORE authentication to check if an invite is valid.
+ * Validates invite codes before allowing user sign-up. Public by design
+ * (verify_jwt = false): it runs BEFORE the user has an account.
  *
- * Request body:
- *   - inviteCode: string (required)
+ * Abuse controls:
+ *  - Durable per-IP rate limit (VERIFY_RATE_LIMIT), keyed by SHA-256 of the
+ *    client IP. Fails CLOSED (503) if the limiter is unavailable — this is a
+ *    brute-force surface, and invite verification is not on a critical path.
+ *  - Every unusable code (unknown, inactive, expired, exhausted, malformed)
+ *    gets the same response, so probing can't tell "exists but dead" from
+ *    "never existed".
+ *  - Read-only: no state changes from an unauthenticated endpoint.
  *
- * Response:
- *   - valid: boolean
- *   - message?: string (error message if invalid)
+ * Request body:  { inviteCode: string }
+ * Response:      { valid: boolean, message?: string }
  */
 
 import {
+  corsHeaders,
   createServiceClient,
-  errorResponse,
-  successResponse,
   handleCors,
   log,
   parseJsonBody,
-  corsHeaders
 } from '../_shared/supabase.ts';
+import {
+  checkRateLimit,
+  clientIpSubject,
+  rateLimitedResponse,
+  type RateLimitPolicy,
+} from '../_shared/rateLimit.ts';
 
 interface VerifyInviteRequest {
   inviteCode: string;
 }
 
-interface VerifyInviteResponse {
-  valid: boolean;
-  message?: string;
+interface InviteRow {
+  is_active: boolean | null;
+  expires_at: string | null;
+  uses_remaining: number | null;
+  max_uses: number | null;
+  used_count: number | null;
+}
+
+export const VERIFY_RATE_LIMIT: RateLimitPolicy = {
+  bucket: 'verify_invite',
+  windowSeconds: 10 * 60,
+  max: 10,
+};
+
+const MAX_CODE_LENGTH = 128;
+const CODE_PATTERN = /^[A-Za-z0-9_-]+$/;
+export const INVALID_INVITE_MESSAGE = 'Invalid or expired invite code';
+
+/** Mirrors the redemption predicate in public.redeem_invite_code. */
+export function isInviteRedeemable(invite: InviteRow, now: Date): boolean {
+  if (invite.is_active !== true) return false;
+  if (invite.expires_at && new Date(invite.expires_at) <= now) return false;
+  if (invite.uses_remaining !== null && invite.uses_remaining <= 0) return false;
+  if (invite.max_uses !== null && (invite.used_count ?? 0) >= invite.max_uses) return false;
+  return true;
+}
+
+function respond(body: Record<string, unknown>, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+  });
+}
+
+/** Returns a response when the caller is blocked (or the limiter is down), else null. */
+async function enforceRateLimit(req: Request, admin: ReturnType<typeof createServiceClient>) {
+  try {
+    const decision = await checkRateLimit(admin, VERIFY_RATE_LIMIT, await clientIpSubject(req));
+    if (decision.allowed) return null;
+    log('verify-invite rate limited', 'warn');
+    const message = 'Too many attempts. Please wait a few minutes and try again.';
+    return rateLimitedResponse(decision.retryAfterSeconds, message, { valid: false, message });
+  } catch (err) {
+    log('verify-invite rate limit check failed; rejecting', 'error', {
+      message: err instanceof Error ? err.message : String(err),
+    });
+    return respond({ valid: false, message: 'Unable to verify invite code right now.' }, 503);
+  }
 }
 
 Deno.serve(async (req: Request) => {
-  // Handle CORS preflight
   const corsResponse = handleCors(req);
   if (corsResponse) return corsResponse;
 
   try {
-    log('Verify invite request received', 'info');
+    const admin = createServiceClient();
 
-    // Parse request body
+    // Count every attempt (including malformed ones) before any lookup.
+    const limited = await enforceRateLimit(req, admin);
+    if (limited) return limited;
+
     const payload = await parseJsonBody<VerifyInviteRequest>(req);
     if (!payload || !payload.inviteCode) {
-      log('Missing inviteCode parameter', 'warn');
-      return new Response(
-        JSON.stringify({
-          success: false,
-          error: 'Missing inviteCode parameter'
-        }),
-        {
-          status: 400,
-          headers: { ...corsHeaders, 'Content-Type': 'application/json' }
-        }
-      );
+      return respond({ success: false, error: 'Missing inviteCode parameter' }, 400);
     }
 
-    const { inviteCode } = payload;
-
-    // Validate invite code format
-    if (typeof inviteCode !== 'string' || inviteCode.trim().length === 0) {
-      log('Invalid inviteCode format', 'warn');
-      return new Response(
-        JSON.stringify({
-          valid: false,
-          message: 'Invalid invite code format'
-        }),
-        {
-          headers: { ...corsHeaders, 'Content-Type': 'application/json' }
-        }
-      );
+    const code = typeof payload.inviteCode === 'string' ? payload.inviteCode.trim() : '';
+    if (!code || code.length > MAX_CODE_LENGTH || !CODE_PATTERN.test(code)) {
+      return respond({ valid: false, message: INVALID_INVITE_MESSAGE });
     }
 
-    // Create service client (no auth required for verification)
-    const supabase = createServiceClient();
-
-    // Query invite link
-    log(`Querying invite code: ${inviteCode}`, 'info');
-    const { data: invite, error: inviteError } = await supabase
+    const { data: invite, error: inviteError } = await admin
       .from('invite_links')
-      .select('*')
-      .eq('code', inviteCode.trim())
-      .eq('is_active', true)
+      .select('is_active, expires_at, uses_remaining, max_uses, used_count')
+      .eq('code', code)
       .maybeSingle();
 
     if (inviteError) {
       log('Database error querying invite', 'error', inviteError);
-      return new Response(
-        JSON.stringify({
-          valid: false,
-          message: 'Error verifying invite code'
-        }),
-        {
-          headers: { ...corsHeaders, 'Content-Type': 'application/json' }
-        }
-      );
+      return respond({ valid: false, message: 'Error verifying invite code' }, 500);
     }
 
-    if (!invite) {
-      log('Invalid invite code - not found', 'warn', { code: inviteCode });
-      return new Response(
-        JSON.stringify({
-          valid: false,
-          message: 'Invalid or expired invite code'
-        }),
-        {
-          headers: { ...corsHeaders, 'Content-Type': 'application/json' }
-        }
-      );
+    if (!invite || !isInviteRedeemable(invite as InviteRow, new Date())) {
+      log('Invite verification failed', 'warn');
+      return respond({ valid: false, message: INVALID_INVITE_MESSAGE });
     }
 
-    // Check expiration
-    if (invite.expires_at && new Date(invite.expires_at) < new Date()) {
-      log('Invite code expired', 'warn', {
-        code: inviteCode,
-        expiresAt: invite.expires_at
-      });
-
-      // Mark as inactive
-      await supabase
-        .from('invite_links')
-        .update({ is_active: false })
-        .eq('id', invite.id);
-
-      return new Response(
-        JSON.stringify({
-          valid: false,
-          message: 'This invite code has expired'
-        }),
-        {
-          headers: { ...corsHeaders, 'Content-Type': 'application/json' }
-        }
-      );
-    }
-
-    // Check uses remaining
-    if (invite.uses_remaining !== null && invite.uses_remaining <= 0) {
-      log('Invite code exhausted', 'warn', {
-        code: inviteCode,
-        usesRemaining: invite.uses_remaining
-      });
-
-      // Mark as inactive
-      await supabase
-        .from('invite_links')
-        .update({ is_active: false })
-        .eq('id', invite.id);
-
-      return new Response(
-        JSON.stringify({
-          valid: false,
-          message: 'This invite code has been fully used'
-        }),
-        {
-          headers: { ...corsHeaders, 'Content-Type': 'application/json' }
-        }
-      );
-    }
-
-    // Invite is valid!
-    log('Valid invite code', 'info', { code: inviteCode });
-    return new Response(
-      JSON.stringify({
-        valid: true,
-        message: 'Invite code is valid'
-      }),
-      {
-        headers: { ...corsHeaders, 'Content-Type': 'application/json' }
-      }
-    );
-
+    log('Valid invite code', 'info');
+    return respond({ valid: true, message: 'Invite code is valid' });
   } catch (error) {
     log('Unexpected error in verify-invite', 'error', error);
-    return new Response(
-      JSON.stringify({
-        valid: false,
-        message: 'An unexpected error occurred'
-      }),
-      {
-        status: 500,
-        headers: { ...corsHeaders, 'Content-Type': 'application/json' }
-      }
-    );
+    return respond({ valid: false, message: 'An unexpected error occurred' }, 500);
   }
 });

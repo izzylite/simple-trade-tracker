@@ -25,7 +25,6 @@ interface SharedCalendarData {
     id: string;
     createdAt: Date;
     viewCount: number;
-    userId: string;
   };
 }
 

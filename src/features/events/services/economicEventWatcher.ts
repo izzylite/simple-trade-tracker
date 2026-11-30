@@ -12,6 +12,7 @@ import { economicCalendarService } from 'features/events/services/economicCalend
 import { endOfDay, format, startOfDay } from 'date-fns';
 import { error, log, logger } from 'utils/logger';
 import { supabase } from 'config/supabase';
+import { fetchMql5EventsBatch } from './mql5BatchClient';
 
 /* eslint-disable */
 
@@ -183,24 +184,18 @@ class EconomicEventWatcher {
         new Map(todayEvents.map(e => [`${e.event_name}|${e.country}`, e])).values()
       ).filter(e => e.event_name && e.country);
 
-      // Call fetch-mql5-event in batch mode (no ScraperAPI credits used)
-      const { data, error: callError } = await supabase.functions.invoke('fetch-mql5-event', {
-        body: {
-          events: uniqueEvents.map(e => ({
-            event_name: e.event_name,
-            country: e.country
-          }))
-        }
-      });
+      // Call fetch-mql5-event in batch mode (no ScraperAPI credits used),
+      // chunked to the server's per-request cap.
+      const outcome = await fetchMql5EventsBatch(
+        uniqueEvents.map(e => ({ event_name: e.event_name, country: e.country }))
+      );
 
-      if (callError) {
-        logger.error('❌ Error calling fetch-mql5-event function:', callError);
+      if (outcome.failedChunks === outcome.totalChunks) {
+        logger.error('❌ Error calling fetch-mql5-event function: every batch chunk failed');
         return;
       }
 
-      const responseData = data as any;
-      const succeeded = responseData?.succeeded || 0;
-      const failed = responseData?.failed || 0;
+      const { succeeded, failed } = outcome;
 
       logger.log(`✅ MQL5 refresh for calendar ${calendarId}: ${succeeded} succeeded, ${failed} failed`);
 
@@ -449,23 +444,21 @@ class EconomicEventWatcher {
       const updatedEvents: EconomicEvent[] = [];
 
       if (batchEvents.length > 0) {
-        // Call fetch-mql5-event with batch payload
-        const { data, error: callError } = await supabase.functions.invoke('fetch-mql5-event', {
-          body: {
-            events: batchEvents.map(({ event_name, country }) => ({ event_name, country }))
-          }
-        });
+        // Call fetch-mql5-event in batch mode, chunked to the server's cap.
+        // Events in a failed chunk have no result and fall back to the original below.
+        const outcome = await fetchMql5EventsBatch(
+          batchEvents.map(({ event_name, country }) => ({ event_name, country }))
+        );
 
-        if (callError) {
-          logger.error('❌ Error fetching batch events:', callError);
+        if (outcome.failedChunks === outcome.totalChunks) {
+          logger.error('❌ Error fetching batch events: every batch chunk failed');
           // Fall back to original events
           updatedEvents.push(...events);
         } else {
           // Process batch results
-          const responseData = data as any;
-          const results = responseData?.results || [];
+          const results = outcome.results;
 
-          logger.log(`📊 Batch fetch complete: ${responseData?.succeeded || 0} succeeded, ${responseData?.failed || 0} failed`);
+          logger.log(`📊 Batch fetch complete: ${outcome.succeeded} succeeded, ${outcome.failed} failed`);
 
           // Map results back to original events
           for (const batchEvent of batchEvents) {

@@ -10,6 +10,10 @@
  *   trade:    { trade, viewCount, sharedAt }
  *   calendar: { calendar, trades, shareInfo: { viewCount, sharedAt } }
  *   note:     { title, content, cover_image, color, tags, created_at, shared_at }
+ *
+ * The viewer is anonymous, so trade / calendar rows are projected through the
+ * explicit allowlists in ./publicFields.ts — never returned as raw rows (no
+ * user_id, calendar_id on trades, share internals, or the calendar notes index).
  */
 
 import "jsr:@supabase/functions-js/edge-runtime.d.ts"
@@ -21,7 +25,7 @@ import {
   log,
   parseJsonBody,
 } from '../_shared/supabase.ts'
-import type { Calendar, Trade } from '../_shared/types.ts'
+import { toPublicCalendar, toPublicTrade } from './publicFields.ts'
 
 type ShareType = 'trade' | 'calendar' | 'note'
 
@@ -57,7 +61,7 @@ Deno.serve(async (req: Request) => {
 
       log(`Shared trade ${shareId} viewed (trade: ${trade.id})`)
       return successResponse({
-        trade: trade as Trade,
+        trade: toPublicTrade(trade),
         viewCount: 0,
         sharedAt: trade.shared_at,
       })
@@ -91,8 +95,8 @@ Deno.serve(async (req: Request) => {
 
       log(`Shared calendar ${shareId} viewed (calendar: ${calendar.id})`)
       return successResponse({
-        calendar: calendar as Calendar,
-        trades: (trades || []) as Trade[],
+        calendar: toPublicCalendar(calendar),
+        trades: (trades || []).map(toPublicTrade),
         shareInfo: {
           viewCount,
           sharedAt: calendar.shared_at,

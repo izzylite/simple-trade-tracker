@@ -1,5 +1,6 @@
 import { supabase } from 'config/supabase';
 import { logger } from 'utils/logger';
+import { extractFunctionErrorMessage } from 'utils/supabaseErrorHandler';
 
 export interface TagSuggestion {
   tag: string;
@@ -129,7 +130,10 @@ export const tagService = {
 
       if (error) {
         logger.error('suggest-tag-definition invoke error:', error);
-        throw new Error(error.message || 'Failed to generate suggestions');
+        // Surfaces the server's message, e.g. the 429 "Too many definition requests".
+        throw new Error(
+          await extractFunctionErrorMessage(error, error.message || 'Failed to generate suggestions')
+        );
       }
 
       if (!data?.success || !Array.isArray(data.suggestions)) {

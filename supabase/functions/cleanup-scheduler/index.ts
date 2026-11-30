@@ -6,6 +6,7 @@
  * 2. Cleanup orphaned storage files from notes
  */
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
+import { isOwnedStoragePath } from '../_shared/storagePaths.ts'
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -81,6 +82,22 @@ async function cleanupOrphanedStorage() {
 
   for (const item of items) {
     await supabase.from('storage_cleanup_queue').update({ status: 'processing' }).eq('id', item.id);
+
+    // file_path is parsed from URLs in user-authored content (note bodies,
+    // cover images, chat messages), so it can name ANY object — including
+    // another user's. This delete runs with the service role, so only paths
+    // inside the queue row's owner prefix are allowed; anything else is
+    // rejected without a delete (terminal 'failed', never retried).
+    if (!isOwnedStoragePath(item.bucket_id, item.file_path, item.user_id)) {
+      log(`Rejected cleanup item ${item.id}: path outside owner prefix`);
+      await supabase.from('storage_cleanup_queue').update({
+        status: 'failed',
+        error_message: 'rejected: path outside owner prefix',
+        processed_at: new Date().toISOString()
+      }).eq('id', item.id);
+      failed++;
+      continue;
+    }
 
     const { error: delErr } = await supabase.storage.from(item.bucket_id).remove([item.file_path]);
 

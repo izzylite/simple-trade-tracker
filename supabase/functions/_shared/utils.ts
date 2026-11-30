@@ -5,6 +5,7 @@
 
 import { SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import type { Trade,  TagUpdateResult } from './types.ts'
+import { buildTradeImagePath } from './storagePaths.ts'
 
 /**
  * Capitalizes the first letter of a string
@@ -257,42 +258,52 @@ export function parseMyFXBookDate(dateStr: string, timeStr: string): string {
 /**
  * Delete trade images from Supabase Storage
  *
+ * Image ids come from a trade's user-controlled `images` JSON and the delete
+ * runs with the service role (no storage RLS), so every id and the owner id
+ * are validated first (see storagePaths.ts). Invalid entries are skipped and
+ * logged — never turned into a path — and count as failures in the result.
+ *
  * @param supabase - Supabase client instance
  * @param imageIds - Array of image IDs to delete
- * @param userId - User ID for constructing the storage path
+ * @param userId - Owner user ID (UUID) for constructing the storage path
  * @param logFn - Optional logging function (defaults to console.log)
  * @returns Object with success count and total count
- */ export async function deleteTradeImages(supabase: SupabaseClient, imageIds : string[], userId : string, logFn = console.log) {
+ */
+export async function deleteTradeImages(
+  supabase: SupabaseClient,
+  imageIds: string[],
+  userId: string,
+  logFn: (...args: any[]) => void = console.log,
+) {
   if (imageIds.length === 0) {
-    return {
-      successCount: 0,
-      totalCount: 0
-    };
+    return { successCount: 0, totalCount: 0 };
   }
-  const deletePromises = imageIds.map(async (imageId)=>{
+  const deletePromises = imageIds.map(async (imageId) => {
+    // Must match the upload path: users/${userId}/trade-images/${filename}
+    const filePath = buildTradeImagePath(userId, imageId);
+    if (!filePath) {
+      logFn('Skipping image delete: unsafe image id or owner id', 'warn', {
+        imageId: String(imageId).slice(0, 200),
+        userId,
+      });
+      return false;
+    }
     try {
-      // Path must match upload path: users/${userId}/trade-images/${filename}
-      const filePath = `users/${userId}/trade-images/${imageId}`;
-      const { error } = await supabase.storage.from('trade-images').remove([
-        filePath
-      ]);
+      const { error } = await supabase.storage.from('trade-images').remove([filePath]);
       if (error) {
         logFn(`Error deleting image ${imageId}`, 'error', error);
         return false;
-      } else {
-        logFn(`Successfully deleted image: ${imageId}`);
-        return true;
       }
+      logFn(`Successfully deleted image: ${imageId}`);
+      return true;
     } catch (error) {
       logFn(`Error deleting image ${imageId}`, 'error', error);
       return false;
     }
   });
   const results = await Promise.all(deletePromises);
-  const successCount = results.filter(Boolean).length;
   return {
-    successCount,
-    totalCount: imageIds.length
+    successCount: results.filter(Boolean).length,
+    totalCount: imageIds.length,
   };
 }
- 

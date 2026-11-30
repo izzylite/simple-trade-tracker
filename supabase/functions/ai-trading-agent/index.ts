@@ -87,7 +87,8 @@ Deno.serve(async (req: Request) => {
 
     // mode='backfill_embeddings' branch — service-role only, idempotent.
     if (body.mode === 'backfill_embeddings') {
-      return await handleBackfillEmbeddings(req);
+      // Body is already consumed above — hand the parsed body over.
+      return await handleBackfillEmbeddings(req, body as { limit?: unknown });
     }
 
     // NOTE: `conversationHistory` is intentionally NOT destructured from the

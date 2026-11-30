@@ -6,6 +6,7 @@
 import { supabase } from 'config/supabase';
 import { logger } from 'utils/logger';
 import { supabaseAuthService } from 'services/supabaseAuthService';
+import { extractFunctionErrorMessage } from 'utils/supabaseErrorHandler';
 import type {
   InviteVerificationResult,
   InviteConsumptionResult,
@@ -44,9 +45,13 @@ class InviteService {
 
       if (error) {
         logger.error('Error calling verify-invite function:', error);
+        // Surfaces the server's message, e.g. the 429 "Too many attempts".
         return {
           valid: false,
-          message: 'Failed to verify invite code. Please try again.'
+          message: await extractFunctionErrorMessage(
+            error,
+            'Failed to verify invite code. Please try again.'
+          )
         };
       }
 

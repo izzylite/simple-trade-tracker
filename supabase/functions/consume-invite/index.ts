@@ -1,214 +1,118 @@
 /**
  * Consume Invite Edge Function
  *
- * Called after successful sign-up to decrement uses and track user.
- * This function requires authentication (user must be signed in).
+ * Called after successful sign-up to redeem one use of an invite code for the
+ * signed-in user. Requires a user JWT (verify_jwt = true + auth.getUser).
  *
- * Request body:
- *   - inviteCode: string (required)
+ * Redemption is a single atomic statement in public.redeem_invite_code (service
+ * role only): it enforces is_active, expires_at, uses_remaining and max_uses
+ * under the row lock, so concurrent sign-ups can't over-redeem a code, and it
+ * is idempotent per user. A durable per-user rate limit keeps this endpoint
+ * from being used as an authenticated invite-code oracle.
  *
- * Response:
- *   - success: boolean
- *   - message: string
+ * Request body:  { inviteCode: string }
+ * Response:      { success: boolean, message?: string, error?: string }
  */
 
 import {
+  corsHeaders,
   createAuthenticatedClient,
   createServiceClient,
-  errorResponse,
-  successResponse,
   handleCors,
   log,
   parseJsonBody,
-  corsHeaders
 } from '../_shared/supabase.ts';
+import { checkRateLimit, rateLimitedResponse, type RateLimitPolicy } from '../_shared/rateLimit.ts';
 
 interface ConsumeInviteRequest {
   inviteCode: string;
 }
 
+type RedeemOutcome = 'redeemed' | 'already_redeemed' | 'invalid';
+
+export const CONSUME_RATE_LIMIT: RateLimitPolicy = {
+  bucket: 'consume_invite',
+  windowSeconds: 60 * 60,
+  max: 10,
+};
+
+const MAX_CODE_LENGTH = 128;
+const CODE_PATTERN = /^[A-Za-z0-9_-]+$/;
+
+function respond(body: Record<string, unknown>, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+  });
+}
+
+/** 429 when over the limit; fails CLOSED (503) if the limiter is unavailable. */
+async function enforceRateLimit(
+  admin: ReturnType<typeof createServiceClient>,
+  userId: string,
+): Promise<Response | null> {
+  try {
+    const decision = await checkRateLimit(admin, CONSUME_RATE_LIMIT, userId);
+    if (decision.allowed) return null;
+    log('consume-invite rate limited', 'warn', { userId });
+    return rateLimitedResponse(decision.retryAfterSeconds, 'Too many invite attempts');
+  } catch (err) {
+    log('consume-invite rate limit check failed; rejecting', 'error', {
+      message: err instanceof Error ? err.message : String(err),
+    });
+    return respond({ success: false, error: 'Unable to consume invite right now' }, 503);
+  }
+}
+
 Deno.serve(async (req: Request) => {
-  // Handle CORS preflight
   const corsResponse = handleCors(req);
   if (corsResponse) return corsResponse;
 
   try {
-    log('Consume invite request received', 'info');
-
-    // Authenticate user
     const authClient = await createAuthenticatedClient(req);
     if (!authClient) {
       log('Unauthorized request - no valid auth token', 'warn');
-      return new Response(
-        JSON.stringify({
-          success: false,
-          error: 'Unauthorized'
-        }),
-        {
-          status: 401,
-          headers: { ...corsHeaders, 'Content-Type': 'application/json' }
-        }
-      );
+      return respond({ success: false, error: 'Unauthorized' }, 401);
     }
-
     const { user } = authClient;
 
-    // Parse request body
     const payload = await parseJsonBody<ConsumeInviteRequest>(req);
-    if (!payload || !payload.inviteCode) {
-      log('Missing inviteCode parameter', 'warn');
-      return new Response(
-        JSON.stringify({
-          success: false,
-          error: 'Missing inviteCode parameter'
-        }),
-        {
-          status: 400,
-          headers: { ...corsHeaders, 'Content-Type': 'application/json' }
-        }
-      );
+    const code = typeof payload?.inviteCode === 'string' ? payload.inviteCode.trim() : '';
+    if (!code) {
+      return respond({ success: false, error: 'Missing inviteCode parameter' }, 400);
     }
 
-    const { inviteCode } = payload;
+    const admin = createServiceClient();
+    const limited = await enforceRateLimit(admin, user.id);
+    if (limited) return limited;
 
-    // Use service client for database operations (bypasses RLS)
-    const supabase = createServiceClient();
-
-    // Get invite link
-    log(`Consuming invite code for user ${user.id}: ${inviteCode}`, 'info');
-    const { data: invite, error: inviteError } = await supabase
-      .from('invite_links')
-      .select('*')
-      .eq('code', inviteCode.trim())
-      .eq('is_active', true)
-      .maybeSingle();
-
-    if (inviteError) {
-      log('Database error fetching invite', 'error', inviteError);
-      return new Response(
-        JSON.stringify({
-          success: false,
-          error: 'Error fetching invite code'
-        }),
-        {
-          status: 500,
-          headers: { ...corsHeaders, 'Content-Type': 'application/json' }
-        }
-      );
+    if (code.length > MAX_CODE_LENGTH || !CODE_PATTERN.test(code)) {
+      return respond({ success: false, error: 'Invalid invite code' }, 400);
     }
 
-    if (!invite) {
-      log('Invalid invite code - not found or inactive', 'warn', {
-        code: inviteCode
-      });
-      return new Response(
-        JSON.stringify({
-          success: false,
-          error: 'Invalid invite code'
-        }),
-        {
-          status: 400,
-          headers: { ...corsHeaders, 'Content-Type': 'application/json' }
-        }
-      );
-    }
-
-    // Check if user already used this invite
-    const usedByUsers = invite.used_by_users || [];
-    if (usedByUsers.includes(user.id)) {
-      log('User already consumed this invite', 'warn', {
-        userId: user.id,
-        code: inviteCode
-      });
-      return new Response(
-        JSON.stringify({
-          success: true,
-          message: 'Invite already consumed'
-        }),
-        {
-          headers: { ...corsHeaders, 'Content-Type': 'application/json' }
-        }
-      );
-    }
-
-    // Build update object
-    const updates: Record<string, any> = {
-      used_count: (invite.used_count || 0) + 1,
-      last_used_at: new Date().toISOString(),
-      used_by_users: [...usedByUsers, user.id]
-    };
-
-    // Decrement uses_remaining if not unlimited
-    if (invite.uses_remaining !== null) {
-      updates.uses_remaining = invite.uses_remaining - 1;
-
-      // Deactivate if exhausted
-      if (updates.uses_remaining <= 0) {
-        updates.is_active = false;
-        log('Invite exhausted - marking as inactive', 'info', {
-          code: inviteCode
-        });
-      }
-    }
-
-    // Update invite link
-    const { error: updateError } = await supabase
-      .from('invite_links')
-      .update(updates)
-      .eq('id', invite.id);
-
-    if (updateError) {
-      log('Error updating invite link', 'error', updateError);
-      return new Response(
-        JSON.stringify({
-          success: false,
-          error: 'Failed to consume invite'
-        }),
-        {
-          status: 500,
-          headers: { ...corsHeaders, 'Content-Type': 'application/json' }
-        }
-      );
-    }
-
-    // Update user record with invite code used
-    const { error: userUpdateError } = await supabase
-      .from('users')
-      .update({ invite_code_used: inviteCode.trim() })
-      .eq('id', user.id);
-
-    if (userUpdateError) {
-      log('Error updating user invite_code_used', 'warn', userUpdateError);
-      // Don't fail the request, just log the warning
-    }
-
-    log('Invite consumed successfully', 'info', {
-      userId: user.id,
-      code: inviteCode,
-      usesRemaining: updates.uses_remaining
+    const { data, error } = await admin.rpc('redeem_invite_code', {
+      p_code: code,
+      p_user_id: user.id,
     });
 
-    return new Response(
-      JSON.stringify({
-        success: true,
-        message: 'Invite consumed successfully'
-      }),
-      {
-        headers: { ...corsHeaders, 'Content-Type': 'application/json' }
-      }
-    );
+    if (error) {
+      log('redeem_invite_code failed', 'error', error);
+      return respond({ success: false, error: 'Failed to consume invite' }, 500);
+    }
 
+    const outcome = data as RedeemOutcome;
+    if (outcome === 'redeemed') {
+      log('Invite consumed successfully', 'info', { userId: user.id });
+      return respond({ success: true, message: 'Invite consumed successfully' });
+    }
+    if (outcome === 'already_redeemed') {
+      return respond({ success: true, message: 'Invite already consumed' });
+    }
+
+    log('Invite not redeemable', 'warn', { userId: user.id });
+    return respond({ success: false, error: 'Invalid invite code' }, 400);
   } catch (error) {
     log('Unexpected error in consume-invite', 'error', error);
-    return new Response(
-      JSON.stringify({
-        success: false,
-        error: 'An unexpected error occurred'
-      }),
-      {
-        status: 500,
-        headers: { ...corsHeaders, 'Content-Type': 'application/json' }
-      }
-    );
+    return respond({ success: false, error: 'An unexpected error occurred' }, 500);
   }
 });

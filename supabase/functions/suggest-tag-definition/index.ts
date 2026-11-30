@@ -15,8 +15,16 @@
  * Auth: requires user JWT. We don't persist anything — the frontend writes the
  * accepted definitions to tag_definitions after the user reviews them.
  */
-import { corsHeaders, handleCors, log, parseJsonBody, errorResponse } from '../_shared/supabase.ts';
+import {
+  corsHeaders,
+  createServiceClient,
+  errorResponse,
+  handleCors,
+  log,
+  parseJsonBody,
+} from '../_shared/supabase.ts';
 import { generateStructuredJson } from '../_shared/llm/structured.ts';
+import { checkRateLimit, rateLimitedResponse, type RateLimitPolicy } from '../_shared/rateLimit.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 
 interface SuggestRequest {
@@ -32,6 +40,38 @@ interface Suggestion {
 
 const MAX_TAGS_PER_REQUEST = 25;
 const MAX_EXAMPLES = 5;
+
+/**
+ * Durable per-user cap on LLM calls. Every signed-up user (any tier) can reach
+ * this endpoint, and each call is one LLM request over up to 25 tags.
+ */
+export const SUGGEST_RATE_LIMIT: RateLimitPolicy = {
+  bucket: 'suggest_tag_definition',
+  windowSeconds: 60 * 60,
+  max: 20,
+};
+
+/**
+ * Returns a 429 when the user is over the limit, else null. Fails OPEN on a
+ * limiter RPC error (logged): callers can't induce that failure, and a DB blip
+ * shouldn't break the Suggest button.
+ */
+async function enforceRateLimit(userId: string): Promise<Response | null> {
+  try {
+    const decision = await checkRateLimit(createServiceClient(), SUGGEST_RATE_LIMIT, userId);
+    if (decision.allowed) return null;
+    log('suggest-tag-definition rate limited', 'warn', { userId });
+    return rateLimitedResponse(
+      decision.retryAfterSeconds,
+      `Too many definition requests. Try again in ${Math.ceil(decision.retryAfterSeconds / 60)} min.`,
+    );
+  } catch (err) {
+    log('suggest-tag-definition rate limit check failed; allowing', 'error', {
+      message: err instanceof Error ? err.message : String(err),
+    });
+    return null;
+  }
+}
 
 const systemInstruction = `You are a writing assistant for a trading-journal app. The user has tags they apply to trades (e.g. "Setup:Order Block", "Mistake:FOMO entry"). You write a short definition for each tag so the AI analyst can understand what the trader means by it.
 
@@ -125,6 +165,10 @@ Deno.serve(async (req: Request) => {
         )
         .slice(0, MAX_EXAMPLES)
     : [];
+
+  // Counted only for well-formed requests that would actually hit the LLM.
+  const limited = await enforceRateLimit(user.id);
+  if (limited) return limited;
 
   try {
     log(`Generating definitions for ${tags.length} tag(s)`, 'info');

@@ -825,6 +825,21 @@ export async function maybeUpdateEmbedding(
   }
 }
 
+const BACKFILL_DEFAULT_LIMIT = 500;
+const BACKFILL_MAX_LIMIT = 1000;
+
+/**
+ * Clamp the backfill chunk size to [1, 1000]. Missing or non-numeric
+ * input (including numeric strings — the body is JSON, send a number)
+ * falls back to the default rather than producing `.limit(NaN)`.
+ */
+export function parseBackfillLimit(raw: unknown): number {
+  if (typeof raw !== "number" || !Number.isFinite(raw)) {
+    return BACKFILL_DEFAULT_LIMIT;
+  }
+  return Math.max(1, Math.min(BACKFILL_MAX_LIMIT, Math.floor(raw)));
+}
+
 /**
  * One-shot backfill: embed every ai_conversations row with NULL embedding.
  *
@@ -841,8 +856,15 @@ export async function maybeUpdateEmbedding(
  * Body: `{ limit?: number }` — chunk size (default 500, max 1000). At
  * ~250ms per embed + ~50ms per UPDATE, 500 rows fits the 130s edge
  * function budget comfortably.
+ *
+ * The request body is a one-shot stream that index.ts has ALREADY consumed
+ * to read `mode`, so the parsed body is passed in rather than re-read here
+ * (a second `req.json()` always throws → `limit` was silently ignored).
  */
-export async function handleBackfillEmbeddings(req: Request): Promise<Response> {
+export async function handleBackfillEmbeddings(
+  req: Request,
+  body: { limit?: unknown } = {},
+): Promise<Response> {
   const dispatcherSecret = req.headers.get("X-Reminders-Dispatcher-Secret") ?? "";
   const expected = Deno.env.get("REMINDERS_DISPATCHER_SECRET") ?? "";
   if (!expected) {
@@ -852,13 +874,7 @@ export async function handleBackfillEmbeddings(req: Request): Promise<Response> 
     return errorResponse("Unauthorized: dispatcher secret required", 401);
   }
 
-  let body: { limit?: number } = {};
-  try {
-    body = await req.json();
-  } catch {
-    // Empty body is fine — use defaults.
-  }
-  const limit = Math.max(1, Math.min(1000, Math.floor(body.limit ?? 500)));
+  const limit = parseBackfillLimit(body.limit);
 
   const serviceClient = createServiceClient();
   const { data: rows, error: selectErr } = await serviceClient

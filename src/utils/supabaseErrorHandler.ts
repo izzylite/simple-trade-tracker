@@ -429,3 +429,28 @@ export function handleSupabaseError(error: any, context?: string, operation?: st
   logSupabaseError(parsedError, operation);
   return parsedError;
 }
+
+/**
+ * Best-effort extraction of the server's message from a Supabase Functions
+ * invoke error. Non-2xx responses arrive as a FunctionsHttpError whose
+ * `context` is the raw fetch Response; our edge functions put a human-readable
+ * string at `error` (or `message`). Returns `fallback` when the body is
+ * missing, non-JSON, or already consumed.
+ */
+export async function extractFunctionErrorMessage(
+  error: unknown,
+  fallback: string
+): Promise<string> {
+  try {
+    const ctx = (error as { context?: Response } | null)?.context;
+    if (ctx && typeof ctx.json === 'function') {
+      const body = await ctx.json();
+      for (const field of [body?.error, body?.message]) {
+        if (typeof field === 'string' && field.trim()) return field;
+      }
+    }
+  } catch {
+    // non-JSON body or already-consumed stream: keep fallback
+  }
+  return fallback;
+}

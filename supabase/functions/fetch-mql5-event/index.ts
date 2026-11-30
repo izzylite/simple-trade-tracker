@@ -33,6 +33,12 @@ import { resolveImpact } from "../_shared/impact.ts";
 // Cache freshness threshold (5 minutes)
 const CACHE_FRESHNESS_MS = 5 * 60 * 1000;
 
+// Max events per batch request. Each uncached event is an outbound MQL5 fetch,
+// so an uncapped array lets one request fan out without bound. The frontend
+// (economicEventWatcher) chunks larger batches to this size — keep in sync with
+// MQL5_MAX_BATCH_EVENTS in src/features/events/services/mql5BatchClient.ts.
+export const MAX_BATCH_EVENTS = 25;
+
 // Error string returned when a concurrent caller holds the sync lock and the
 // wait-loop times out without seeing a fresh write. Frontends grep on this.
 const SYNC_IN_PROGRESS_ERROR = "sync_in_progress";
@@ -1132,6 +1138,9 @@ Deno.serve(async (req: Request) => {
 
       if (payload.events.length === 0) {
         return errorResponse("Events array cannot be empty", 400);
+      }
+      if (payload.events.length > MAX_BATCH_EVENTS) {
+        return errorResponse(`Too many events (max ${MAX_BATCH_EVENTS} per request)`, 400);
       }
 
       // Validate all events have required fields

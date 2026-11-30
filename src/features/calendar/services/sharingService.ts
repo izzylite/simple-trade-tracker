@@ -255,7 +255,6 @@ export const getSharedTradesWithCalendar = async (
     id: string;
     createdAt: Date;
     viewCount: number;
-    userId: string;
   };
 }> => {
   try {
@@ -272,7 +271,6 @@ export const getSharedTradesWithCalendar = async (
         id: data.calendar.share_id || '',
         createdAt: data.shareInfo.sharedAt,
         viewCount: data.shareInfo.viewCount,
-        userId: data.calendar.user_id || ''
       }
     };
   } catch (error) {

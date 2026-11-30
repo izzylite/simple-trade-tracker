@@ -44,6 +44,12 @@ export async function hmacSha256Hex(
   return bytesToHex(sig);
 }
 
+/** SHA-256 of a UTF-8 string as a lowercase hex digest. */
+export async function sha256Hex(input: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(input));
+  return bytesToHex(digest);
+}
+
 /**
  * Constant-time string compare. Use whenever comparing a secret value
  * (HMAC digest, token) against an expected value — `===` is timing-leaky.

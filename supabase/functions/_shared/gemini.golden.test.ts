@@ -338,9 +338,13 @@ Deno.test({
           created_at: '2026-01-01T00:00:00Z',
         });
       }
+      // Per-user rate limit (added 2026-11-30) — not part of the Gemini request.
+      if (url.endsWith('/rest/v1/rpc/check_and_bump_rate_limit')) {
+        return jsonResponse([{ allowed: true, retry_after_seconds: 0 }]);
+      }
       throw new Error(`unexpected fetch ${url}`);
     };
-    await withFetch(queue([textCandidate(suggestions)], authResponder), async (requests, otherFetches) => {
+    await withFetch(queue([textCandidate(suggestions)], authResponder), async (requests, allOther) => {
       const res = await handler(
         new Request('https://golden-project.supabase.co/functions/v1/suggest-tag-definition', {
           method: 'POST',
@@ -355,6 +359,9 @@ Deno.test({
         }),
       );
       assertEquals(res.status, 200);
+      const isRateLimit = (f: unknown) => JSON.stringify(f).includes('check_and_bump_rate_limit');
+      assertEquals(allOther.filter(isRateLimit).length, 1, 'rate limit checked once');
+      const otherFetches = allOther.filter((f: unknown) => !isRateLimit(f));
       await assertGolden('suggestTagDefinition', { requests, otherFetches });
     });
   },
