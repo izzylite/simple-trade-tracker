@@ -1,0 +1,13 @@
+{
+  "parts": [
+    {
+      "functionResponse": {
+        "name": "search_web",
+        "response": {
+          "result": "Error: Error: MCP tool search_web timed out"
+        }
+      }
+    }
+  ],
+  "otherFetches": []
+}

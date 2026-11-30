@@ -1,0 +1,64 @@
+{
+  "requests": [
+    {
+      "url": "https://generativelanguage.googleapis.com/v1beta/models/gemini-golden-model:generateContent",
+      "method": "POST",
+      "headers": {
+        "Content-Type": "application/json",
+        "x-goog-api-key": "<GOOGLE_API_KEY env>"
+      },
+      "body": {
+        "contents": [
+          {
+            "role": "user",
+            "parts": [
+              {
+                "text": "Recent Market News:\n- https://news.example.com/ecb — ECB holds rates\n- https://news.example.com/fed — Fed signals pivot"
+              }
+            ]
+          }
+        ],
+        "generationConfig": {
+          "temperature": 1,
+          "maxOutputTokens": 8192,
+          "responseMimeType": "application/json",
+          "responseSchema": {
+            "type": "object",
+            "properties": {
+              "significance": {
+                "type": "string",
+                "enum": [
+                  "low",
+                  "medium",
+                  "high"
+                ]
+              },
+              "title": {
+                "type": "string"
+              },
+              "briefing_html": {
+                "type": "string"
+              },
+              "briefing_plain": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "significance",
+              "title",
+              "briefing_html",
+              "briefing_plain"
+            ]
+          }
+        },
+        "systemInstruction": {
+          "parts": [
+            {
+              "text": "You write hourly market briefings for a trader."
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

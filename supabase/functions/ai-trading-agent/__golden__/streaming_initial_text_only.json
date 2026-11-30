@@ -1,0 +1,140 @@
+{
+  "requests": [
+    {
+      "url": "https://generativelanguage.googleapis.com/v1beta/models/gemini-golden-model:streamGenerateContent?alt=sse",
+      "method": "POST",
+      "headers": {
+        "Content-Type": "application/json",
+        "x-goog-api-key": "<apiKey param>"
+      },
+      "body": {
+        "systemInstruction": {
+          "parts": [
+            {
+              "text": "You are Orion, an AI trading assistant.\n## Rules\n- Use tools for data — never guess.\n- Quote figures exactly (\"1.2345\", 50%)."
+            }
+          ]
+        },
+        "contents": [
+          {
+            "role": "user",
+            "parts": [
+              {
+                "text": "How did I do on EURUSD last week?"
+              }
+            ]
+          },
+          {
+            "role": "model",
+            "parts": [
+              {
+                "text": "You took 4 EURUSD trades: 3 wins, 1 loss (+2.1R)."
+              }
+            ]
+          },
+          {
+            "role": "model",
+            "parts": [
+              {
+                "text": "non-user roles map to model"
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "parts": [
+              {
+                "text": "And this week?"
+              }
+            ]
+          }
+        ],
+        "tools": [
+          {
+            "function_declarations": [
+              {
+                "name": "search_trades",
+                "description": "Search the user's trades by date range, tags, or outcome.",
+                "parameters": {
+                  "type": "object",
+                  "properties": {
+                    "query": {
+                      "type": "string",
+                      "description": "Free-text query"
+                    },
+                    "outcome": {
+                      "type": "string",
+                      "enum": [
+                        "win",
+                        "loss",
+                        "breakeven"
+                      ]
+                    },
+                    "limit": {
+                      "type": "integer",
+                      "description": "Max rows"
+                    }
+                  },
+                  "required": [
+                    "query"
+                  ]
+                }
+              },
+              {
+                "name": "search_web",
+                "description": "Search the web for market news.",
+                "parameters": {
+                  "type": "object",
+                  "properties": {
+                    "query": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "query"
+                  ]
+                }
+              },
+              {
+                "name": "analyze_image",
+                "description": "Load a trade chart image for visual analysis.",
+                "parameters": {
+                  "type": "object",
+                  "properties": {
+                    "image_url": {
+                      "type": "string"
+                    },
+                    "focus": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "image_url"
+                  ]
+                }
+              }
+            ]
+          }
+        ],
+        "tool_config": {
+          "function_calling_config": {
+            "mode": "AUTO"
+          }
+        },
+        "generationConfig": {
+          "temperature": 1,
+          "maxOutputTokens": 8000,
+          "mediaResolution": "MEDIA_RESOLUTION_MEDIUM",
+          "thinkingConfig": {
+            "includeThoughts": true,
+            "thinkingLevel": "medium"
+          }
+        }
+      }
+    }
+  ],
+  "sseEvents": [
+    "event: reasoning_chunk\ndata: {\"text\":\"Weighing the week…\"}\n\n",
+    "event: text_chunk\ndata: {\"text\":\"Last week you were net positive.\"}\n\n"
+  ]
+}

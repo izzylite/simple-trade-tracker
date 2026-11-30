@@ -1,0 +1,264 @@
+{
+  "requests": [
+    {
+      "url": "https://generativelanguage.googleapis.com/v1beta/models/gemini-golden-model:generateContent",
+      "method": "POST",
+      "headers": {
+        "Content-Type": "application/json",
+        "x-goog-api-key": "<GOOGLE_API_KEY env>"
+      },
+      "body": {
+        "contents": [
+          {
+            "role": "user",
+            "parts": [
+              {
+                "text": "Recent Market News:\n- https://news.example.com/ecb — ECB holds rates\n- https://news.example.com/fed — Fed signals pivot"
+              }
+            ]
+          }
+        ],
+        "generationConfig": {
+          "temperature": 1,
+          "maxOutputTokens": 8192
+        },
+        "systemInstruction": {
+          "parts": [
+            {
+              "text": "You write hourly market briefings for a trader."
+            }
+          ]
+        },
+        "tools": [
+          {
+            "function_declarations": [
+              {
+                "name": "scrape_url",
+                "description": "Fetch the full body text of a news article URL. Snippets give you the headline; the body has the trader's-eye details — specific quotes, exact figures, market follow-through.\nCall this tool when ANY of:\n(a) The snippet describes a major catalyst (central bank decision/speech, head-of-state statement, geopolitical shock, surprise data miss/beat) — even if direction is clear from the headline, the body adds context the briefing genuinely needs.\n(b) The snippet hints at direction or magnitude but doesn't pin it down (e.g. \"Fed signals pivot\" without dovish/hawkish, \"rate cut expected\" without bps, \"policy shift\" without specifics).\nExamples:\n- \"Fed Holds Rates in Split Decision\" → SCRAPE (vote split, dot-plot details, Powell language live in body)\n- \"Trump Sets 48-Hour Iran Deadline\" → SCRAPE (timing, demands, response specifics live in body)\n- \"ECB's Lagarde: Inflation persistent but path is clear\" → SCRAPE (b — direction unclear from \"persistent but clear\")\n- \"DXY edges higher in quiet European session\" → SKIP (routine session color, snippet says everything)\n- Any headline whose catalyst is already in Previously Reported → SKIP\nYou may call this in parallel for up to 5 URLs in a single turn. Only call for URLs that appear in the \"Recent Market News\" or \"Breaking Content\" sections of the user prompt.",
+                "parameters": {
+                  "type": "object",
+                  "properties": {
+                    "url": {
+                      "type": "string",
+                      "description": "The article URL to fetch. Must exactly match a URL from the news list."
+                    }
+                  },
+                  "required": [
+                    "url"
+                  ]
+                }
+              },
+              {
+                "name": "get_quote",
+                "description": "Latest price for a symbol.",
+                "parameters": {
+                  "type": "object",
+                  "properties": {
+                    "symbol": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "symbol"
+                  ]
+                }
+              }
+            ]
+          }
+        ],
+        "tool_config": {
+          "function_calling_config": {
+            "mode": "AUTO"
+          }
+        }
+      }
+    },
+    {
+      "url": "https://generativelanguage.googleapis.com/v1beta/models/gemini-golden-model:generateContent",
+      "method": "POST",
+      "headers": {
+        "Content-Type": "application/json",
+        "x-goog-api-key": "<GOOGLE_API_KEY env>"
+      },
+      "body": {
+        "contents": [
+          {
+            "role": "user",
+            "parts": [
+              {
+                "text": "Recent Market News:\n- https://news.example.com/ecb — ECB holds rates\n- https://news.example.com/fed — Fed signals pivot"
+              }
+            ]
+          },
+          {
+            "role": "model",
+            "parts": [
+              {
+                "text": "Deciding what to fetch.",
+                "thought": true
+              },
+              {
+                "functionCall": {
+                  "id": "r1",
+                  "name": "scrape_url",
+                  "args": {
+                    "url": "https://news.example.com/ecb"
+                  }
+                },
+                "thoughtSignature": "sig-r1"
+              },
+              {
+                "functionCall": {
+                  "id": "r2",
+                  "name": "get_quote",
+                  "args": {
+                    "symbol": "EURUSD"
+                  }
+                }
+              },
+              {
+                "functionCall": {
+                  "id": "r3",
+                  "name": "get_quote",
+                  "args": {
+                    "symbol": "GBPUSD"
+                  }
+                }
+              },
+              {
+                "functionCall": {
+                  "id": "r4",
+                  "name": "scrape_url",
+                  "args": {
+                    "url": "https://news.example.com/fed"
+                  }
+                }
+              },
+              {
+                "functionCall": {
+                  "id": "r5",
+                  "name": "unknown_tool",
+                  "args": {}
+                }
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "parts": [
+              {
+                "functionResponse": {
+                  "name": "scrape_url",
+                  "response": {
+                    "url": "https://news.example.com/ecb",
+                    "title": "ECB holds rates",
+                    "text": "The ECB left rates unchanged at 2.0%."
+                  }
+                }
+              },
+              {
+                "functionResponse": {
+                  "name": "get_quote",
+                  "response": {
+                    "result": "EURUSD 1.0850"
+                  }
+                }
+              },
+              {
+                "functionResponse": {
+                  "name": "scrape_url",
+                  "response": {
+                    "url": "https://news.example.com/fed",
+                    "error": "Scrape failed or returned no content."
+                  }
+                }
+              }
+            ]
+          }
+        ],
+        "generationConfig": {
+          "temperature": 1,
+          "maxOutputTokens": 8192,
+          "responseMimeType": "application/json",
+          "responseSchema": {
+            "type": "object",
+            "properties": {
+              "significance": {
+                "type": "string",
+                "enum": [
+                  "low",
+                  "medium",
+                  "high"
+                ]
+              },
+              "title": {
+                "type": "string"
+              },
+              "briefing_html": {
+                "type": "string"
+              },
+              "briefing_plain": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "significance",
+              "title",
+              "briefing_html",
+              "briefing_plain"
+            ]
+          }
+        },
+        "systemInstruction": {
+          "parts": [
+            {
+              "text": "You write hourly market briefings for a trader."
+            }
+          ]
+        },
+        "tools": [
+          {
+            "function_declarations": [
+              {
+                "name": "scrape_url",
+                "description": "Fetch the full body text of a news article URL. Snippets give you the headline; the body has the trader's-eye details — specific quotes, exact figures, market follow-through.\nCall this tool when ANY of:\n(a) The snippet describes a major catalyst (central bank decision/speech, head-of-state statement, geopolitical shock, surprise data miss/beat) — even if direction is clear from the headline, the body adds context the briefing genuinely needs.\n(b) The snippet hints at direction or magnitude but doesn't pin it down (e.g. \"Fed signals pivot\" without dovish/hawkish, \"rate cut expected\" without bps, \"policy shift\" without specifics).\nExamples:\n- \"Fed Holds Rates in Split Decision\" → SCRAPE (vote split, dot-plot details, Powell language live in body)\n- \"Trump Sets 48-Hour Iran Deadline\" → SCRAPE (timing, demands, response specifics live in body)\n- \"ECB's Lagarde: Inflation persistent but path is clear\" → SCRAPE (b — direction unclear from \"persistent but clear\")\n- \"DXY edges higher in quiet European session\" → SKIP (routine session color, snippet says everything)\n- Any headline whose catalyst is already in Previously Reported → SKIP\nYou may call this in parallel for up to 5 URLs in a single turn. Only call for URLs that appear in the \"Recent Market News\" or \"Breaking Content\" sections of the user prompt.",
+                "parameters": {
+                  "type": "object",
+                  "properties": {
+                    "url": {
+                      "type": "string",
+                      "description": "The article URL to fetch. Must exactly match a URL from the news list."
+                    }
+                  },
+                  "required": [
+                    "url"
+                  ]
+                }
+              },
+              {
+                "name": "get_quote",
+                "description": "Latest price for a symbol.",
+                "parameters": {
+                  "type": "object",
+                  "properties": {
+                    "symbol": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "symbol"
+                  ]
+                }
+              }
+            ]
+          }
+        ],
+        "tool_config": {
+          "function_calling_config": {
+            "mode": "NONE"
+          }
+        }
+      }
+    }
+  ]
+}

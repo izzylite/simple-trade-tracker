@@ -1,0 +1,14 @@
+{
+  "parts": [
+    {
+      "functionResponse": {
+        "name": "analyze_image",
+        "response": {
+          "result": "Image could not be loaded (unsupported URL). Please describe the trade based on available context."
+        },
+        "id": "call-3"
+      }
+    }
+  ],
+  "otherFetches": []
+}

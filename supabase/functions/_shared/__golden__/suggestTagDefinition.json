@@ -1,0 +1,68 @@
+{
+  "requests": [
+    {
+      "url": "https://generativelanguage.googleapis.com/v1beta/models/gemini-golden-model:generateContent",
+      "method": "POST",
+      "headers": {
+        "Content-Type": "application/json",
+        "x-goog-api-key": "<GOOGLE_API_KEY env>"
+      },
+      "body": {
+        "contents": [
+          {
+            "role": "user",
+            "parts": [
+              {
+                "text": "Voice examples from this trader's existing definitions:\n- Setup:FVG: A three-candle imbalance. Example: gap left by an impulsive move.\n\nWrite a definition for each of these tags:\n- Setup:Order Block\n- Mistake:FOMO entry\n\nReturn JSON matching the schema. One object per tag, in the same order."
+              }
+            ]
+          }
+        ],
+        "generationConfig": {
+          "temperature": 1,
+          "maxOutputTokens": 2048,
+          "responseMimeType": "application/json",
+          "responseSchema": {
+            "type": "object",
+            "properties": {
+              "suggestions": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "tag": {
+                      "type": "string"
+                    },
+                    "definition": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "tag",
+                    "definition"
+                  ]
+                }
+              }
+            },
+            "required": [
+              "suggestions"
+            ]
+          }
+        },
+        "systemInstruction": {
+          "parts": [
+            {
+              "text": "You are a writing assistant for a trading-journal app. The user has tags they apply to trades (e.g. \"Setup:Order Block\", \"Mistake:FOMO entry\"). You write a short definition for each tag so the AI analyst can understand what the trader means by it.\n\nRULES\n- Output exactly one definition per requested tag.\n- Each definition is 1–2 sentences, ≤ 240 characters. Plain prose, no markdown, no quotes.\n- Start with what the tag IS, not \"this tag refers to…\". Be concrete.\n- If a group prefix is present (Setup, Mistake, Emotion, Strategy, Timeframe, etc.), interpret the tag in that context.\n- Where natural, append one short example beginning with \"Example:\" (same field, same string).\n- Match the voice of the examples you're shown if any are provided.\n- Never refuse. If a tag is ambiguous, pick the most common trading interpretation and define it."
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "otherFetches": [
+    {
+      "url": "https://golden-project.supabase.co/auth/v1/user",
+      "method": "GET"
+    }
+  ]
+}

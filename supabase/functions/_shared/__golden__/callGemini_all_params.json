@@ -1,0 +1,65 @@
+{
+  "requests": [
+    {
+      "url": "https://generativelanguage.googleapis.com/v1beta/models/gemini-override-model:generateContent",
+      "method": "POST",
+      "headers": {
+        "Content-Type": "application/json",
+        "x-goog-api-key": "<GOOGLE_API_KEY env>"
+      },
+      "body": {
+        "contents": [
+          {
+            "role": "user",
+            "parts": [
+              {
+                "text": "Price of EURUSD?"
+              }
+            ]
+          }
+        ],
+        "generationConfig": {
+          "temperature": 0.2,
+          "maxOutputTokens": 1000,
+          "thinkingConfig": {
+            "includeThoughts": true,
+            "thinkingLevel": "minimal"
+          }
+        },
+        "systemInstruction": {
+          "parts": [
+            {
+              "text": "System."
+            }
+          ]
+        },
+        "tools": [
+          {
+            "function_declarations": [
+              {
+                "name": "get_quote",
+                "description": "Latest price for a symbol.",
+                "parameters": {
+                  "type": "object",
+                  "properties": {
+                    "symbol": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "symbol"
+                  ]
+                }
+              }
+            ]
+          }
+        ],
+        "tool_config": {
+          "function_calling_config": {
+            "mode": "ANY"
+          }
+        }
+      }
+    }
+  ]
+}

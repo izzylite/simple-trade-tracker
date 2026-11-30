@@ -1,0 +1,734 @@
+{
+  "requests": [
+    {
+      "url": "https://generativelanguage.googleapis.com/v1beta/models/gemini-golden-model:streamGenerateContent?alt=sse",
+      "method": "POST",
+      "headers": {
+        "Content-Type": "application/json",
+        "x-goog-api-key": "<apiKey param>"
+      },
+      "body": {
+        "systemInstruction": {
+          "parts": [
+            {
+              "text": "You are Orion, an AI trading assistant.\n## Rules\n- Use tools for data — never guess.\n- Quote figures exactly (\"1.2345\", 50%)."
+            }
+          ]
+        },
+        "contents": [
+          {
+            "role": "user",
+            "parts": [
+              {
+                "text": "How did I do on EURUSD last week?"
+              }
+            ]
+          },
+          {
+            "role": "model",
+            "parts": [
+              {
+                "text": "You took 4 EURUSD trades: 3 wins, 1 loss (+2.1R)."
+              }
+            ]
+          },
+          {
+            "role": "model",
+            "parts": [
+              {
+                "text": "non-user roles map to model"
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "parts": [
+              {
+                "text": "Review my EURUSD week"
+              }
+            ]
+          }
+        ],
+        "tools": [
+          {
+            "function_declarations": [
+              {
+                "name": "search_trades",
+                "description": "Search the user's trades by date range, tags, or outcome.",
+                "parameters": {
+                  "type": "object",
+                  "properties": {
+                    "query": {
+                      "type": "string",
+                      "description": "Free-text query"
+                    },
+                    "outcome": {
+                      "type": "string",
+                      "enum": [
+                        "win",
+                        "loss",
+                        "breakeven"
+                      ]
+                    },
+                    "limit": {
+                      "type": "integer",
+                      "description": "Max rows"
+                    }
+                  },
+                  "required": [
+                    "query"
+                  ]
+                }
+              },
+              {
+                "name": "search_web",
+                "description": "Search the web for market news.",
+                "parameters": {
+                  "type": "object",
+                  "properties": {
+                    "query": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "query"
+                  ]
+                }
+              },
+              {
+                "name": "analyze_image",
+                "description": "Load a trade chart image for visual analysis.",
+                "parameters": {
+                  "type": "object",
+                  "properties": {
+                    "image_url": {
+                      "type": "string"
+                    },
+                    "focus": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "image_url"
+                  ]
+                }
+              }
+            ]
+          }
+        ],
+        "tool_config": {
+          "function_calling_config": {
+            "mode": "AUTO"
+          }
+        },
+        "generationConfig": {
+          "temperature": 1,
+          "maxOutputTokens": 8000,
+          "mediaResolution": "MEDIA_RESOLUTION_MEDIUM",
+          "thinkingConfig": {
+            "includeThoughts": true,
+            "thinkingLevel": "medium"
+          }
+        }
+      }
+    },
+    {
+      "url": "https://generativelanguage.googleapis.com/v1beta/models/gemini-golden-model:streamGenerateContent?alt=sse",
+      "method": "POST",
+      "headers": {
+        "Content-Type": "application/json",
+        "x-goog-api-key": "<apiKey param>"
+      },
+      "body": {
+        "contents": [
+          {
+            "role": "user",
+            "parts": [
+              {
+                "text": "How did I do on EURUSD last week?"
+              }
+            ]
+          },
+          {
+            "role": "model",
+            "parts": [
+              {
+                "text": "You took 4 EURUSD trades: 3 wins, 1 loss (+2.1R)."
+              }
+            ]
+          },
+          {
+            "role": "model",
+            "parts": [
+              {
+                "text": "non-user roles map to model"
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "parts": [
+              {
+                "text": "Review my EURUSD week"
+              }
+            ]
+          },
+          {
+            "role": "model",
+            "parts": [
+              {
+                "text": "Checking trades and news."
+              },
+              {
+                "functionCall": {
+                  "id": "call-1",
+                  "name": "search_trades",
+                  "args": {
+                    "query": "EURUSD last week",
+                    "limit": 10
+                  }
+                },
+                "thoughtSignature": "sig-A"
+              },
+              {
+                "functionCall": {
+                  "id": "call-2",
+                  "name": "search_web",
+                  "args": {
+                    "query": "EURUSD news"
+                  }
+                }
+              },
+              {
+                "functionCall": {
+                  "id": "call-3",
+                  "name": "analyze_image",
+                  "args": {
+                    "image_url": "https://golden-project.supabase.co/storage/v1/object/public/trade-images/chart.png"
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "parts": [
+              {
+                "functionResponse": {
+                  "name": "search_trades",
+                  "response": {
+                    "result": "{\"trades\":[{\"id\":\"t1\",\"symbol\":\"EURUSD\",\"pnl\":120.5}],\"total\":1}"
+                  },
+                  "id": "call-1"
+                }
+              },
+              {
+                "functionResponse": {
+                  "name": "search_web",
+                  "response": {
+                    "result": "Error: Error: MCP tool search_web timed out"
+                  },
+                  "id": "call-2"
+                }
+              },
+              {
+                "inline_data": {
+                  "mime_type": "image/png",
+                  "data": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGMAAQAABQABDQottAAAAABJRU5ErkJggg=="
+                }
+              },
+              {
+                "functionResponse": {
+                  "name": "analyze_image",
+                  "response": {
+                    "result": "IMAGE LOADED SUCCESSFULLY\nFocus: overview"
+                  },
+                  "id": "call-3"
+                }
+              }
+            ]
+          }
+        ],
+        "tools": [
+          {
+            "function_declarations": [
+              {
+                "name": "search_trades",
+                "description": "Search the user's trades by date range, tags, or outcome.",
+                "parameters": {
+                  "type": "object",
+                  "properties": {
+                    "query": {
+                      "type": "string",
+                      "description": "Free-text query"
+                    },
+                    "outcome": {
+                      "type": "string",
+                      "enum": [
+                        "win",
+                        "loss",
+                        "breakeven"
+                      ]
+                    },
+                    "limit": {
+                      "type": "integer",
+                      "description": "Max rows"
+                    }
+                  },
+                  "required": [
+                    "query"
+                  ]
+                }
+              },
+              {
+                "name": "search_web",
+                "description": "Search the web for market news.",
+                "parameters": {
+                  "type": "object",
+                  "properties": {
+                    "query": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "query"
+                  ]
+                }
+              },
+              {
+                "name": "analyze_image",
+                "description": "Load a trade chart image for visual analysis.",
+                "parameters": {
+                  "type": "object",
+                  "properties": {
+                    "image_url": {
+                      "type": "string"
+                    },
+                    "focus": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "image_url"
+                  ]
+                }
+              }
+            ]
+          }
+        ],
+        "tool_config": {
+          "function_calling_config": {
+            "mode": "AUTO"
+          }
+        },
+        "generationConfig": {
+          "temperature": 1,
+          "maxOutputTokens": 8000,
+          "mediaResolution": "MEDIA_RESOLUTION_MEDIUM",
+          "thinkingConfig": {
+            "includeThoughts": true,
+            "thinkingLevel": "medium"
+          }
+        },
+        "systemInstruction": {
+          "parts": [
+            {
+              "text": "You are Orion, an AI trading assistant.\n## Rules\n- Use tools for data — never guess.\n- Quote figures exactly (\"1.2345\", 50%)."
+            }
+          ]
+        }
+      }
+    },
+    {
+      "url": "https://generativelanguage.googleapis.com/v1beta/models/gemini-golden-model:generateContent",
+      "method": "POST",
+      "headers": {
+        "Content-Type": "application/json",
+        "x-goog-api-key": "<GOOGLE_API_KEY env>"
+      },
+      "body": {
+        "contents": [
+          {
+            "role": "user",
+            "parts": [
+              {
+                "text": "How did I do on EURUSD last week?"
+              }
+            ]
+          },
+          {
+            "role": "model",
+            "parts": [
+              {
+                "text": "You took 4 EURUSD trades: 3 wins, 1 loss (+2.1R)."
+              }
+            ]
+          },
+          {
+            "role": "model",
+            "parts": [
+              {
+                "text": "non-user roles map to model"
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "parts": [
+              {
+                "text": "Review my EURUSD week"
+              }
+            ]
+          },
+          {
+            "role": "model",
+            "parts": [
+              {
+                "text": "Checking trades and news."
+              },
+              {
+                "functionCall": {
+                  "id": "call-1",
+                  "name": "search_trades",
+                  "args": {
+                    "query": "EURUSD last week",
+                    "limit": 10
+                  }
+                },
+                "thoughtSignature": "sig-A"
+              },
+              {
+                "functionCall": {
+                  "id": "call-2",
+                  "name": "search_web",
+                  "args": {
+                    "query": "EURUSD news"
+                  }
+                }
+              },
+              {
+                "functionCall": {
+                  "id": "call-3",
+                  "name": "analyze_image",
+                  "args": {
+                    "image_url": "https://golden-project.supabase.co/storage/v1/object/public/trade-images/chart.png"
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "parts": [
+              {
+                "functionResponse": {
+                  "name": "search_trades",
+                  "response": {
+                    "result": "{\"trades\":[{\"id\":\"t1\",\"symbol\":\"EURUSD\",\"pnl\":120.5}],\"total\":1}"
+                  },
+                  "id": "call-1"
+                }
+              },
+              {
+                "functionResponse": {
+                  "name": "search_web",
+                  "response": {
+                    "result": "Error: Error: MCP tool search_web timed out"
+                  },
+                  "id": "call-2"
+                }
+              },
+              {
+                "inline_data": {
+                  "mime_type": "image/png",
+                  "data": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGMAAQAABQABDQottAAAAABJRU5ErkJggg=="
+                }
+              },
+              {
+                "functionResponse": {
+                  "name": "analyze_image",
+                  "response": {
+                    "result": "IMAGE LOADED SUCCESSFULLY\nFocus: overview"
+                  },
+                  "id": "call-3"
+                }
+              }
+            ]
+          },
+          {
+            "role": "model",
+            "parts": [
+              {
+                "functionCall": {
+                  "name": "search_web",
+                  "args": {
+                    "query": "ECB"
+                  },
+                  "id": "call-4"
+                },
+                "thoughtSignature": "sig-B"
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "parts": [
+              {
+                "functionResponse": {
+                  "name": "search_web",
+                  "response": {
+                    "result": "{\"trades\":[{\"id\":\"t1\",\"symbol\":\"EURUSD\",\"pnl\":120.5}],\"total\":1}"
+                  },
+                  "id": "call-4"
+                }
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "parts": [
+              {
+                "text": "Please now summarise everything you found and give your final answer. Do not call any more tools."
+              }
+            ]
+          }
+        ],
+        "generationConfig": {
+          "temperature": 1,
+          "maxOutputTokens": 8192,
+          "thinkingConfig": {
+            "includeThoughts": true,
+            "thinkingLevel": "low"
+          }
+        },
+        "systemInstruction": {
+          "parts": [
+            {
+              "text": "You are Orion, an AI trading assistant.\n## Rules\n- Use tools for data — never guess.\n- Quote figures exactly (\"1.2345\", 50%)."
+            }
+          ]
+        },
+        "tools": [
+          {
+            "function_declarations": [
+              {
+                "name": "search_trades",
+                "description": "Search the user's trades by date range, tags, or outcome.",
+                "parameters": {
+                  "type": "object",
+                  "properties": {
+                    "query": {
+                      "type": "string",
+                      "description": "Free-text query"
+                    },
+                    "outcome": {
+                      "type": "string",
+                      "enum": [
+                        "win",
+                        "loss",
+                        "breakeven"
+                      ]
+                    },
+                    "limit": {
+                      "type": "integer",
+                      "description": "Max rows"
+                    }
+                  },
+                  "required": [
+                    "query"
+                  ]
+                }
+              },
+              {
+                "name": "search_web",
+                "description": "Search the web for market news.",
+                "parameters": {
+                  "type": "object",
+                  "properties": {
+                    "query": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "query"
+                  ]
+                }
+              },
+              {
+                "name": "analyze_image",
+                "description": "Load a trade chart image for visual analysis.",
+                "parameters": {
+                  "type": "object",
+                  "properties": {
+                    "image_url": {
+                      "type": "string"
+                    },
+                    "focus": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "image_url"
+                  ]
+                }
+              }
+            ]
+          }
+        ],
+        "tool_config": {
+          "function_calling_config": {
+            "mode": "NONE"
+          }
+        }
+      }
+    }
+  ],
+  "otherFetches": [
+    {
+      "url": "https://golden-project.supabase.co/storage/v1/object/public/trade-images/chart.png",
+      "redirect": "manual",
+      "hasSignal": true
+    }
+  ],
+  "sseEvents": [
+    "event: thought_chunk\ndata: {\"text\":\"Checking trades and news.\"}\n\n"
+  ],
+  "finalContents": [
+    {
+      "role": "user",
+      "parts": [
+        {
+          "text": "How did I do on EURUSD last week?"
+        }
+      ]
+    },
+    {
+      "role": "model",
+      "parts": [
+        {
+          "text": "You took 4 EURUSD trades: 3 wins, 1 loss (+2.1R)."
+        }
+      ]
+    },
+    {
+      "role": "model",
+      "parts": [
+        {
+          "text": "non-user roles map to model"
+        }
+      ]
+    },
+    {
+      "role": "user",
+      "parts": [
+        {
+          "text": "Review my EURUSD week"
+        }
+      ]
+    },
+    {
+      "role": "model",
+      "parts": [
+        {
+          "text": "Checking trades and news."
+        },
+        {
+          "functionCall": {
+            "id": "call-1",
+            "name": "search_trades",
+            "args": {
+              "query": "EURUSD last week",
+              "limit": 10
+            }
+          },
+          "thoughtSignature": "sig-A"
+        },
+        {
+          "functionCall": {
+            "id": "call-2",
+            "name": "search_web",
+            "args": {
+              "query": "EURUSD news"
+            }
+          }
+        },
+        {
+          "functionCall": {
+            "id": "call-3",
+            "name": "analyze_image",
+            "args": {
+              "image_url": "https://golden-project.supabase.co/storage/v1/object/public/trade-images/chart.png"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "role": "user",
+      "parts": [
+        {
+          "functionResponse": {
+            "name": "search_trades",
+            "response": {
+              "result": "{\"trades\":[{\"id\":\"t1\",\"symbol\":\"EURUSD\",\"pnl\":120.5}],\"total\":1}"
+            },
+            "id": "call-1"
+          }
+        },
+        {
+          "functionResponse": {
+            "name": "search_web",
+            "response": {
+              "result": "Error: Error: MCP tool search_web timed out"
+            },
+            "id": "call-2"
+          }
+        },
+        {
+          "inline_data": {
+            "mime_type": "image/png",
+            "data": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGMAAQAABQABDQottAAAAABJRU5ErkJggg=="
+          }
+        },
+        {
+          "functionResponse": {
+            "name": "analyze_image",
+            "response": {
+              "result": "IMAGE LOADED SUCCESSFULLY\nFocus: overview"
+            },
+            "id": "call-3"
+          }
+        }
+      ]
+    },
+    {
+      "role": "model",
+      "parts": [
+        {
+          "functionCall": {
+            "name": "search_web",
+            "args": {
+              "query": "ECB"
+            },
+            "id": "call-4"
+          },
+          "thoughtSignature": "sig-B"
+        }
+      ]
+    },
+    {
+      "role": "user",
+      "parts": [
+        {
+          "functionResponse": {
+            "name": "search_web",
+            "response": {
+              "result": "{\"trades\":[{\"id\":\"t1\",\"symbol\":\"EURUSD\",\"pnl\":120.5}],\"total\":1}"
+            },
+            "id": "call-4"
+          }
+        }
+      ]
+    }
+  ]
+}

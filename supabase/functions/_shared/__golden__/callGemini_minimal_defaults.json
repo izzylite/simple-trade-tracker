@@ -1,0 +1,28 @@
+{
+  "requests": [
+    {
+      "url": "https://generativelanguage.googleapis.com/v1beta/models/gemini-golden-model:generateContent",
+      "method": "POST",
+      "headers": {
+        "Content-Type": "application/json",
+        "x-goog-api-key": "<GOOGLE_API_KEY env>"
+      },
+      "body": {
+        "contents": [
+          {
+            "role": "user",
+            "parts": [
+              {
+                "text": "Price of EURUSD?"
+              }
+            ]
+          }
+        ],
+        "generationConfig": {
+          "temperature": 1,
+          "maxOutputTokens": 8192
+        }
+      }
+    }
+  ]
+}

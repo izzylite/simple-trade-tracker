@@ -5,50 +5,140 @@
 
 import type { AgentResponse, ToolCall, Citation } from './types.ts';
 
-/**
- * Classify a provider error and produce a user-friendly markdown message.
- * Centralises what used to live in the frontend (parseQuotaError) so the
- * client can render error.message verbatim without parsing JSON or matching
- * provider-specific strings.
- */
-export function classifyProviderError(rawMessage: string): {
-  errorType: 'rate_limit' | 'api_key_invalid' | 'provider_error' | 'network_error';
+type ProviderErrorType = 'rate_limit' | 'api_key_invalid' | 'provider_error' | 'network_error';
+
+export interface ClassifiedProviderError {
+  errorType: ProviderErrorType;
   userMessage: string;
   retryAfterSeconds?: number;
-} {
-  const lower = rawMessage.toLowerCase();
+}
 
-  // Pull retry hint if Gemini included one in the error JSON.
-  let retryAfterSeconds: number | undefined;
+const AUTH_ERROR_MESSAGE =
+  'The AI service encountered an authentication error. Please try again later or contact support.';
+const UNAVAILABLE_MESSAGE =
+  'The AI service is temporarily unavailable. Please try again in a moment.';
+const GENERIC_ERROR_MESSAGE =
+  'Sorry, I encountered an error processing your message. Please try again.';
+
+const AUTH_RESULT: ClassifiedProviderError = {
+  errorType: 'api_key_invalid',
+  userMessage: AUTH_ERROR_MESSAGE,
+};
+const UNAVAILABLE_RESULT: ClassifiedProviderError = {
+  errorType: 'provider_error',
+  userMessage: UNAVAILABLE_MESSAGE,
+};
+const GENERIC_RESULT: ClassifiedProviderError = {
+  errorType: 'network_error',
+  userMessage: GENERIC_ERROR_MESSAGE,
+};
+
+/** Anthropic `error.type` values (https://docs.claude.com/en/api/errors). */
+const ANTHROPIC_ERROR_TYPES = new Set([
+  'authentication_error', 'permission_error', 'rate_limit_error', 'overloaded_error',
+  'api_error', 'timeout_error', 'invalid_request_error', 'request_too_large',
+  'not_found_error', 'billing_error',
+]);
+const ANTHROPIC_ERROR_TYPE_RE = new RegExp(`\\b(${[...ANTHROPIC_ERROR_TYPES].join('|')})\\b`);
+const ANTHROPIC_UNAVAILABLE_TYPES = new Set(['overloaded_error', 'api_error', 'timeout_error']);
+
+/** Retry hint the provider may embed (Gemini: "retry in 12.3s" / retryDelay). */
+function parseRetryAfterSeconds(rawMessage: string): number | undefined {
   const retryMatch =
     rawMessage.match(/retry in (\d+\.?\d*)\s*s/i) ||
     rawMessage.match(/retryDelay["\s:]+(\d+)s/i);
-  if (retryMatch) {
-    const seconds = parseFloat(retryMatch[1]);
-    if (!Number.isNaN(seconds)) retryAfterSeconds = Math.ceil(seconds);
-  }
+  if (!retryMatch) return undefined;
+  const seconds = parseFloat(retryMatch[1]);
+  return Number.isNaN(seconds) ? undefined : Math.ceil(seconds);
+}
 
-  // Inspect parsed JSON if the provider embedded one in the message.
-  let errorReason = '';
-  let errorCode = '';
+/**
+ * Inspect the JSON error body the provider embedded in the message, if any.
+ * Gemini: `error.code` + `error.details[0].reason`. Anthropic: `error.type`.
+ */
+function parseEmbeddedError(rawMessage: string): { code: string; reason: string; type: string } {
+  const out = { code: '', reason: '', type: '' };
   try {
     const jsonMatch = rawMessage.match(/\{[\s\S]*\}/);
     if (jsonMatch) {
       const parsed = JSON.parse(jsonMatch[0]);
       if (parsed?.error) {
-        errorCode = String(parsed.error.code || '');
-        errorReason = parsed.error.details?.[0]?.reason || '';
+        out.code = String(parsed.error.code || '');
+        out.reason = parsed.error.details?.[0]?.reason || '';
+        if (typeof parsed.error.type === 'string') out.type = parsed.error.type;
       }
     }
   } catch {
-    // ignore — fall back to substring matches below
+    // ignore — fall back to substring matches
   }
+  return out;
+}
+
+function rateLimitResult(retryAfterSeconds: number | undefined): ClassifiedProviderError {
+  let msg = 'The AI service has reached its usage limit.\n\n';
+  msg += '**What you can do:**\n';
+  msg += '- Wait for the quota to reset (usually within a few minutes)';
+  if (retryAfterSeconds) {
+    msg += `\n\n*You can retry in ${retryAfterSeconds} seconds.*`;
+  }
+  return { errorType: 'rate_limit', userMessage: msg, retryAfterSeconds };
+}
+
+/**
+ * Anthropic errors arrive as `Anthropic API error: <status> - <body>` (see
+ * _shared/llm/anthropicClient.ts) or as a raw SDK body carrying `error.type`.
+ * Returns null when the message is not recognisably Anthropic, so Gemini
+ * classification below is never affected.
+ */
+function classifyAnthropicError(
+  rawMessage: string,
+  embeddedType: string,
+  retryAfterSeconds: number | undefined,
+): ClassifiedProviderError | null {
+  const prefixed = /anthropic api error/i.test(rawMessage);
+  const statusMatch = rawMessage.match(/anthropic api error:\s*(\d{3})\b/i);
+  const status = statusMatch ? Number(statusMatch[1]) : 0;
+  // Only Anthropic's documented error types count — an unrelated JSON body
+  // with some other `error.type` must not divert the Gemini path.
+  const type = ANTHROPIC_ERROR_TYPES.has(embeddedType)
+    ? embeddedType
+    : rawMessage.match(ANTHROPIC_ERROR_TYPE_RE)?.[1] ?? '';
+
+  if (type === 'authentication_error' || status === 401) return { ...AUTH_RESULT };
+  if (type === 'rate_limit_error' || status === 429) return rateLimitResult(retryAfterSeconds);
+  if (ANTHROPIC_UNAVAILABLE_TYPES.has(type) || status >= 500) return { ...UNAVAILABLE_RESULT };
+  // Context overflow ("prompt is too long") and other request errors have no
+  // dedicated category — return the generic one explicitly so substring
+  // heuristics below (e.g. "timeout") cannot misroute a 4xx.
+  if (type || status >= 400) return { ...GENERIC_RESULT };
+  // SDK connection failures carry no status ("Connection error.",
+  // "Request timed out.") — transient provider-side unavailability.
+  if (prefixed && /connection error|timed out/i.test(rawMessage)) {
+    return { ...UNAVAILABLE_RESULT };
+  }
+  return null;
+}
+
+/**
+ * Classify a provider error and produce a user-friendly markdown message.
+ * Centralises what used to live in the frontend (parseQuotaError) so the
+ * client can render error.message verbatim without parsing JSON or matching
+ * provider-specific strings. Handles Gemini and Anthropic error shapes.
+ */
+export function classifyProviderError(rawMessage: string): ClassifiedProviderError {
+  const lower = rawMessage.toLowerCase();
+  const retryAfterSeconds = parseRetryAfterSeconds(rawMessage);
+  const embedded = parseEmbeddedError(rawMessage);
+
+  const anthropic = classifyAnthropicError(rawMessage, embedded.type, retryAfterSeconds);
+  if (anthropic) return anthropic;
 
   const isApiKeyError =
     lower.includes('api key expired') ||
     lower.includes('api key invalid') ||
     lower.includes('api_key_invalid') ||
-    errorReason === 'API_KEY_INVALID';
+    embedded.reason === 'API_KEY_INVALID';
+  if (isApiKeyError) return { ...AUTH_RESULT };
 
   const isQuotaError =
     lower.includes('quota') ||
@@ -57,45 +147,20 @@ export function classifyProviderError(rawMessage: string): {
     lower.includes('error: 429') ||
     lower.includes('resource_exhausted') ||
     lower.includes('rate limit');
-
-  if (isApiKeyError) {
-    return {
-      errorType: 'api_key_invalid',
-      userMessage:
-        'The AI service encountered an authentication error. Please try again later or contact support.',
-    };
-  }
-
-  if (isQuotaError) {
-    let msg = 'The AI service has reached its usage limit.\n\n';
-    msg += '**What you can do:**\n';
-    msg += '- Wait for the quota to reset (usually within a few minutes)';
-    if (retryAfterSeconds) {
-      msg += `\n\n*You can retry in ${retryAfterSeconds} seconds.*`;
-    }
-    return { errorType: 'rate_limit', userMessage: msg, retryAfterSeconds };
-  }
+  if (isQuotaError) return rateLimitResult(retryAfterSeconds);
 
   // 5xx / timeout / fetch failures from the provider — distinguishable from
   // local network only by message content. Treat ambiguous as provider_error.
   if (
-    errorCode.startsWith('5') ||
+    embedded.code.startsWith('5') ||
     lower.includes('fetch failed') ||
     lower.includes('timeout') ||
     lower.includes('econnreset')
   ) {
-    return {
-      errorType: 'provider_error',
-      userMessage:
-        'The AI service is temporarily unavailable. Please try again in a moment.',
-    };
+    return { ...UNAVAILABLE_RESULT };
   }
 
-  return {
-    errorType: 'network_error',
-    userMessage:
-      'Sorry, I encountered an error processing your message. Please try again.',
-  };
+  return { ...GENERIC_RESULT };
 }
 
 /**
@@ -104,7 +169,7 @@ export function classifyProviderError(rawMessage: string): {
 export function formatErrorResponse(error: Error, model: string): AgentResponse {
   const classified = classifyProviderError(error.message);
   // NOTE: deliberately do NOT echo the raw `error.message` back to the client.
-  // For a provider failure it is `Gemini API error: <status> - <full body>`,
+  // For a provider failure it is `<Gemini|Anthropic> API error: <status> - <body>`,
   // which can carry internal request detail. The friendly `message` covers the
   // user; the raw string is logged server-side for debugging.
   return {

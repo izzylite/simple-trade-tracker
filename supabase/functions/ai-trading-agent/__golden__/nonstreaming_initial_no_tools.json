@@ -1,0 +1,40 @@
+{
+  "requests": [
+    {
+      "url": "https://generativelanguage.googleapis.com/v1beta/models/gemini-golden-model:generateContent",
+      "method": "POST",
+      "headers": {
+        "Content-Type": "application/json",
+        "x-goog-api-key": "<apiKey param>"
+      },
+      "body": {
+        "systemInstruction": {
+          "parts": [
+            {
+              "text": "You are Orion, an AI trading assistant.\n## Rules\n- Use tools for data — never guess.\n- Quote figures exactly (\"1.2345\", 50%)."
+            }
+          ]
+        },
+        "contents": [
+          {
+            "role": "user",
+            "parts": [
+              {
+                "text": "hello"
+              }
+            ]
+          }
+        ],
+        "generationConfig": {
+          "temperature": 1,
+          "maxOutputTokens": 8000,
+          "mediaResolution": "MEDIA_RESOLUTION_MEDIUM",
+          "thinkingConfig": {
+            "includeThoughts": true,
+            "thinkingLevel": "medium"
+          }
+        }
+      }
+    }
+  ]
+}

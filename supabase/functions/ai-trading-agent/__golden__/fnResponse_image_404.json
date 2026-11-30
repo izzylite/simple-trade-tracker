@@ -1,0 +1,20 @@
+{
+  "parts": [
+    {
+      "functionResponse": {
+        "name": "analyze_image",
+        "response": {
+          "result": "Image could not be loaded. IMAGE LOADED SUCCESSFULLY\nFocus: overview"
+        },
+        "id": "call-3"
+      }
+    }
+  ],
+  "otherFetches": [
+    {
+      "url": "https://golden-project.supabase.co/storage/v1/object/public/trade-images/chart.png",
+      "redirect": "manual",
+      "hasSignal": true
+    }
+  ]
+}

@@ -130,96 +130,146 @@ export async function sendSSE(writer: WritableStreamDefaultWriter, event: SSEEve
   }
 }
 
+const IMAGE_MARKER_RE = /\[IMAGE_ANALYSIS:(https?:\/\/[^\]]+)\]/;
+const DEFAULT_MAX_IMAGE_BYTES = 10 * 1024 * 1024; // 10 MB — cap before base64 expansion
+const IMAGE_FETCH_TIMEOUT_MS = 15_000;
+const DESCRIBE_FALLBACK = 'Please describe the trade based on available context.';
+const UNSUPPORTED_URL_TEXT = `Image could not be loaded (unsupported URL). ${DESCRIBE_FALLBACK}`;
+const TOO_LARGE_TEXT = `Image could not be loaded (file too large). ${DESCRIBE_FALLBACK}`;
+const BAD_MIME_TEXT =
+  `Image could not be loaded (unsupported image format). ${DESCRIBE_FALLBACK}`;
+
+export interface InjectedImage {
+  mimeType: string;
+  base64: string;
+}
+
+export interface LoadInjectedImageOptions {
+  /** Byte cap on the raw (pre-base64) image. Default 10 MB. */
+  maxBytes?: number;
+  /** If set, only these (lower-case) MIME types are accepted; others fail. */
+  allowedMimeTypes?: readonly string[];
+}
+
+export interface LoadedInjection {
+  /** Text to hand the model as the tool result (marker always stripped). */
+  text: string;
+  /** Present only when the marker's image was fetched and passed every check. */
+  image?: InjectedImage;
+}
+
+type ImageFetchOutcome =
+  | { image: InjectedImage }
+  | { failure: 'too_large' | 'bad_mime' | 'error' };
+
 /**
- * Build multimodal function response parts
+ * Fetch one allowlisted image with the injection safety limits applied.
+ * redirect:'manual' prevents fetch from silently following a redirect to a
+ * private/internal URL that would bypass the hostname allowlist — a 3xx is
+ * not ok (status outside 200-299) and is treated as a failure.
+ * AbortSignal.timeout so a slow image cannot eat the wall-clock budget.
+ */
+async function fetchInjectedImage(
+  url: string,
+  maxBytes: number,
+  allowedMimeTypes?: readonly string[],
+): Promise<ImageFetchOutcome> {
+  try {
+    const res = await fetch(url, {
+      redirect: 'manual',
+      signal: AbortSignal.timeout(IMAGE_FETCH_TIMEOUT_MS),
+    });
+    if (!res.ok) {
+      log(`Failed to fetch image: ${res.status}`, 'error');
+      return { failure: 'error' };
+    }
+    // Fast-fail on Content-Length before we read the body
+    const clHeader = Number(res.headers.get('content-length') || 0);
+    if (clHeader > maxBytes) {
+      log(`Image too large (Content-Length: ${clHeader} bytes) — skipping`, 'warn');
+      return { failure: 'too_large' };
+    }
+    let mimeType = (res.headers.get('content-type') || 'image/png').split(';')[0].trim();
+    if (allowedMimeTypes) {
+      mimeType = mimeType.toLowerCase();
+      if (!allowedMimeTypes.includes(mimeType)) {
+        log(`Image MIME type not allowed (${mimeType}) — skipping`, 'warn');
+        return { failure: 'bad_mime' };
+      }
+    }
+    const buffer = await res.arrayBuffer();
+    if (buffer.byteLength > maxBytes) {
+      log(`Image too large (actual: ${buffer.byteLength} bytes) — skipping`, 'warn');
+      return { failure: 'too_large' };
+    }
+    return { image: { mimeType, base64: encodeBase64(new Uint8Array(buffer)) } };
+  } catch (error) {
+    log(`Error fetching image for injection: ${error}`, 'error');
+    return { failure: 'error' };
+  }
+}
+
+/**
+ * Provider-neutral loader for the `[IMAGE_ANALYSIS:url]` marker emitted by
+ * analyze_image. No marker → `{ text: result }` unchanged. With a marker the
+ * marker line is always stripped, so the fallback text is honest — the model
+ * must never see "IMAGE LOADED SUCCESSFULLY" if the image was not fetched.
+ */
+export async function loadInjectedImage(
+  result: string,
+  opts: LoadInjectedImageOptions = {},
+): Promise<LoadedInjection> {
+  const maxBytes = opts.maxBytes ?? DEFAULT_MAX_IMAGE_BYTES;
+  if (!Number.isFinite(maxBytes) || maxBytes <= 0) {
+    throw new Error(`loadInjectedImage: invalid maxBytes ${maxBytes}`);
+  }
+  const markerMatch = result.match(IMAGE_MARKER_RE);
+  if (!markerMatch) return { text: result };
+
+  const imageUrl = markerMatch[1];
+  log(`Injecting image into conversation: ${imageUrl.substring(0, 50)}...`, 'info');
+  const textWithoutMarker = result.replace(/\[IMAGE_ANALYSIS:[^\]]+\]\n?/, '').trim();
+
+  // Safety: re-validate using the same isAllowedImageUrl function as the tool
+  // executor. Belt-and-suspenders: any code path that synthesises a marker
+  // without going through executeAnalyzeImage is still blocked here.
+  if (!isAllowedImageUrl(imageUrl)) {
+    log('loadInjectedImage: blocked image URL not on allowlist', 'warn');
+    return { text: UNSUPPORTED_URL_TEXT };
+  }
+
+  const outcome = await fetchInjectedImage(imageUrl, maxBytes, opts.allowedMimeTypes);
+  if ('image' in outcome) {
+    log('Image loaded for injection into conversation', 'info');
+    return { text: textWithoutMarker, image: outcome.image };
+  }
+  if (outcome.failure === 'too_large') return { text: TOO_LARGE_TEXT };
+  if (outcome.failure === 'bad_mime') return { text: BAD_MIME_TEXT };
+  // Fetch failed — return the cleaned text (marker stripped) so the model
+  // does NOT see "IMAGE LOADED SUCCESSFULLY" and hallucinate an analysis.
+  return { text: `Image could not be loaded. ${textWithoutMarker}` };
+}
+
+/**
+ * Build multimodal function response parts (Gemini shape).
  * Detects [IMAGE_ANALYSIS:url] markers and injects images as inline_data
+ * ahead of the functionResponse.
  */
 export async function buildFunctionResponseParts(
   toolName: string,
   result: string,
   callId?: string
 ): Promise<Array<Record<string, unknown>>> {
+  const loaded = await loadInjectedImage(result);
   const parts: Array<Record<string, unknown>> = [];
-  // Build a functionResponse object with the optional id echoed back so
-  // Gemini 3 can map this response to the original call (essential for
-  // parallel calls; harmless when id is undefined on older models).
-  const buildFnResponse = (response: Record<string, unknown>): Record<string, unknown> => {
-    const fr: Record<string, unknown> = { name: toolName, response };
-    if (callId) fr.id = callId;
-    return { functionResponse: fr };
-  };
-
-  // Check for image analysis marker
-  const imageMarkerMatch = result.match(/\[IMAGE_ANALYSIS:(https?:\/\/[^\]]+)\]/);
-
-  if (imageMarkerMatch) {
-    const imageUrl = imageMarkerMatch[1];
-    log(`Injecting image into conversation: ${imageUrl.substring(0, 50)}...`, 'info');
-
-    // Strip the marker (and the "IMAGE LOADED SUCCESSFULLY" header line that follows)
-    // so the fallback text is always honest — the model must never see that claim
-    // if the image was not actually fetched.
-    const textWithoutMarker = result.replace(/\[IMAGE_ANALYSIS:[^\]]+\]\n?/, '').trim();
-
-    // Safety: re-validate using the same isAllowedImageUrl function as the tool
-    // executor. Belt-and-suspenders: any code path that synthesises a marker
-    // without going through executeAnalyzeImage is still blocked here.
-    if (!isAllowedImageUrl(imageUrl)) {
-      log(`buildFunctionResponseParts: blocked image URL not on allowlist`, 'warn');
-      parts.push(buildFnResponse({ result: 'Image could not be loaded (unsupported URL). Please describe the trade based on available context.' }));
-      return parts;
-    }
-
-    const MAX_IMAGE_BYTES = 10 * 1024 * 1024; // 10 MB — cap before base64 expansion
-    try {
-      // redirect:'manual' prevents fetch from silently following a redirect to a
-      // private/internal URL that would bypass the hostname allowlist above.
-      // A 3xx response is not ok (status outside 200-299) and falls to the
-      // error-message path — we never follow redirects for image fetches.
-      // AbortSignal.timeout: 15s so a slow image cannot eat the wall-clock budget.
-      const imageResponse = await fetch(imageUrl, {
-        redirect: 'manual',
-        signal: AbortSignal.timeout(15_000),
-      });
-      if (imageResponse.ok) {
-        // Fast-fail on Content-Length before we stream the body
-        const clHeader = Number(imageResponse.headers.get('content-length') || 0);
-        if (clHeader > MAX_IMAGE_BYTES) {
-          log(`Image too large (Content-Length: ${clHeader} bytes) — skipping`, 'warn');
-          parts.push(buildFnResponse({ result: 'Image could not be loaded (file too large). Please describe the trade based on available context.' }));
-          return parts;
-        }
-
-        const imageBuffer = await imageResponse.arrayBuffer();
-        if (imageBuffer.byteLength > MAX_IMAGE_BYTES) {
-          log(`Image too large (actual: ${imageBuffer.byteLength} bytes) — skipping`, 'warn');
-          parts.push(buildFnResponse({ result: 'Image could not be loaded (file too large). Please describe the trade based on available context.' }));
-          return parts;
-        }
-
-        const base64Image = encodeBase64(new Uint8Array(imageBuffer));
-        const contentType = imageResponse.headers.get('content-type') || 'image/png';
-        const mimeType = contentType.split(';')[0].trim();
-
-        parts.push({ inline_data: { mime_type: mimeType, data: base64Image } });
-        parts.push(buildFnResponse({ result: textWithoutMarker }));
-        log('Image injected successfully into conversation', 'info');
-        return parts;
-      } else {
-        log(`Failed to fetch image: ${imageResponse.status}`, 'error');
-      }
-    } catch (error) {
-      log(`Error fetching image for injection: ${error}`, 'error');
-    }
-
-    // Fetch failed — return the cleaned text (marker stripped) so the model
-    // does NOT see "IMAGE LOADED SUCCESSFULLY" and hallucinate an analysis.
-    parts.push(buildFnResponse({ result: `Image could not be loaded. ${textWithoutMarker}` }));
-    return parts;
+  if (loaded.image) {
+    parts.push({ inline_data: { mime_type: loaded.image.mimeType, data: loaded.image.base64 } });
   }
-
-  // Default: just return text function response
-  parts.push(buildFnResponse({ result }));
-
+  // functionResponse with the optional id echoed back so Gemini 3 can map
+  // this response to the original call (essential for parallel calls;
+  // harmless when id is undefined on older models).
+  const fr: Record<string, unknown> = { name: toolName, response: { result: loaded.text } };
+  if (callId) fr.id = callId;
+  parts.push({ functionResponse: fr });
   return parts;
 }

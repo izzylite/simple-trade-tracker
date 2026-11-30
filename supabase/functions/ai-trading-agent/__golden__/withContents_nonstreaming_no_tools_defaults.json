@@ -1,0 +1,65 @@
+{
+  "requests": [
+    {
+      "url": "https://generativelanguage.googleapis.com/v1beta/models/gemini-golden-model:generateContent",
+      "method": "POST",
+      "headers": {
+        "Content-Type": "application/json",
+        "x-goog-api-key": "<GOOGLE_API_KEY env>"
+      },
+      "body": {
+        "contents": [
+          {
+            "role": "user",
+            "parts": [
+              {
+                "text": "How did I do this week?"
+              }
+            ]
+          },
+          {
+            "role": "model",
+            "parts": [
+              {
+                "text": "thinking",
+                "thought": true
+              },
+              {
+                "functionCall": {
+                  "id": "c1",
+                  "name": "search_trades",
+                  "args": {
+                    "query": "this week"
+                  }
+                },
+                "thoughtSignature": "sig-1"
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "parts": [
+              {
+                "functionResponse": {
+                  "id": "c1",
+                  "name": "search_trades",
+                  "response": {
+                    "result": "{\"trades\":[]}"
+                  }
+                }
+              }
+            ]
+          }
+        ],
+        "generationConfig": {
+          "temperature": 1,
+          "maxOutputTokens": 8000,
+          "thinkingConfig": {
+            "includeThoughts": true,
+            "thinkingLevel": "medium"
+          }
+        }
+      }
+    }
+  ]
+}

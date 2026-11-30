@@ -1,0 +1,14 @@
+{
+  "parts": [
+    {
+      "functionResponse": {
+        "name": "search_trades",
+        "response": {
+          "result": "{\"trades\":[{\"id\":\"t1\",\"symbol\":\"EURUSD\",\"pnl\":120.5}],\"total\":1}"
+        },
+        "id": "call-1"
+      }
+    }
+  ],
+  "otherFetches": []
+}

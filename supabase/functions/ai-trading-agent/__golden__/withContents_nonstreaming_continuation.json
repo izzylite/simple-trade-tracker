@@ -1,0 +1,144 @@
+{
+  "requests": [
+    {
+      "url": "https://generativelanguage.googleapis.com/v1beta/models/gemini-golden-model:generateContent",
+      "method": "POST",
+      "headers": {
+        "Content-Type": "application/json",
+        "x-goog-api-key": "<GOOGLE_API_KEY env>"
+      },
+      "body": {
+        "contents": [
+          {
+            "role": "user",
+            "parts": [
+              {
+                "text": "How did I do this week?"
+              }
+            ]
+          },
+          {
+            "role": "model",
+            "parts": [
+              {
+                "text": "thinking",
+                "thought": true
+              },
+              {
+                "functionCall": {
+                  "id": "c1",
+                  "name": "search_trades",
+                  "args": {
+                    "query": "this week"
+                  }
+                },
+                "thoughtSignature": "sig-1"
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "parts": [
+              {
+                "functionResponse": {
+                  "id": "c1",
+                  "name": "search_trades",
+                  "response": {
+                    "result": "{\"trades\":[]}"
+                  }
+                }
+              }
+            ]
+          }
+        ],
+        "generationConfig": {
+          "temperature": 1,
+          "maxOutputTokens": 8000,
+          "thinkingConfig": {
+            "includeThoughts": true,
+            "thinkingLevel": "medium"
+          }
+        },
+        "systemInstruction": {
+          "parts": [
+            {
+              "text": "You are Orion, an AI trading assistant.\n## Rules\n- Use tools for data — never guess.\n- Quote figures exactly (\"1.2345\", 50%)."
+            }
+          ]
+        },
+        "tools": [
+          {
+            "function_declarations": [
+              {
+                "name": "search_trades",
+                "description": "Search the user's trades by date range, tags, or outcome.",
+                "parameters": {
+                  "type": "object",
+                  "properties": {
+                    "query": {
+                      "type": "string",
+                      "description": "Free-text query"
+                    },
+                    "outcome": {
+                      "type": "string",
+                      "enum": [
+                        "win",
+                        "loss",
+                        "breakeven"
+                      ]
+                    },
+                    "limit": {
+                      "type": "integer",
+                      "description": "Max rows"
+                    }
+                  },
+                  "required": [
+                    "query"
+                  ]
+                }
+              },
+              {
+                "name": "search_web",
+                "description": "Search the web for market news.",
+                "parameters": {
+                  "type": "object",
+                  "properties": {
+                    "query": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "query"
+                  ]
+                }
+              },
+              {
+                "name": "analyze_image",
+                "description": "Load a trade chart image for visual analysis.",
+                "parameters": {
+                  "type": "object",
+                  "properties": {
+                    "image_url": {
+                      "type": "string"
+                    },
+                    "focus": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "image_url"
+                  ]
+                }
+              }
+            ]
+          }
+        ],
+        "tool_config": {
+          "function_calling_config": {
+            "mode": "AUTO"
+          }
+        }
+      }
+    }
+  ]
+}

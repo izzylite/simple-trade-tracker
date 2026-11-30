@@ -1,0 +1,26 @@
+{
+  "parts": [
+    {
+      "inline_data": {
+        "mime_type": "image/png",
+        "data": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGMAAQAABQABDQottAAAAABJRU5ErkJggg=="
+      }
+    },
+    {
+      "functionResponse": {
+        "name": "analyze_image",
+        "response": {
+          "result": "IMAGE LOADED SUCCESSFULLY\nFocus: overview"
+        },
+        "id": "call-3"
+      }
+    }
+  ],
+  "otherFetches": [
+    {
+      "url": "https://golden-project.supabase.co/storage/v1/object/public/trade-images/chart.png",
+      "redirect": "manual",
+      "hasSignal": true
+    }
+  ]
+}

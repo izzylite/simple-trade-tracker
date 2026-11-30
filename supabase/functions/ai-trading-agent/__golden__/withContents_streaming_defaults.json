@@ -1,0 +1,138 @@
+{
+  "requests": [
+    {
+      "url": "https://generativelanguage.googleapis.com/v1beta/models/gemini-golden-model:streamGenerateContent?alt=sse",
+      "method": "POST",
+      "headers": {
+        "Content-Type": "application/json",
+        "x-goog-api-key": "<apiKey param>"
+      },
+      "body": {
+        "contents": [
+          {
+            "role": "user",
+            "parts": [
+              {
+                "text": "How did I do this week?"
+              }
+            ]
+          },
+          {
+            "role": "model",
+            "parts": [
+              {
+                "text": "thinking",
+                "thought": true
+              },
+              {
+                "functionCall": {
+                  "id": "c1",
+                  "name": "search_trades",
+                  "args": {
+                    "query": "this week"
+                  }
+                },
+                "thoughtSignature": "sig-1"
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "parts": [
+              {
+                "functionResponse": {
+                  "id": "c1",
+                  "name": "search_trades",
+                  "response": {
+                    "result": "{\"trades\":[]}"
+                  }
+                }
+              }
+            ]
+          }
+        ],
+        "tools": [
+          {
+            "function_declarations": [
+              {
+                "name": "search_trades",
+                "description": "Search the user's trades by date range, tags, or outcome.",
+                "parameters": {
+                  "type": "object",
+                  "properties": {
+                    "query": {
+                      "type": "string",
+                      "description": "Free-text query"
+                    },
+                    "outcome": {
+                      "type": "string",
+                      "enum": [
+                        "win",
+                        "loss",
+                        "breakeven"
+                      ]
+                    },
+                    "limit": {
+                      "type": "integer",
+                      "description": "Max rows"
+                    }
+                  },
+                  "required": [
+                    "query"
+                  ]
+                }
+              },
+              {
+                "name": "search_web",
+                "description": "Search the web for market news.",
+                "parameters": {
+                  "type": "object",
+                  "properties": {
+                    "query": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "query"
+                  ]
+                }
+              },
+              {
+                "name": "analyze_image",
+                "description": "Load a trade chart image for visual analysis.",
+                "parameters": {
+                  "type": "object",
+                  "properties": {
+                    "image_url": {
+                      "type": "string"
+                    },
+                    "focus": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "image_url"
+                  ]
+                }
+              }
+            ]
+          }
+        ],
+        "tool_config": {
+          "function_calling_config": {
+            "mode": "AUTO"
+          }
+        },
+        "generationConfig": {
+          "temperature": 1,
+          "maxOutputTokens": 8000,
+          "mediaResolution": "MEDIA_RESOLUTION_MEDIUM",
+          "thinkingConfig": {
+            "includeThoughts": true,
+            "thinkingLevel": "medium"
+          }
+        }
+      }
+    }
+  ]
+}
