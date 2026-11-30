@@ -347,6 +347,23 @@ tool cap=5, auto-disable threshold=10, speed gates <800ms/2.5s, idempotency key 
 - `custom_tools.updated_at` trigger is scoped to user-facing edits ONLY (name/description/args_schema/webhook_url/is_read_only/registered_name/baseline_sample). Internal counter writes (last_success_at, success_count, failure_count, etc.) must NOT bump it or the read-only cache key invalidates on every success
 - `tsc` passes but Deno boot rejects const-collision in long handlers (memory: `project_tsc_passes_deno_rejects_const_collision`)
 
+### Orion LLM provider: Gemini or Claude — SHIPPED 2026-11-30 (prod on Claude)
+
+**Doc:** `.planning/architecture/orion-claude-provider.md` (locked decisions + Claude API rules).
+Server env `ORION_LLM_PROVIDER=gemini|anthropic` + `ANTHROPIC_MODEL` (default `claude-sonnet-5-5`)
+select the model for all Orion generation; embeddings stay Gemini. Platform key only (no BYOK).
+Chat loops talk to `ai-trading-agent/chatModel.ts` (`geminiChatModel.ts` / `anthropicChatModel.ts`);
+one-shot JSON calls use `_shared/llm/structured.ts`; briefings switch in `run-orion-task/gemini.ts`.
+Claude usage is billed to the Orion meter cost-weighted against `GEMINI_MODEL` prices.
+Gemini request bodies are pinned by golden tests (`ai-trading-agent/__golden__`, `_shared/__golden__`)
+— never regenerate them to make a refactor pass. Run edge tests with
+`DENO_NO_PACKAGE_JSON=1 deno test --no-check --no-lock --allow-env --allow-read --allow-net=registry.npmjs.org`
+from `supabase/functions` (root package.json otherwise breaks `npm:` resolution); deploy with
+`--use-api` (local Docker bundler rejects deno.lock v5).
+
+**Auth:** `ai-trading-agent/callerAuth.ts` binds every request to the caller (user JWT must match
+`userId`). Never deploy it with `--no-verify-jwt` for testing — QC uses a minted user session.
+
 ### Semantic Recall for `recall_conversations` — SHIPPED 2026-05-19/20
 
 Embedding-based semantic recall over past conversations (`gemini-embedding-2`,
