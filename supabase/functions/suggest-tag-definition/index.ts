@@ -16,7 +16,7 @@
  * accepted definitions to tag_definitions after the user reviews them.
  */
 import { corsHeaders, handleCors, log, parseJsonBody, errorResponse } from '../_shared/supabase.ts';
-import { callGemini } from '../_shared/gemini.ts';
+import { generateStructuredJson } from '../_shared/llm/structured.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 
 interface SuggestRequest {
@@ -129,12 +129,10 @@ Deno.serve(async (req: Request) => {
   try {
     log(`Generating definitions for ${tags.length} tag(s)`, 'info');
 
-    const result = await callGemini({
-      systemInstruction,
-      contents: [
-        { role: 'user', parts: [{ text: buildUserPrompt(tags, examples) }] },
-      ],
-      responseSchema,
+    const result = await generateStructuredJson({
+      system: systemInstruction,
+      prompt: buildUserPrompt(tags, examples),
+      schema: responseSchema,
       // Gemini 3: keep at default 1.0 per Google recommendation.
       maxOutputTokens: 2048,
     });
@@ -143,7 +141,7 @@ Deno.serve(async (req: Request) => {
     try {
       parsed = JSON.parse(result.text || '{}');
     } catch (parseErr) {
-      log('Failed to parse Gemini JSON response', 'error', {
+      log('Failed to parse model JSON response', 'error', {
         text: result.text?.substring(0, 300),
       });
       return errorResponse('AI response was not valid JSON', 502);

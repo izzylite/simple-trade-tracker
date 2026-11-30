@@ -2,7 +2,7 @@
 // description quality, manipulative language, and args coverage. Pure
 // quality gate — no webhook calls, no side effects.
 
-import { callGemini } from "../_shared/gemini.ts";
+import { generateStructuredJson } from "../_shared/llm/structured.ts";
 import { corsHeaders, errorResponse } from "../_shared/supabase.ts";
 import type { ArgsSchema, AuditResult } from "../_shared/customTools/types.ts";
 
@@ -94,12 +94,10 @@ export async function handleAudit(
     return errorResponse("name, description, args_schema required");
   }
 
-  const result = await callGemini({
-    systemInstruction: SYSTEM_INSTRUCTION,
-    contents: [
-      { role: "user", parts: [{ text: buildUserPrompt(req) }] },
-    ],
-    responseSchema,
+  const result = await generateStructuredJson({
+    system: SYSTEM_INSTRUCTION,
+    prompt: buildUserPrompt(req),
+    schema: responseSchema,
     // Gemini 3: "strongly recommend keeping temperature at 1.0; lower values
     // may cause looping or degraded performance." Structured output (responseSchema)
     // keeps output deterministic regardless of temperature.
@@ -111,7 +109,7 @@ export async function handleAudit(
   try {
     parsed = JSON.parse(result.text || "{}");
   } catch {
-    return errorResponse("Gemini returned malformed JSON", 502);
+    return errorResponse("The AI model returned malformed JSON", 502);
   }
 
   if (
@@ -119,7 +117,7 @@ export async function handleAudit(
     parsed.status !== "warn" &&
     parsed.status !== "fail"
   ) {
-    return errorResponse("Gemini returned invalid audit status", 502);
+    return errorResponse("The AI model returned an invalid audit status", 502);
   }
 
   const warnings = Array.isArray(parsed.warnings) ? parsed.warnings : [];

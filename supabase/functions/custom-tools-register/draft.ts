@@ -6,7 +6,7 @@
 // in the UI so the user can configure their webhook to verify
 // signatures. After save we never re-emit it; it lives only in vault.
 
-import { callGemini } from "../_shared/gemini.ts";
+import { generateStructuredJson } from "../_shared/llm/structured.ts";
 import { corsHeaders, errorResponse } from "../_shared/supabase.ts";
 import { validateWebhookUrl } from "../_shared/customTools/urlValidator.ts";
 import { generateWebhookSecret } from "../_shared/customTools/signing.ts";
@@ -139,15 +139,10 @@ export async function handleDraftSchema(
     return errorResponse(`webhook_url rejected: ${urlCheck.reason}`);
   }
 
-  const result = await callGemini({
-    systemInstruction: SYSTEM_INSTRUCTION,
-    contents: [
-      {
-        role: "user",
-        parts: [{ text: buildUserPrompt(req.description, req.webhook_url) }],
-      },
-    ],
-    responseSchema,
+  const result = await generateStructuredJson({
+    system: SYSTEM_INSTRUCTION,
+    prompt: buildUserPrompt(req.description, req.webhook_url),
+    schema: responseSchema,
     // Gemini 3: keep temperature at default 1.0 per Google recommendation.
     maxOutputTokens: 4096,
   });
@@ -163,40 +158,40 @@ export async function handleDraftSchema(
   try {
     envelope = JSON.parse(result.text || "{}");
   } catch {
-    return errorResponse("Gemini returned malformed JSON", 502);
+    return errorResponse("The AI model returned malformed JSON", 502);
   }
 
   const name = (envelope.name ?? "").trim();
   if (!NAME_REGEX.test(name) || name.length > 54) {
     return errorResponse(
-      `Gemini produced invalid name '${name}' — retry with a clearer description`,
+      `The AI model produced an invalid name '${name}' — retry with a clearer description`,
       502,
     );
   }
 
   const description = (envelope.description ?? "").trim();
   if (description.length < 10 || description.length > 1024) {
-    return errorResponse("Gemini produced out-of-bounds description", 502);
+    return errorResponse("The AI model produced out-of-bounds description", 502);
   }
 
   let argsSchema: unknown;
   try {
     argsSchema = JSON.parse(envelope.args_schema_json ?? "");
   } catch {
-    return errorResponse("Gemini produced invalid args_schema JSON", 502);
+    return errorResponse("The AI model produced invalid args_schema JSON", 502);
   }
   if (!isValidArgsSchema(argsSchema)) {
-    return errorResponse("Gemini produced invalid args_schema shape", 502);
+    return errorResponse("The AI model produced invalid args_schema shape", 502);
   }
 
   let sampleArgs: unknown;
   try {
     sampleArgs = JSON.parse(envelope.sample_args_json ?? "");
   } catch {
-    return errorResponse("Gemini produced invalid sample_args JSON", 502);
+    return errorResponse("The AI model produced invalid sample_args JSON", 502);
   }
   if (!sampleArgs || typeof sampleArgs !== "object" || Array.isArray(sampleArgs)) {
-    return errorResponse("Gemini produced invalid sample_args shape", 502);
+    return errorResponse("The AI model produced invalid sample_args shape", 502);
   }
 
   const secret = generateWebhookSecret();

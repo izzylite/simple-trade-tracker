@@ -118,7 +118,7 @@ const ok =
               Idempotency
             </Typography>
             <Typography variant="caption" sx={{ color: 'text.secondary', display: 'block' }}>
-              Gemini may call the same tool concurrently within one turn,
+              Orion may call the same tool concurrently within one turn,
               and edit-resend can re-fire prior calls. The
               <code> X-Orion-Idempotency-Key </code>
               header is a deterministic hash of (conversation, tool, args) —
