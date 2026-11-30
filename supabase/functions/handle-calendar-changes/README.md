@@ -12,34 +12,20 @@ Performs complete cleanup when a calendar is deleted:
 
 ## Trigger Setup
 
-This function is triggered by PostgreSQL database webhooks. Set up the trigger with this SQL:
+Triggered by the `notify_calendar_deletions()` trigger on `public.calendars`
+(INSERT / UPDATE / DELETE) via `pg_net`. The current definition lives in
+`supabase/migrations/20261130120000_calendar_webhook_secret_auth.sql`.
 
-```sql
--- Enable HTTP extension for webhooks
-CREATE EXTENSION IF NOT EXISTS http;
+**Auth:** the function is `verify_jwt = false`, so every request must carry the
+`X-Calendar-Webhook-Secret` header. Its value is the Vault secret
+`calendar_webhook_secret`, which the function loads through the service-role-only
+RPC `get_calendar_webhook_secret()`. A request with a missing or wrong header gets
+a 401 before its body is read. If the secret can't be loaded, the function returns
+500 and does nothing. Do not send a service-role Bearer token to this function.
 
--- Create trigger function
-CREATE OR REPLACE FUNCTION handle_calendar_deletion()
-RETURNS TRIGGER AS $$
-BEGIN
-  PERFORM net.http_post(
-    url := 'https://[your-project-ref].supabase.co/functions/v1/cleanup-deleted-calendar',
-    headers := '{"Content-Type": "application/json", "Authorization": "Bearer [service-key]"}',
-    body := json_build_object(
-      'calendar_id', OLD.id,
-      'user_id', OLD.user_id,
-      'calendar_data', row_to_json(OLD)
-    )::text
-  );
-  RETURN OLD;
-END;
-$$ LANGUAGE plpgsql;
-
--- Create trigger on calendars table
-CREATE TRIGGER calendar_deletion_trigger
-  AFTER DELETE ON calendars
-  FOR EACH ROW EXECUTE FUNCTION handle_calendar_deletion();
-```
+**Defence in depth:** UPDATE re-reads the calendar row and deletes only when the
+database row has `mark_for_deletion` set. DELETE cleans up only after it confirms
+the calendar row no longer exists.
 
 ## Request Format
 

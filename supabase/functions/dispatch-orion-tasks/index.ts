@@ -53,8 +53,9 @@ Deno.serve(async (req) => {
   const startedAt = Date.now();
   const serviceClient = createServiceClient();
   const supabaseUrl = Deno.env.get('SUPABASE_URL');
-  const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
-  if (!supabaseUrl || !serviceKey) return errorResponse('Env vars missing', 500);
+  if (!supabaseUrl || !Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')) {
+    return errorResponse('Env vars missing', 500);
+  }
 
   // ─── PHASE 1: Asset refresh ────────────────────────────────────────────────
   // Find all distinct assets across active market_research tasks.
@@ -174,8 +175,10 @@ Deno.serve(async (req) => {
       (otherTasks as Array<{ id: string; task_type: string }>).map(async (task) => {
         const response = await fetch(runUrl, {
           method: 'POST',
+          // run-orion-task is verify_jwt=false and authenticates the dispatcher
+          // secret itself — no service-role bearer needed on the wire.
           headers: {
-            Authorization: `Bearer ${serviceKey}`,
+            'x-orion-dispatcher-secret': expectedSecret,
             'Content-Type': 'application/json',
           },
           body: JSON.stringify({ taskId: task.id }),

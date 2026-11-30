@@ -8,6 +8,7 @@ import {
   markTaskSuccess,
   markTaskFailure,
 } from '../_shared/storeTaskResult.ts';
+import { requireDispatcherSecret } from '../_shared/dispatcherAuth.ts';
 import { getHandler } from './handlers.ts';
 import type { OrionTask, TaskResult } from './types.ts';
 
@@ -41,6 +42,11 @@ async function storeLegacyResult(
 Deno.serve(async (req) => {
   const corsResponse = handleCors(req);
   if (corsResponse) return corsResponse;
+
+  // verify_jwt=false: only dispatch-orion-tasks (holding ORION_DISPATCHER_SECRET)
+  // may trigger a run. Checked before the body is read.
+  const authFailure = requireDispatcherSecret(req);
+  if (authFailure) return authFailure;
 
   try {
     const { taskId } = await req.json();

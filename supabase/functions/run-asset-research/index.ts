@@ -28,6 +28,7 @@ import {
   executeGetMarketData,
 } from '../ai-trading-agent/tools/market-data/index.ts';
 import { buildAssetResearchSystemPrompt } from './asset-research-prompt.ts';
+import { requireDispatcherSecret } from '../_shared/dispatcherAuth.ts';
 
 const NEWS_CACHE_TTL_SECONDS = 3600;
 const BREAKING_CACHE_TTL_SECONDS = 120;
@@ -57,21 +58,12 @@ const BREAKING_MACRO_QUERIES = [
 
 const EMPTY_BATCH: SerperBatchResult = { results: [], errorCount: 0, totalQueries: 0 };
 
-function constantTimeEquals(a: string, b: string): boolean {
-  if (a.length !== b.length) return false;
-  let mismatch = 0;
-  for (let i = 0; i < a.length; i++) mismatch |= a.charCodeAt(i) ^ b.charCodeAt(i);
-  return mismatch === 0;
-}
-
 Deno.serve(async (req) => {
   const corsResponse = handleCors(req);
   if (corsResponse) return corsResponse;
 
-  const expectedSecret = Deno.env.get('ORION_DISPATCHER_SECRET');
-  if (!expectedSecret) return errorResponse('Dispatcher not configured', 500);
-  const providedSecret = req.headers.get('x-orion-dispatcher-secret') ?? '';
-  if (!constantTimeEquals(providedSecret, expectedSecret)) return errorResponse('Unauthorized', 401);
+  const authFailure = requireDispatcherSecret(req);
+  if (authFailure) return authFailure;
 
   let asset: string;
   try {
