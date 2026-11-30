@@ -58,6 +58,10 @@ export interface LoginPromptContentProps {
 }
 
 type AuthStep = 'invite' | 'auth' | 'reset-password';
+
+// Invite gate is off: the dialog opens directly on sign-in / sign-up.
+// Flip to true to require an invite code again.
+const INVITE_REQUIRED = false;
 type EmailAuthType = 'signin' | 'signup';
 
 
@@ -72,7 +76,7 @@ export const LoginPromptContent: React.FC<LoginPromptContentProps> = ({
   const { signInWithGoogle, signInWithEmail, signUpWithEmail, requestPasswordReset } = useAuth();
 
   // Step management
-  const [currentStep, setCurrentStep] = useState<AuthStep>('invite');
+  const [currentStep, setCurrentStep] = useState<AuthStep>(INVITE_REQUIRED ? 'invite' : 'auth');
 
   // Invite code state
   const [inviteCode, setInviteCode] = useState('');
@@ -547,6 +551,7 @@ export const LoginPromptContent: React.FC<LoginPromptContentProps> = ({
         {currentStep === 'auth' && (
           <Stack spacing={1.75}>
             {/* Back */}
+            {INVITE_REQUIRED && (
             <Button
               startIcon={<ArrowBack sx={{ fontSize: 14 }} />}
               onClick={handleBackToInvite}
@@ -565,6 +570,7 @@ export const LoginPromptContent: React.FC<LoginPromptContentProps> = ({
             >
               Back
             </Button>
+            )}
 
             {/* Callouts */}
             {authError && renderCallout('error', authError, () => setAuthError(null))}
