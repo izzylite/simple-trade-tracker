@@ -22,7 +22,7 @@ import { buildSecureSystemPrompt } from './systemPrompt.ts';
 import { checkOrionAccess } from '../_shared/tierEnforcement.ts';
 import { logTurnAudit } from './billing.ts';
 import { reminderAgentLoop } from './reminderAgentLoop.ts';
-import { getChatModel } from './chatModel.ts';
+import { getChatModel, missingChatModelKey } from './chatModel.ts';
 
 /**
  * Constant-time string comparison for service-role bearer match.
@@ -211,10 +211,13 @@ export async function handleReminderRequest(req: Request, body: AgentRequest): P
     .map((m: any) => ({ role: m.role as 'user' | 'assistant', content: m.content as string }));
 
   // ---- 3g. Run the agent loop ----
+  // GOOGLE_API_KEY always (embeddings); ANTHROPIC_API_KEY when provider=anthropic.
   const googleApiKey = Deno.env.get('GOOGLE_API_KEY');
-  if (!googleApiKey) {
+  const missingKey = missingChatModelKey();
+  if (!googleApiKey || missingKey) {
+    const lastError = `${missingKey ?? 'GOOGLE_API_KEY'} missing`;
     await serviceClient.from('reminders')
-      .update({ status: 'failed', last_error: 'GOOGLE_API_KEY missing' }).eq('id', reminderId);
+      .update({ status: 'failed', last_error: lastError }).eq('id', reminderId);
     return errorResponse('AI service is not configured.', 500);
   }
   const supabaseUrl = Deno.env.get('SUPABASE_URL');

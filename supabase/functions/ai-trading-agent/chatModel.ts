@@ -10,10 +10,11 @@
  * See .planning/architecture/orion-claude-provider.md ("Chat").
  */
 
-import type { LlmProvider, ThinkingLevel } from '../_shared/llm/config.ts';
+import { getLlmProvider, type LlmProvider, type ThinkingLevel } from '../_shared/llm/config.ts';
 import type { GeminiFunctionDeclaration } from './tools.ts';
 import type { ParsedFunctionCall } from './functionCallHelpers.ts';
 import { createGeminiChatModel } from './geminiChatModel.ts';
+import { createAnthropicChatModel } from './anthropicChatModel.ts';
 
 /** A tool call the model asked for (name, args, provider call id). */
 export type ChatCall = ParsedFunctionCall;
@@ -96,11 +97,24 @@ export interface ChatModel {
 }
 
 /**
- * ChatModel for the active provider. Phase 2: Gemini only — Phase 3 adds
- * `if (getLlmProvider() === 'anthropic') return createAnthropicChatModel();`
- * above the Gemini return. `googleApiKey` stays required on every provider
- * (embeddings are Gemini-only).
+ * ChatModel for the active provider (`ORION_LLM_PROVIDER`). `googleApiKey`
+ * stays required on every provider (embeddings are Gemini-only); the Claude
+ * client reads ANTHROPIC_API_KEY itself.
  */
 export function getChatModel(googleApiKey: string): ChatModel {
+  if (getLlmProvider() === 'anthropic') return createAnthropicChatModel();
   return createGeminiChatModel(googleApiKey);
+}
+
+/**
+ * Name of the first secret the active provider needs but is missing, or null.
+ * GOOGLE_API_KEY is always required (embeddings); ANTHROPIC_API_KEY only when
+ * ORION_LLM_PROVIDER=anthropic. Throws on an invalid provider value.
+ */
+export function missingChatModelKey(): string | null {
+  if (!Deno.env.get('GOOGLE_API_KEY')) return 'GOOGLE_API_KEY';
+  if (getLlmProvider() === 'anthropic' && !Deno.env.get('ANTHROPIC_API_KEY')) {
+    return 'ANTHROPIC_API_KEY';
+  }
+  return null;
 }

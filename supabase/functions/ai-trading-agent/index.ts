@@ -40,7 +40,7 @@ import { buildSecureSystemPrompt, buildTemporalContext } from "./systemPrompt.ts
 import { checkOrionAccess } from '../_shared/tierEnforcement.ts';
 import { resolveChatThinkingLevel } from './agentConfig.ts';
 import { activeModel } from '../_shared/llm/config.ts';
-import { getChatModel } from './chatModel.ts';
+import { getChatModel, missingChatModelKey } from './chatModel.ts';
 import { fetchFocusedTrade, fetchTradeImages } from './requestHelpers.ts';
 import { frameBareSlashCommand } from './sseHelpers.ts';
 import { handleStreamingRequest } from './streamingHandler.ts';
@@ -206,8 +206,11 @@ Deno.serve(async (req: Request) => {
     const priorHistory = persistResult.priorHistory;
     log(`Server-fetched history: ${priorHistory.length} prior messages`, 'info');
 
+    // GOOGLE_API_KEY always (embeddings); ANTHROPIC_API_KEY when provider=anthropic.
     const googleApiKey = Deno.env.get('GOOGLE_API_KEY');
-    if (!googleApiKey) {
+    const missingKey = missingChatModelKey();
+    if (!googleApiKey || missingKey) {
+      log(`AI service misconfigured: ${missingKey ?? 'GOOGLE_API_KEY'} missing`, 'error');
       return new Response(
         JSON.stringify({ success: false, error: 'AI service is not configured. Please contact support.' }),
         { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
