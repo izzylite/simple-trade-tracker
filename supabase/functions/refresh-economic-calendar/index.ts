@@ -5,9 +5,14 @@
  * PURPOSE: Cron-scheduled bulk refresh only
  * For on-demand individual event fetches, use fetch-mql5-event function instead
  *
- * Called by cron job: Sunday and Wednesday at 3 AM UTC
+ * Caller: auto-refresh-economic-calendar (itself fired by the pg_cron job
+ * `auto-refresh-economic-calendar`), which forwards the secret. Any other
+ * caller (e.g. a dashboard cron) must send it too. Deployed verify_jwt=false, so every
+ * request must carry the Vault-backed X-Econ-Refresh-Secret header — without
+ * it anyone could loop POSTs and drain ScraperAPI credits / upsert rows.
  */
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
+import { verifyEconRefreshSecret } from '../_shared/econRefreshAuth.ts'
 // MyFXBook is the SOLE source of economic-event rows. MQL5 is enrichment-only
 // (see fetch-mql5-event, which only UPDATES existing rows). The MQL5 weekly
 // fallback + scraper were removed because a second row-creating source produced
@@ -282,6 +287,10 @@ interface RefreshPayload {
 Deno.serve(async (req) => {
   const corsResponse = handleCors(req);
   if (corsResponse) return corsResponse;
+
+  // Shared-secret gate BEFORE any ScraperAPI spend or DB write. Fails closed.
+  const auth = await verifyEconRefreshSecret(req);
+  if (!auth.ok) return auth.response;
 
   try {
     log("Bulk refresh economic calendar request received");

@@ -8,8 +8,14 @@
  * SMART SKIP LOGIC (saves ScraperAPI credits):
  * - Skips weekends (no events on Sat/Sun)
  * - Skips if no events today and last fetch was < 12 hours ago
+ *
+ * AUTH: deployed verify_jwt=false (pg_cron can't present a JWT). The pg_cron job
+ * sends X-Econ-Refresh-Secret (read from Vault by
+ * public.auto_refresh_economic_calendar_call()); we verify it before any work
+ * and forward it to refresh-economic-calendar, which checks it too.
  */
 import { errorResponse, successResponse, handleCors, log } from '../_shared/supabase.ts';
+import { ECON_REFRESH_SECRET_HEADER, verifyEconRefreshSecret } from '../_shared/econRefreshAuth.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 
 function createServiceClient() {
@@ -89,7 +95,9 @@ async function shouldSkipRefresh(): Promise<{ skip: boolean; reason: string }> {
 
 /**
  * Auto refresh economic calendar data
- */ async function autoRefreshEconomicCalendar(): Promise<{ eventsProcessed: number; eventsStored: number }> {
+ */ async function autoRefreshEconomicCalendar(
+  econRefreshSecret: string,
+): Promise<{ eventsProcessed: number; eventsStored: number }> {
   try {
     log('Starting auto refresh of economic calendar data');
     // Get current date for fetching today's events
@@ -114,13 +122,15 @@ async function shouldSkipRefresh(): Promise<{ skip: boolean; reason: string }> {
     if (!supabaseUrl || !serviceRoleKey) {
       throw new Error('Missing SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY');
     }
-    // For internal edge function calls, use only the apikey header with service role key
-    // Avoid using Authorization: Bearer which triggers JWT validation at the gateway
+    // refresh-economic-calendar is verify_jwt=false + shared-secret guarded.
+    // No Authorization: Bearer (the sb_secret_ service key isn't a gateway JWT);
+    // forward the already-verified econ-refresh secret instead.
     const refreshResponse = await fetch(`${supabaseUrl}/functions/v1/refresh-economic-calendar`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'apikey': serviceRoleKey
+        'apikey': serviceRoleKey,
+        [ECON_REFRESH_SECRET_HEADER]: econRefreshSecret,
       },
       body: JSON.stringify({
         targetDate,
@@ -156,6 +166,11 @@ async function shouldSkipRefresh(): Promise<{ skip: boolean; reason: string }> {
   // Handle CORS preflight requests
   const corsResponse = handleCors(req);
   if (corsResponse) return corsResponse;
+
+  // Shared-secret gate BEFORE the skip-check DB reads or any ScraperAPI spend.
+  const auth = await verifyEconRefreshSecret(req);
+  if (!auth.ok) return auth.response;
+
   try {
     log('Auto refresh economic calendar scheduled function triggered');
 
@@ -174,9 +189,7 @@ async function shouldSkipRefresh(): Promise<{ skip: boolean; reason: string }> {
 
     log(`Proceeding with refresh: ${skipCheck.reason}`);
 
-    // This function can be called by Supabase Cron or manually
-    // No authentication required for scheduled calls
-    const result = await autoRefreshEconomicCalendar();
+    const result = await autoRefreshEconomicCalendar(auth.secret);
     const response: Record<string, unknown> = {
       success: true,
       skipped: false,

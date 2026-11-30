@@ -124,10 +124,11 @@ Configure cron jobs in the Supabase Dashboard:
    - **Schedule**: `0 2 * * *` (daily at 2 AM)
    - **Command**: `SELECT net.http_post('https://[project-ref].supabase.co/functions/v1/cleanup-expired-calendars', '{"Authorization": "Bearer [service-key]"}')`
 
-3. Add another cron job:
-   - **Name**: auto-refresh-economic-calendar
-   - **Schedule**: `*/30 * * * *` (every 30 minutes)
-   - **Command**: `SELECT net.http_post('https://[project-ref].supabase.co/functions/v1/auto-refresh-economic-calendar', '{"Authorization": "Bearer [service-key]"}')`
+3. `auto-refresh-economic-calendar` is scheduled by migration
+   `20261130121000_econ_refresh_secret_auth.sql` (`0 6,10,14,18 * * *`). Its command is
+   `SELECT public.auto_refresh_economic_calendar_call();`, which reads the Vault secret
+   `econ_refresh_secret` and sends it as `X-Econ-Refresh-Secret` (no bearer). Both
+   auto-refresh and refresh-economic-calendar reject requests without that header.
 
 ## Testing
 

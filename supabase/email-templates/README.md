@@ -127,6 +127,10 @@ The `send-invite-email` Edge Function allows you to send branded invite emails t
    npx supabase secrets set RESEND_API_KEY=your_resend_api_key_here
    ```
 
+**Auth:** service-role only (server-side / operator use). The function compares the
+Bearer token with `SUPABASE_SERVICE_ROLE_KEY`; user JWTs are rejected. The invite code
+must already exist in `invite_links` and be active, unexpired and have uses remaining.
+
 **Usage Example:**
 ```typescript
 const response = await fetch(
@@ -134,14 +138,12 @@ const response = await fetch(
   {
     method: 'POST',
     headers: {
-      'Authorization': `Bearer ${accessToken}`,
+      'Authorization': `Bearer ${SUPABASE_SERVICE_ROLE_KEY}`,
       'Content-Type': 'application/json'
     },
     body: JSON.stringify({
       email: 'user@example.com',
-      inviteCode: 'ABC123',
-      expiresAt: '2025-12-31T23:59:59Z', // Optional
-      maxUses: 1 // Optional, defaults to 1
+      inviteCode: 'ABC123'
     })
   }
 );
@@ -151,10 +153,9 @@ console.log('Email sent:', data.emailId);
 ```
 
 **Request Parameters:**
-- `email` (required): Email address to send invite to
-- `inviteCode` (required): The invite code to include in email
-- `expiresAt` (optional): ISO date string for expiration
-- `maxUses` (optional): Maximum uses for this invite
+- `email` (required): Email address to send invite to (format-validated)
+- `inviteCode` (required): An existing, usable `invite_links.code`. The email's
+  usage/expiry wording is taken from that row (`max_uses`, `expires_at`).
 
 **Response:**
 ```json

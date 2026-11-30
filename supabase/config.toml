@@ -55,6 +55,10 @@ verify_jwt = false
 
 # Scheduled / dispatcher functions: invoked by pg_cron or by another edge
 # function (service-to-service). Neither path carries a user JWT.
+#
+# refresh-economic-calendar + auto-refresh-economic-calendar: authenticate via
+# the X-Econ-Refresh-Secret shared secret (Vault `econ_refresh_secret`,
+# migration 20261130121000). pg_cron -> auto-refresh -> refresh, header forwarded.
 [functions.refresh-economic-calendar]
 verify_jwt = false
 
@@ -96,11 +100,25 @@ verify_jwt = false
 [functions.get-shared-link]
 verify_jwt = false
 
-# Self-validated JWT: the function reads and verifies the Authorization token
-# itself (and may also accept the service-role key), so gateway verification
-# must stay off or it cannot inspect the header.
+# Service-role only: the function constant-time compares the Bearer token with
+# SUPABASE_SERVICE_ROLE_KEY itself (an sb_secret_ key, not a JWT — the gateway
+# would reject it), so gateway verification must stay off.
 [functions.send-invite-email]
 verify_jwt = false
 
 [functions.custom-tools-register]
+verify_jwt = false
+
+# Orion chat. Authenticates every data/LLM path in code: chat + reminder modes
+# via callerAuth.ts (user JWT verified with auth.getUser, or the service-role
+# key — dispatch-reminders sends the sb_secret_ key, which the gateway rejects
+# as a JWT), backfill_embeddings via the X-Reminders-Dispatcher-Secret. The only
+# pre-auth path is the X-Warmup ping, which returns a static 200. Gateway JWT
+# verification must stay off or dispatch-reminders + warmup 401 at the gateway.
+[functions.ai-trading-agent]
+verify_jwt = false
+
+# Pinged by the pg_cron warmup-ai-agent job with no Authorization header. It
+# only forwards an X-Warmup ping (no data, no LLM spend), so it is open on purpose.
+[functions.warmup-ai-agent]
 verify_jwt = false
