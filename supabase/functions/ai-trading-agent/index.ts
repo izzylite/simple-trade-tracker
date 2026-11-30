@@ -46,6 +46,14 @@ import { frameBareSlashCommand } from './sseHelpers.ts';
 import { handleStreamingRequest } from './streamingHandler.ts';
 import { handleNonStreamingRequest } from './nonStreamingHandler.ts';
 import { handleReminderRequest } from './reminderHandler.ts';
+import { authenticateCaller } from './callerAuth.ts';
+
+/** JSON error response with CORS headers (chat-mode auth failures). */
+function jsonError(error: string, status: number): Response {
+  return new Response(JSON.stringify({ success: false, error }), {
+    status, headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+  });
+}
 
 /**
  * Main edge function handler
@@ -87,7 +95,16 @@ Deno.serve(async (req: Request) => {
     // NOTE: `conversationHistory` is intentionally NOT destructured from the
     // body. The server now reads prior history from the DB via the
     // appendUserMessage response below.
-    const { message, userId, calendarId, focusedTradeId, calendarContext, images } = body;
+    const { message, calendarId, focusedTradeId, calendarContext, images } = body;
+    // Bind the turn to the authenticated caller: a user JWT may only act as
+    // itself; only a service-role caller may name an arbitrary userId.
+    const caller = await authenticateCaller(req);
+    if (!caller) return jsonError('Unauthorized', 401);
+    if (caller.kind === 'user' && body.userId && body.userId !== caller.userId) {
+      log('Orion request rejected: body userId does not match caller', 'warn');
+      return jsonError('Forbidden', 403);
+    }
+    const userId = caller.kind === 'user' ? caller.userId : body.userId;
     const conversationId = body.conversationId;
     const chatThinkingLevel = resolveChatThinkingLevel(body.thinkingLevel);
 

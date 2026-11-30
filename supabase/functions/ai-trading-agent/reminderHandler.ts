@@ -23,48 +23,11 @@ import { checkOrionAccess } from '../_shared/tierEnforcement.ts';
 import { logTurnAudit } from './billing.ts';
 import { reminderAgentLoop } from './reminderAgentLoop.ts';
 import { getChatModel, missingChatModelKey } from './chatModel.ts';
-
-/**
- * Constant-time string comparison for service-role bearer match.
- */
-function constantTimeEqual(a: string, b: string): boolean {
-  if (a.length !== b.length) return false;
-  let mismatch = 0;
-  for (let i = 0; i < a.length; i++) {
-    mismatch |= a.charCodeAt(i) ^ b.charCodeAt(i);
-  }
-  return mismatch === 0;
-}
-
-/**
- * Verify the Authorization header for a reminder-mode call.
- */
-async function authReminderRequest(
-  req: Request
-): Promise<{ kind: 'service' } | { kind: 'user'; userId: string } | null> {
-  const authHeader = req.headers.get('Authorization') ?? '';
-  if (!authHeader.startsWith('Bearer ')) return null;
-  const token = authHeader.slice(7);
-
-  const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '';
-  if (serviceKey && constantTimeEqual(token, serviceKey)) {
-    return { kind: 'service' };
-  }
-
-  try {
-    const client = createServiceClient();
-    const { data, error } = await client.auth.getUser(token);
-    if (error || !data?.user?.id) return null;
-    return { kind: 'user', userId: data.user.id };
-  } catch (err) {
-    log(`Reminder auth JWT verify failed: ${err instanceof Error ? err.message : String(err)}`, 'warn');
-    return null;
-  }
-}
+import { authenticateCaller } from './callerAuth.ts';
 
 export async function handleReminderRequest(req: Request, body: AgentRequest): Promise<Response> {
   // ---- 3a. Dual auth check ----
-  const auth = await authReminderRequest(req);
+  const auth = await authenticateCaller(req);
   if (!auth) return errorResponse('Unauthorized', 401);
 
   const userId = auth.kind === 'user' ? auth.userId : body.userId;
