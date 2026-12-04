@@ -9,7 +9,7 @@
 import { v4 as uuidv4 } from 'uuid';
 import { Trade } from '../../types/dualWrite';
 import type { NewTradeForm } from './TradeForm';
-import { isExitBeforeEntry } from '../../utils/tradeTimes';
+import { EXIT_BEFORE_ENTRY_MESSAGE, isExitBeforeEntry } from '../../utils/tradeTimes';
 
 /** Generate a unique ID for a trade image — local mirror of
  * `calendarService.generateImageId` so this module has zero side-effect
@@ -80,4 +80,4 @@ export const createEditTradeData = (trade: Trade): NewTradeForm => ({
 
 /** Error for a swapped pair, or null when the times are consistent (or either is unset). */
 export const validateTradeTimes = (entry: Date | null, exit: Date | null): string | null =>
-  isExitBeforeEntry(entry, exit) ? 'Exit time must be after entry time' : null;
+  isExitBeforeEntry(entry, exit) ? EXIT_BEFORE_ENTRY_MESSAGE : null;

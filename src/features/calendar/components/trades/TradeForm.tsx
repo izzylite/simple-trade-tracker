@@ -21,6 +21,7 @@ import { getShadow } from 'styles/designTokens';
 import { DatePicker } from '@mui/x-date-pickers';
 import { Trade, TradeEconomicEvent, PinnedEvent, TradeDirection } from '../../types/dualWrite';
 import DirectionField from './DirectionField';
+import TradeTimeFields from './TradeTimeFields';
 import { FormField } from '../StyledComponents';
 import ImageUploader from './ImageUploader';
 import { GridImage, GridPendingImage } from './ImageGrid';
@@ -106,6 +107,8 @@ interface TradeFormProps {
   onPartialsTakenChange: (e: React.ChangeEvent<HTMLInputElement>) => void;
   onSessionChange: (e: any) => void;
   onDirectionChange: (direction: TradeDirection | '') => void;
+  onEntryTimeChange: (entry_time: Date | null) => void;
+  onExitTimeChange: (exit_time: Date | null) => void;
   onNotesChange: (value: string) => void;
   onTagsChange: (event: React.SyntheticEvent, newValue: string[]) => void;
   onDateChange?: (trade_date: Date | null) => void;
@@ -146,6 +149,8 @@ const TradeForm: React.FC<TradeFormProps> = ({
   onPartialsTakenChange,
   onSessionChange,
   onDirectionChange,
+  onEntryTimeChange,
+  onExitTimeChange,
   onNotesChange,
   onTagsChange,
   onDateChange,
@@ -441,6 +446,15 @@ const TradeForm: React.FC<TradeFormProps> = ({
           />
         </Box>
       </Box>
+
+      {/* Entry / exit time */}
+      <TradeTimeFields
+        entryTime={newTrade.entry_time}
+        exitTime={newTrade.exit_time}
+        referenceDate={newTrade.trade_date ?? new Date()}
+        onEntryTimeChange={onEntryTimeChange}
+        onExitTimeChange={onExitTimeChange}
+      />
 
       {/* Trade date — only when editing */}
       {editingTrade && onDateChange && (

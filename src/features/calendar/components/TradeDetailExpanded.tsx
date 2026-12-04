@@ -45,6 +45,14 @@ import PnlValue from 'components/common/PnlValue';
 
 const numberSx = { fontFamily: MONO_FONT, fontFeatureSettings: TNUM } as const;
 
+/** Local-time HH:mm caption under an entry/exit price; nothing when the time is unset. */
+const TradeTimeCaption: React.FC<{ time?: Date | null }> = ({ time }) =>
+  time ? (
+    <Typography variant="caption" color="text.secondary" sx={numberSx}>
+      {format(time, 'HH:mm')}
+    </Typography>
+  ) : null;
+
 // Global cache to track loaded images across the entire application
 const imageLoadCache = new Set<string>();
 
@@ -399,6 +407,7 @@ const TradeDetailExpanded: React.FC<TradeDetailExpandedProps> = ({
                             <Typography variant="body1" sx={{ fontWeight: 600, ...numberSx }}>
                               {trade.entry_price}
                             </Typography>
+                            <TradeTimeCaption time={trade.entry_time} />
                           </Box>
                         )}
                         {trade.exit_price && (
@@ -409,6 +418,7 @@ const TradeDetailExpanded: React.FC<TradeDetailExpandedProps> = ({
                             <Typography variant="body1" sx={{ fontWeight: 600, ...numberSx }}>
                               {trade.exit_price}
                             </Typography>
+                            <TradeTimeCaption time={trade.exit_time} />
                           </Box>
                         )}
                       </Box>

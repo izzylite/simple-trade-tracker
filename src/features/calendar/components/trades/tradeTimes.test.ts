@@ -1,6 +1,7 @@
 import { randomUUID } from 'crypto';
 import { Trade } from '../../types/dualWrite';
 import { exportTrades, importTrades } from '../../utils/tradeExportImport';
+import { isExitBeforeEntryViolation } from '../../utils/tradeTimes';
 import { makeTrade } from 'test-utils/makeTrade';
 import {
   createEditTradeData,
@@ -52,6 +53,23 @@ describe('validateTradeTimes', () => {
     expect(validateTradeTimes(null, ENTRY)).toBeNull();
     expect(validateTradeTimes(ENTRY, null)).toBeNull();
     expect(validateTradeTimes(null, null)).toBeNull();
+  });
+});
+
+describe('isExitBeforeEntryViolation', () => {
+  const CHECK_MESSAGE =
+    'new row for relation "trades" violates check constraint "trades_exit_after_entry"';
+
+  it('recognises the CHECK violation as a thrown Error or a raw Postgres error', () => {
+    expect(isExitBeforeEntryViolation(new Error(CHECK_MESSAGE))).toBe(true);
+    expect(isExitBeforeEntryViolation({ code: '23514', message: CHECK_MESSAGE })).toBe(true);
+  });
+
+  it('ignores other failures', () => {
+    expect(isExitBeforeEntryViolation(new Error('Failed to update trade'))).toBe(false);
+    expect(isExitBeforeEntryViolation({ code: '23514', message: 'some_other_check' })).toBe(false);
+    expect(isExitBeforeEntryViolation(null)).toBe(false);
+    expect(isExitBeforeEntryViolation('trades_exit_after_entry')).toBe(false);
   });
 });
 

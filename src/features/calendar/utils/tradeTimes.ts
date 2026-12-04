@@ -31,6 +31,14 @@ export const parseTradeTime = (value: unknown): Date | undefined => {
   return isNaN(parsed.getTime()) ? undefined : parsed;
 };
 
+export const EXIT_BEFORE_ENTRY_MESSAGE = 'Exit time must be after entry time';
+
+/** True when a failed save tripped the DB CHECK (trades_exit_after_entry) on a swapped pair. */
+export const isExitBeforeEntryViolation = (err: unknown): boolean => {
+  const message = (err as { message?: unknown } | null)?.message;
+  return typeof message === 'string' && message.includes('trades_exit_after_entry');
+};
+
 /** True when both are set and the exit precedes the entry (the DB CHECK would reject it). */
 export const isExitBeforeEntry = (
   entry: Date | null | undefined,
