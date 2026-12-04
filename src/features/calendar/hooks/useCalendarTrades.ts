@@ -24,6 +24,7 @@ import {
   DynamicRiskSettings,
 } from "../utils/dynamicRiskUtils";
 import { supabase } from "config/supabase";
+import { parseTradeTimes } from "services/repositories/TradeRepository";
 import { useTradeSyncContextOptional } from "../contexts/TradeSyncContext";
 
 /**
@@ -798,7 +799,8 @@ export function useCalendarTrades(options: UseCalendarTradesOptions) {
         },
         (payload: any) => {
           if (payload.payload?.record) {
-            const newTrade = payload.payload.record as Trade;
+            const record = payload.payload.record;
+            const newTrade = { ...record, ...parseTradeTimes(record) } as Trade;
             // O(1) Map operations instead of O(n) array operations
             setTradesMap((prev) => {
               if (prev.has(newTrade.id)) return prev;
@@ -823,7 +825,8 @@ export function useCalendarTrades(options: UseCalendarTradesOptions) {
         },
         (payload: any) => {
           if (payload.payload?.record) {
-            const updatedTrade = payload.payload.record as Trade;
+            const record = payload.payload.record;
+            const updatedTrade = { ...record, ...parseTradeTimes(record) } as Trade;
             // O(1) Map set instead of O(n) map
             setTradesMap((prev) => {
               const next = new Map(prev);

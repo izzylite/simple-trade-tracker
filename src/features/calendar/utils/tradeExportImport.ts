@@ -1,8 +1,15 @@
 import { Trade } from '../types/dualWrite';
-import { format, parse } from 'date-fns';
+import { format, parse, parseISO } from 'date-fns';
 import { error, warn } from 'utils/logger';
 import { formatTagsWithCapitalizedGroups } from 'utils/tagColors';
 import { loadXLSX } from './loadXLSX';
+
+// ISO 8601 UTC instant for the optional entry/exit time columns ('' when unset)
+const formatTradeTime = (value: Date | string | null | undefined): string => {
+  if (!value) return '';
+  const date = new Date(value);
+  return isNaN(date.getTime()) ? '' : date.toISOString();
+};
 
 // Helper function to prepare trade data for export
 const prepareTradeDataForExport = (trades: Trade[], initial_balance: number = 0) => {
@@ -33,6 +40,8 @@ const prepareTradeDataForExport = (trades: Trade[], initial_balance: number = 0)
     'Account Balance': trade.accountBalance.toFixed(2),
     'Entry Price': trade.entry_price || '',
     'Exit Price': trade.exit_price || '',
+    'Entry Time': formatTradeTime(trade.entry_time),
+    'Exit Time': formatTradeTime(trade.exit_time),
     Tags: trade.tags?.join(', ') || '',
     'Risk to Reward': trade.risk_to_reward?.toFixed(2) || '',
     Session: trade.session || '',
@@ -60,9 +69,12 @@ const exportToExcel = async (data: any[], fileName: string): Promise<void> => {
     { wch: 15 }, // Account Balance
     { wch: 15 }, // Entry Price
     { wch: 15 }, // Exit Price
+    { wch: 26 }, // Entry Time
+    { wch: 26 }, // Exit Time
     { wch: 30 }, // Tags
     { wch: 12 }, // Risk to Reward
     { wch: 12 }, // Session
+    { wch: 12 }, // Direction
     { wch: 50 }, // Notes
     { wch: 50 }  // Images
   ];
@@ -280,7 +292,8 @@ const importFromCsv = async (data: string): Promise<Trade[]> => {
 // Known trade properties that should not be converted to tags
 const knownTradeProperties = [
   'id', 'date', 'Date', 'amount', 'Amount', 'P&L', 'type', 'Type', 'name', 'Name',
-  'entry', 'Entry Price', 'exit', 'Exit Price', 'tags', 'Tags', 'riskToReward', 'Risk to Reward',
+  'entry', 'Entry Price', 'exit', 'Exit Price', 'Entry Time', 'Exit Time', 'entryTime', 'exitTime',
+  'tags', 'Tags', 'riskToReward', 'Risk to Reward',
   'partialsTaken', 'Partials Taken', 'session', 'Session', 'direction', 'Direction',
   'notes', 'Notes',
   'images', 'Images', 'Cumulative P&L', 'Account Balance'
@@ -350,6 +363,28 @@ const parseDate = (dateStr: string): Date => {
   return new Date();
 };
 
+// Parse an ISO 8601 entry/exit time cell; anything else (numbers, free text) is ignored
+const parseTradeTime = (value: unknown): Date | undefined => {
+  if (typeof value !== 'string' || !value.trim()) return undefined;
+  const parsed = parseISO(value.trim());
+  return isNaN(parsed.getTime()) ? undefined : parsed;
+};
+
+// Entry/exit times from a row. An exit before the entry would violate the DB CHECK and
+// fail its whole insert batch, so that exit time is dropped.
+const parseImportedTradeTimes = (row: any): { entry_time?: Date; exit_time?: Date } => {
+  const entry_time = parseTradeTime(row['Entry Time'] ?? row.entryTime);
+  let exit_time = parseTradeTime(row['Exit Time'] ?? row.exitTime);
+  if (entry_time && exit_time && exit_time < entry_time) {
+    warn('Exit time is before entry time. Ignoring the exit time.');
+    exit_time = undefined;
+  }
+  return {
+    ...(entry_time && { entry_time }),
+    ...(exit_time && { exit_time }),
+  };
+};
+
 // Parse trade data from JSON format
 const parseTradeData = (jsonData: any[]): Trade[] => {
   return jsonData.map((row: any) => {
@@ -415,7 +450,7 @@ const parseTradeData = (jsonData: any[]): Trade[] => {
       ...(row.Name && { name: row.Name }),
       ...(row['Entry Price'] && { entry: row['Entry Price'] }),
       ...(row['Exit Price'] && { exit: row['Exit Price'] }),
-
+      ...parseImportedTradeTimes(row),
       ...(tags.length > 0 && { tags }),
       ...(row['Risk to Reward'] && { riskToReward: parseFloat(row['Risk to Reward']) }),
       ...(row.Session && { session: row.Session }),

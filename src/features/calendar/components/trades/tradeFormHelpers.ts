@@ -31,6 +31,8 @@ export const createNewTradeData = (): NewTradeForm => ({
   partials_taken: false,
   session: '',
   direction: '',
+  entry_time: null,
+  exit_time: null,
   notes: '',
   pending_images: [],
   uploaded_images: [],
@@ -56,6 +58,8 @@ export const createEditTradeData = (trade: Trade): NewTradeForm => ({
   session:
     (trade.session as '' | 'Asia' | 'London' | 'NY AM' | 'NY PM') || '',
   direction: trade.direction || '',
+  entry_time: trade.entry_time ?? null,
+  exit_time: trade.exit_time ?? null,
   notes: trade.notes || '',
   pending_images: [],
   is_temporary: trade.is_temporary,
@@ -72,3 +76,9 @@ export const createEditTradeData = (trade: Trade): NewTradeForm => ({
         }))
     : [],
 });
+
+/** Error for a swapped pair, or null when the times are consistent (or either is unset). */
+export const validateTradeTimes = (entry: Date | null, exit: Date | null): string | null =>
+  entry && exit && exit.getTime() < entry.getTime()
+    ? 'Exit time must be after entry time'
+    : null;

@@ -45,6 +45,25 @@ const parseOptionalDate = (dateValue: any): Date | undefined => {
 };
 
 /**
+ * Parse the optional entry/exit instants (timestamptz strings) into Dates.
+ * Also used for raw realtime records that bypass transformSupabaseTrade.
+ */
+export const parseTradeTimes = (data: any): Pick<Trade, 'entry_time' | 'exit_time'> => ({
+  entry_time: parseOptionalDate(data.entry_time),
+  exit_time: parseOptionalDate(data.exit_time),
+});
+
+/**
+ * Serialize an optional instant as an ISO-8601 UTC string (always `Z`), or null.
+ * Accepts a Date or an already-serialized string (e.g. from a realtime record).
+ */
+const toOptionalISOString = (dateValue: Date | string | null | undefined): string | null => {
+  if (!dateValue) return null;
+  const parsed = dateValue instanceof Date ? dateValue : new Date(dateValue);
+  return isNaN(parsed.getTime()) ? null : parsed.toISOString();
+};
+
+/**
  * Safely convert a date value to ISO string
  * Handles both Date objects and string values
  */
@@ -77,8 +96,29 @@ const transformSupabaseTrade = (data: any): Trade => {
     created_at: parseDate(data.created_at),
     updated_at: parseDate(data.updated_at),
     shared_at: parseOptionalDate(data.shared_at),
+    ...parseTradeTimes(data),
     tags: sortTags(data.tags),
   } as Trade;
+};
+
+/**
+ * Transform a raw row selected with a field subset: only the requested fields
+ * are copied, with date-typed fields parsed into Dates.
+ */
+const transformPartialTrade = <K extends keyof Trade>(
+  item: Record<string, any>,
+  fields: K[]
+): Pick<Trade, K> => {
+  const partial: Partial<Trade> = {};
+  for (const field of fields) {
+    if (field === 'trade_date' && item.trade_date) {
+      partial.trade_date = new Date(item.trade_date);
+    } else if (field in item) {
+      const isTime = field === 'entry_time' || field === 'exit_time';
+      (partial as any)[field] = isTime ? parseOptionalDate(item[field]) : item[field];
+    }
+  }
+  return partial as Pick<Trade, K>;
 };
 
 export class TradeRepository extends AbstractBaseRepository<Trade> {
@@ -614,21 +654,11 @@ export class TradeRepository extends AbstractBaseRepository<Trade> {
       }
 
       // Transform data - for partial fields, only transform what's needed
-      const trades = data ? (data as Record<string, any>[]).map(item => {
-        if (fields) {
-          // Partial transform for selected fields only
-          const partial: Partial<Trade> = {};
-          for (const field of fields) {
-            if (field === 'trade_date' && item.trade_date) {
-              partial.trade_date = new Date(item.trade_date);
-            } else if (field in item) {
-              (partial as any)[field] = item[field];
-            }
-          }
-          return partial as Pick<Trade, K>;
-        }
-        return transformSupabaseTrade(item) as Pick<Trade, K>;
-      }) : [];
+      const trades = data ? (data as Record<string, any>[]).map(item =>
+        fields
+          ? transformPartialTrade(item, fields)
+          : (transformSupabaseTrade(item) as Pick<Trade, K>)
+      ) : [];
 
       logger.log(`✅ Found ${trades.length} trades for ${year}-${month + 1}`);
 
@@ -677,21 +707,11 @@ export class TradeRepository extends AbstractBaseRepository<Trade> {
       }
 
       // Transform data based on whether specific fields were requested
-      const trades = data ? (data as Record<string, any>[]).map(item => {
-        if (fields) {
-          // Partial transform for selected fields only
-          const partial: Partial<Trade> = {};
-          for (const field of fields) {
-            if (field === 'trade_date' && item.trade_date) {
-              partial.trade_date = new Date(item.trade_date);
-            } else if (field in item) {
-              (partial as any)[field] = item[field];
-            }
-          }
-          return partial as Pick<Trade, K>;
-        }
-        return transformSupabaseTrade(item) as Pick<Trade, K>;
-      }) : [];
+      const trades = data ? (data as Record<string, any>[]).map(item =>
+        fields
+          ? transformPartialTrade(item, fields)
+          : (transformSupabaseTrade(item) as Pick<Trade, K>)
+      ) : [];
 
       logger.log(`✅ Found ${trades.length} trades for ${date.toDateString()}`);
 
@@ -943,6 +963,8 @@ export class TradeRepository extends AbstractBaseRepository<Trade> {
         risk_to_reward: trade.risk_to_reward ?? null,
         partials_taken: trade.partials_taken ?? null,
         direction: trade.direction ?? null,
+        entry_time: toOptionalISOString(trade.entry_time),
+        exit_time: toOptionalISOString(trade.exit_time),
         tags: sortTags(trade.tags),
         notes: trade.notes || '',
         images: trade.images || [],
@@ -1045,7 +1067,9 @@ export class TradeRepository extends AbstractBaseRepository<Trade> {
         };
       }
 
-      // Prepare trades for update - convert Date objects to ISO strings
+      // Prepare trades for update - convert Date objects to ISO strings.
+      // direction / entry_time / exit_time are deliberately omitted: a partial-field
+      // load must not be able to wipe them through this upsert.
       const tradesForUpdate = trades.map(trade => ({
         id: trade.id,
         calendar_id: trade.calendar_id,
@@ -1362,6 +1386,8 @@ export class TradeRepository extends AbstractBaseRepository<Trade> {
         risk_to_reward: trade.risk_to_reward ?? null,
         partials_taken: trade.partials_taken,
         direction: trade.direction ?? null,
+        entry_time: toOptionalISOString(trade.entry_time),
+        exit_time: toOptionalISOString(trade.exit_time),
         notes: trade.notes,
         tags: sortTags(trade.tags),
         images: trade.images || [],

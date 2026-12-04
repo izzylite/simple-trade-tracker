@@ -50,6 +50,8 @@ export interface NewTradeForm {
   partials_taken: boolean;
   session: 'Asia' | 'London' | 'NY AM' | 'NY PM' | '';
   direction: TradeDirection | '';
+  entry_time: Date | null;
+  exit_time: Date | null;
   notes: string;
   pending_images: Array<PendingImage>;
   uploaded_images: Array<TradeImage>;
