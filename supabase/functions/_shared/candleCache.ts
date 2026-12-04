@@ -23,6 +23,9 @@
  * `fetched_at` is younger than the TTL. Past-day reads only accept
  * `is_partial=false`, so yesterday's partial row is refetched (and
  * overwritten as complete) instead of being served as a full day.
+ * When that row goes stale, a compare-and-set lease on `fetched_at` lets ONE
+ * request refetch; concurrent requests serve the stale row for up to
+ * TODAY_STALE_GRACE_MS more instead of all hitting the provider.
  */
 
 import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
@@ -34,9 +37,11 @@ import {
 import { fetchYahooTimeSeries } from "./prices.ts";
 import {
   bumpAccessedAt,
+  type CachedDayRow,
   type CandleSource,
+  claimTodayRefresh,
   readCacheRows,
-  readFreshTodayRow,
+  readTodayRow,
   writeCacheRows,
 } from "./candleCacheStore.ts";
 
@@ -76,6 +81,10 @@ export interface CandleHistoryResult {
 }
 
 const MS_PER_DAY = 86_400_000;
+
+/** How long past its TTL a stale today row may still be served to a request
+ *  that lost the refresh lease (the winner's fetch is in flight). */
+const TODAY_STALE_GRACE_MS = 30_000;
 
 // ============================================================
 // Time helpers
@@ -188,6 +197,36 @@ async function fetchFromProviders(
 }
 
 // ============================================================
+// Today's shared row (opt-in TTL + refresh lease)
+// ============================================================
+
+/**
+ * Today's cached row if this request should serve it, else null (fetch).
+ * Fresh (age ≤ TTL) → serve. Stale → try the refresh lease: the winner
+ * fetches; a loser serves the stale row while age ≤ TTL + grace, and
+ * fetches when it is older than that. No row → fetch, no lease.
+ */
+async function resolveTodayRow(
+  supabase: SupabaseClient,
+  req: CandleHistoryRequest,
+  today: string,
+  ttlSeconds: number,
+): Promise<CachedDayRow | null> {
+  const row = await readTodayRow(supabase, req, today);
+  if (!row) return null;
+  const served: CachedDayRow = {
+    cache_date: row.cache_date,
+    candles: row.candles,
+    source: row.source,
+  };
+  const ttlMs = ttlSeconds * 1000;
+  if (row.ageMs <= ttlMs) return served;
+  const won = await claimTodayRefresh(supabase, req, today, row.fetchedAt);
+  if (won) return null;
+  return row.ageMs <= ttlMs + TODAY_STALE_GRACE_MS ? served : null;
+}
+
+// ============================================================
 // Slicing
 // ============================================================
 
@@ -280,8 +319,8 @@ export async function getMarketHistory(
   }
 
   // Past UTC days (strictly < today) come from complete rows. Today is
-  // only read when the caller opts in with todayTtlSeconds, and only a
-  // row younger than the TTL counts.
+  // only read when the caller opts in with todayTtlSeconds; a row past the
+  // TTL is served only to requests that lost the refresh lease.
   const pastDaysInRange = dayList.filter((d) => d < todayDateStr);
   const todayInRange = dayList.includes(todayDateStr);
   const todayTtl = todayInRange ? (req.todayTtlSeconds ?? 0) : 0;
@@ -291,7 +330,7 @@ export async function getMarketHistory(
       ? readCacheRows(supabase, req, pastDaysInRange)
       : Promise.resolve([]),
     todayTtl > 0
-      ? readFreshTodayRow(supabase, req, todayDateStr, todayTtl)
+      ? resolveTodayRow(supabase, req, todayDateStr, todayTtl)
       : Promise.resolve(null),
   ]);
   if (todayRow) cachedRows.push(todayRow);
