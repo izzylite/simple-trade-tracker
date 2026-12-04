@@ -1,15 +1,9 @@
 import { Trade } from '../types/dualWrite';
-import { format, parse, parseISO } from 'date-fns';
+import { format, parse } from 'date-fns';
 import { error, warn } from 'utils/logger';
 import { formatTagsWithCapitalizedGroups } from 'utils/tagColors';
 import { loadXLSX } from './loadXLSX';
-
-// ISO 8601 UTC instant for the optional entry/exit time columns ('' when unset)
-const formatTradeTime = (value: Date | string | null | undefined): string => {
-  if (!value) return '';
-  const date = new Date(value);
-  return isNaN(date.getTime()) ? '' : date.toISOString();
-};
+import { formatTradeTime, parseImportedTradeTimes } from './tradeTimes';
 
 // Helper function to prepare trade data for export
 const prepareTradeDataForExport = (trades: Trade[], initial_balance: number = 0) => {
@@ -361,28 +355,6 @@ const parseDate = (dateStr: string): Date => {
   // If all attempts fail, use the current date and log a warning
   warn(`Could not parse date: ${normalizedDateStr}. Using current date instead.`);
   return new Date();
-};
-
-// Parse an ISO 8601 entry/exit time cell; anything else (numbers, free text) is ignored
-const parseTradeTime = (value: unknown): Date | undefined => {
-  if (typeof value !== 'string' || !value.trim()) return undefined;
-  const parsed = parseISO(value.trim());
-  return isNaN(parsed.getTime()) ? undefined : parsed;
-};
-
-// Entry/exit times from a row. An exit before the entry would violate the DB CHECK and
-// fail its whole insert batch, so that exit time is dropped.
-const parseImportedTradeTimes = (row: any): { entry_time?: Date; exit_time?: Date } => {
-  const entry_time = parseTradeTime(row['Entry Time'] ?? row.entryTime);
-  let exit_time = parseTradeTime(row['Exit Time'] ?? row.exitTime);
-  if (entry_time && exit_time && exit_time < entry_time) {
-    warn('Exit time is before entry time. Ignoring the exit time.');
-    exit_time = undefined;
-  }
-  return {
-    ...(entry_time && { entry_time }),
-    ...(exit_time && { exit_time }),
-  };
 };
 
 // Parse trade data from JSON format

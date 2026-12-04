@@ -2,6 +2,8 @@ import { TradeRepository, parseTradeTimes } from 'services/repositories/TradeRep
 import { supabase } from 'config/supabase';
 import { queryResolving } from 'test-utils/mockSupabase';
 import { makeTrade } from 'test-utils/makeTrade';
+import { detectColumnMapping } from 'features/calendar/utils/columnDetection';
+import { validateImportData } from 'features/calendar/utils/importValidation';
 
 // Mock the module that throws at import when env vars are missing, plus the
 // heavy sibling imports TradeRepository pulls in at module load.
@@ -247,6 +249,31 @@ describe('entry/exit times', () => {
       expect(withTimes.exit_time).toBe('2026-12-04T09:15:30.000Z');
       expect(without.entry_time).toBeNull();
       expect(without.exit_time).toBeNull();
+    });
+
+    it('bulkCreate sends the times of rows mapped by the import dialog', async () => {
+      const row = {
+        Date: '01/15/2026',
+        Amount: '100',
+        'Entry Time': '2026-12-04T09:42:00+01:00',
+        'Exit Time': '2026-12-04T10:15:30+01:00',
+      };
+      const { previewRows } = validateImportData(
+        [row],
+        detectColumnMapping(Object.keys(row)),
+        { skipErrorRows: false, createTagsFromUnmapped: false }
+      );
+      const builder = queryResolving({ data: [], error: null });
+      builder.insert = jest.fn(() => builder);
+      mockFrom.mockReturnValue(builder);
+
+      // jsdom has no global crypto, so give the imported row the id bulkCreate would generate.
+      const imported = previewRows.map((r) => ({ id: 'imported-1', ...r.mappedData }));
+      await new TradeRepository().bulkCreate('c1', imported);
+
+      const [sent] = wire(builder.insert.mock.calls[0][0]);
+      expect(sent.entry_time).toBe('2026-12-04T08:42:00.000Z');
+      expect(sent.exit_time).toBe('2026-12-04T09:15:30.000Z');
     });
 
     it('bulkUpdate never sends the times, so a partial load cannot wipe them', async () => {

@@ -149,11 +149,11 @@ describe('export / import', () => {
     expect(imported.exit_time?.getTime()).toBe(EXIT.getTime());
   });
 
-  it('drops an exit time that is before the entry time', async () => {
+  it('drops both times when the exit is before the entry', async () => {
     const [imported] = await importCsv(
       csvWithTimes(['Entry Time', 'Exit Time'], [ISO_EXIT, ISO_ENTRY])
     );
-    expect(imported.entry_time?.getTime()).toBe(EXIT.getTime());
+    expect(imported.entry_time).toBeUndefined();
     expect(imported.exit_time).toBeUndefined();
   });
 });

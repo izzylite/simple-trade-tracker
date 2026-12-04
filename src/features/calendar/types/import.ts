@@ -25,6 +25,8 @@ export type TradeField =
   | 'risk_to_reward'
   | 'partials_taken'
   | 'session'
+  | 'entry_time'
+  | 'exit_time'
   | 'notes'
   | 'tags'
   | 'images';

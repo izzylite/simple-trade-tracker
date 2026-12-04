@@ -21,6 +21,7 @@ import {
   ConversionResult
 } from './typeConverters';
 import { formatTagWithCapitalizedGroup } from 'utils/tagColors';
+import { isExitBeforeEntry, isTradeTimeField, parseTradeTime } from './tradeTimes';
 
 /**
  * Field metadata for all Trade fields
@@ -113,6 +114,22 @@ export const TRADE_FIELD_METADATA: Record<TradeField, FieldMetadata> = {
     required: false,
     description: 'Trading session',
     examples: ['London', 'New York', 'Asian']
+  },
+  entry_time: {
+    name: 'entry_time',
+    displayName: 'Entry Time',
+    type: 'date',
+    required: false,
+    description: 'When the trade was entered (ISO 8601). Unparseable values are ignored.',
+    examples: ['2026-12-04T08:40:00.000Z', '2026-12-04T09:40:00+01:00']
+  },
+  exit_time: {
+    name: 'exit_time',
+    displayName: 'Exit Time',
+    type: 'date',
+    required: false,
+    description: 'When the trade was exited (ISO 8601). Unparseable values are ignored.',
+    examples: ['2026-12-04T09:15:30.000Z', '2026-12-04T10:15:30+01:00']
   },
   notes: {
     name: 'notes',
@@ -252,8 +269,16 @@ export function mapRowToTrade(
       continue;
     }
 
-    // Validate and convert field
     const field = target as TradeField;
+
+    // Entry/exit times are optional: an unparseable cell is skipped, never a row error
+    if (isTradeTimeField(field)) {
+      const time = parseTradeTime(value);
+      if (time) trade[field] = time;
+      continue;
+    }
+
+    // Validate and convert field
     const validation = validateField(field, value, config);
 
     if (validation.isValid) {
@@ -275,6 +300,16 @@ export function mapRowToTrade(
       validation.error.column = fileColumn;
       errors.push(validation.error);
     }
+  }
+
+  // An exit before its entry would fail the DB CHECK for the whole insert batch
+  if (isExitBeforeEntry(trade.entry_time, trade.exit_time)) {
+    delete trade.entry_time;
+    delete trade.exit_time;
+    warnings.push({
+      row: rowIndex, column: 'exit_time', field: 'exit_time', severity: 'warning',
+      message: 'Exit time is before entry time; both times were ignored'
+    });
   }
 
   // Auto-derive trade_type if not mapped
