@@ -3,7 +3,7 @@
  * component turns into lightweight-charts primitives.
  */
 import type { Trade, TradeDirection } from 'features/calendar/types/dualWrite';
-import { snapToBar, type ChartInterval } from './priceChartWindow';
+import { INTERVAL_SECONDS, snapToBar, type ChartInterval } from './priceChartWindow';
 
 export interface PriceLineSpec {
   price: number;
@@ -25,7 +25,11 @@ export interface TradeOverlays {
   priceLines: PriceLineSpec[];
 }
 
+export type MarkerTone = 'win' | 'loss' | 'flat';
+
 const MINUS = '−';
+const UP = '↑';
+const DOWN = '↓';
 const BREAKEVEN_TEXT = '$0';
 
 const PRICE_LINES = [
@@ -59,7 +63,7 @@ function exitText(trade: Trade, formatAmount: (n: number) => string): string {
   if (sign === 0) return BREAKEVEN_TEXT;
   // Strip any sign the formatter adds, like PnlValue: the arrow and sign are ours.
   const magnitude = formatAmount(Math.abs(trade.amount || 0)).replace(/^[+\-−]/, '');
-  return sign > 0 ? `↑ +${magnitude}` : `↓ ${MINUS}${magnitude}`;
+  return sign > 0 ? `${UP} +${magnitude}` : `${DOWN} ${MINUS}${magnitude}`;
 }
 
 function buildMarkers(
@@ -97,4 +101,45 @@ export function buildTradeOverlays(
     markers: buildMarkers(trade, interval, formatAmount),
     priceLines: buildPriceLines(trade),
   };
+}
+
+/**
+ * The exit marker's tone, read from its own text, so the colour can never disagree with
+ * the arrow and sign the marker shows.
+ */
+export function exitMarkerTone(text: string): MarkerTone {
+  if (text.startsWith(UP)) return 'win';
+  return text.startsWith(DOWN) ? 'loss' : 'flat';
+}
+
+/** Time of the last candle at or before `time`; candles are sorted ascending. */
+function lastCandleAtOrBefore(candles: ReadonlyArray<{ time: number }>, time: number): number {
+  let lo = 0;
+  let hi = candles.length - 1;
+  while (lo < hi) {
+    const mid = Math.ceil((lo + hi) / 2);
+    if (candles[mid].time <= time) lo = mid;
+    else hi = mid - 1;
+  }
+  return candles[lo].time;
+}
+
+/**
+ * Put each marker on an existing candle, as lightweight-charts requires: the last candle
+ * at or before the marker's time (index 1h bars can be stamped at :30, not :00). Markers
+ * before the first candle, or at or past the last candle plus one interval, are dropped.
+ * The result is sorted by time. `candles` must be sorted ascending.
+ */
+export function alignMarkersToCandles(
+  markers: TradeMarkerSpec[],
+  candles: ReadonlyArray<{ time: number }>,
+  interval: ChartInterval
+): TradeMarkerSpec[] {
+  if (candles.length === 0) return [];
+  const first = candles[0].time;
+  const end = candles[candles.length - 1].time + INTERVAL_SECONDS[interval];
+  return markers
+    .filter((m) => m.time >= first && m.time < end)
+    .map((m) => ({ ...m, time: lastCandleAtOrBefore(candles, m.time) }))
+    .sort((a, b) => a.time - b.time);
 }

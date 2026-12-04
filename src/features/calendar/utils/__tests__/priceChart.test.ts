@@ -1,7 +1,12 @@
 import { makeTrade } from 'test-utils/makeTrade';
 import { getSessionTimeRange } from 'utils/sessionTimeUtils';
 import { CHART_SYMBOLS } from '../../../../../supabase/functions/_shared/chartSymbols';
-import { buildTradeOverlays } from '../priceChartOverlays';
+import {
+  alignMarkersToCandles,
+  buildTradeOverlays,
+  exitMarkerTone,
+  type TradeMarkerSpec,
+} from '../priceChartOverlays';
 import { CHARTABLE_SYMBOLS, pricePrecision, resolveChartSymbol } from '../priceChartSymbols';
 import {
   INTERVAL_SECONDS,
@@ -388,5 +393,46 @@ describe('buildTradeOverlays: exit marker text', () => {
   it('falls back to the trade type only when the amount is zero', () => {
     expect(exitText({ trade_type: 'loss', amount: 0 })).toBe('↓ −$0.00');
     expect(exitText({ trade_type: 'win', amount: 0 })).toBe('↑ +$0.00');
+  });
+});
+
+describe('exitMarkerTone', () => {
+  it('reads win, loss and flat from the same text the marker shows', () => {
+    expect(exitMarkerTone('↑ +$5.00')).toBe('win');
+    expect(exitMarkerTone('↓ −$5.00')).toBe('loss');
+    expect(exitMarkerTone('$0')).toBe('flat');
+  });
+});
+
+describe('alignMarkersToCandles', () => {
+  const H = 3600;
+  // Index 1h bars stamped at :30, like Yahoo's.
+  const candles = [0, 1, 2].map((i) => ({ time: 1800 + i * H }));
+  const marker = (time: number, kind: TradeMarkerSpec['kind'] = 'entry'): TradeMarkerSpec => ({
+    time, kind, direction: null, outcome: 'win', text: kind,
+  });
+
+  it('moves a marker onto the last candle at or before its time', () => {
+    expect(alignMarkersToCandles([marker(H)], candles, '1h').map((m) => m.time)).toEqual([1800]);
+    expect(alignMarkersToCandles([marker(1800)], candles, '1h')[0].time).toBe(1800);
+  });
+
+  it('drops markers before the first candle or past the last candle plus one interval', () => {
+    const last = candles[2].time;
+    const kept = alignMarkersToCandles(
+      [marker(0), marker(last + H - 1, 'exit'), marker(last + H)],
+      candles,
+      '1h'
+    );
+    expect(kept.map((m) => [m.kind, m.time])).toEqual([['exit', last]]);
+  });
+
+  it('returns markers sorted by time', () => {
+    const out = alignMarkersToCandles([marker(2 * H, 'exit'), marker(H)], candles, '1h');
+    expect(out.map((m) => m.kind)).toEqual(['entry', 'exit']);
+  });
+
+  it('returns nothing when there are no candles', () => {
+    expect(alignMarkersToCandles([marker(H)], [], '1h')).toEqual([]);
   });
 });

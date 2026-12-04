@@ -42,6 +42,9 @@ const MIN_SPAN_MS = HOUR_MS;
 
 type TimeRange = Pick<ChartWindow, 'fromMs' | 'toMs'>;
 
+/** The trade fields that decide its chart window. */
+export type TradeTiming = Pick<Trade, 'entry_time' | 'exit_time' | 'session' | 'trade_date'>;
+
 /** Smallest interval whose bar count for `spanMs` fits `maxBars`; '1day' if none does. */
 export function chooseInterval(spanMs: number, maxBars: number = TARGET_BARS): ChartInterval {
   const fits = (i: ChartInterval) => Math.ceil(spanMs / (INTERVAL_SECONDS[i] * 1000)) <= maxBars;
@@ -82,7 +85,7 @@ function toChartWindow(range: TimeRange, nowMs: number): ChartWindow {
   return { fromMs, toMs, interval: chooseInterval(toMs - fromMs) };
 }
 
-function tradeRange(trade: Trade): TimeRange {
+function tradeRange(trade: TradeTiming): TimeRange {
   if (trade.entry_time) {
     return entryExitRange(trade.entry_time.getTime(), trade.exit_time?.getTime() ?? null);
   }
@@ -91,7 +94,7 @@ function tradeRange(trade: Trade): TimeRange {
 }
 
 /** The window around a trade: its times, else its session, else its local day. */
-export function tradeChartWindow(trade: Trade, nowMs: number): ChartWindow {
+export function tradeChartWindow(trade: TradeTiming, nowMs: number): ChartWindow {
   return toChartWindow(tradeRange(trade), nowMs);
 }
 
