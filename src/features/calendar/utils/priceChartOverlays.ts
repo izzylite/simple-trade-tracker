@@ -145,3 +145,21 @@ export function alignMarkersToCandles(
     .map((m) => ({ ...m, time: lastCandleAtOrBefore(candles, m.time) }))
     .sort((a, b) => a.time - b.time);
 }
+
+/**
+ * The overlays for the trades drawn on one chart: every trade's markers, each on its candle
+ * and sorted by time. Price lines come only from a lone trade, because several trades'
+ * entry/SL/TP lines would clutter the chart.
+ */
+export function buildChartOverlays(
+  trades: Trade[],
+  candles: ReadonlyArray<{ time: number }>,
+  interval: ChartInterval,
+  formatAmount: (n: number) => string
+): TradeOverlays {
+  const built = trades.map((trade) => buildTradeOverlays(trade, formatAmount));
+  return {
+    markers: alignMarkersToCandles(built.flatMap((o) => o.markers), candles, interval),
+    priceLines: built.length === 1 ? built[0].priceLines : [],
+  };
+}

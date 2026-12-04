@@ -13,31 +13,17 @@ import { Box, Typography } from '@mui/material';
 import { CandlestickChart as ChartIcon } from '@mui/icons-material';
 import InfoStrip from 'components/common/InfoStrip';
 import { useAuthState } from 'contexts/AuthStateContext';
-import Shimmer from 'components/Shimmer';
-import { useIsMobile } from 'hooks/useResponsive';
 import { EYEBROW_SX } from 'styles/designTokens';
 import { formatCurrency } from 'utils/formatters';
 import type { Trade } from '../../types/dualWrite';
-import type { CandleResponse } from '../../services/candleService';
 import { useCandles } from '../../hooks/useCandles';
-import { resolveChartSymbol, pricePrecision } from '../../utils/priceChartSymbols';
-import { tradeChartWindow, type ChartWindow } from '../../utils/priceChartWindow';
-import {
-  alignMarkersToCandles,
-  buildTradeOverlays,
-  type TradeOverlays,
-} from '../../utils/priceChartOverlays';
-import PriceChart from './PriceChart';
+import { resolveChartSymbol } from '../../utils/priceChartSymbols';
+import { currentMinuteMs, tradeChartWindow, type ChartWindow } from '../../utils/priceChartWindow';
+import { buildChartOverlays } from '../../utils/priceChartOverlays';
+import CandleChartBody from './CandleChartBody';
 
 const NO_SYMBOL_HINT = 'Add an Asset tag (e.g. EURUSD) to see this trade on the chart';
-const MARKET_CLOSED = 'No price data for this period: market closed';
 const NO_TIMES_HINT = 'Add entry and exit times to mark where you got in and out';
-const BROKER_CAVEAT = "Prices may differ slightly from your broker's feed";
-const SOURCE_LABELS: Record<string, string> = { twelvedata: 'Twelve Data', yahoo: 'Yahoo Finance' };
-
-const MOBILE_HEIGHT = 260;
-const DESKTOP_HEIGHT = 320;
-const MINUTE_MS = 60_000;
 
 const toDate = (ms: number | null) => (ms === null ? null : new Date(ms));
 
@@ -52,27 +38,14 @@ function useTradeChartWindow(trade: Trade): ChartWindow {
   const dayMs = trade.trade_date.getTime();
   const { session } = trade;
   return useMemo(() => {
-    const nowMs = Math.floor(Date.now() / MINUTE_MS) * MINUTE_MS;
     const timing = {
       entry_time: toDate(entryMs),
       exit_time: toDate(exitMs),
       session,
       trade_date: new Date(dayMs),
     };
-    return tradeChartWindow(timing, nowMs);
+    return tradeChartWindow(timing, currentMinuteMs());
   }, [entryMs, exitMs, dayMs, session]);
-}
-
-/** Overlays with each marker on the candle that contains its raw time. */
-function chartOverlays(trade: Trade, data: CandleResponse): TradeOverlays {
-  const { markers, priceLines } = buildTradeOverlays(trade, formatCurrency);
-  return { priceLines, markers: alignMarkersToCandles(markers, data.candles, data.interval) };
-}
-
-function captionText(data: CandleResponse, requested: ChartWindow): string {
-  const source = `Source: ${SOURCE_LABELS[data.source] ?? data.source}`;
-  const fallback = data.interval !== requested.interval && `Showing ${data.interval} candles`;
-  return [fallback, source, BROKER_CAVEAT].filter(Boolean).join(' · ');
 }
 
 const ChartSection: React.FC<{ children: React.ReactNode }> = ({ children }) => (
@@ -87,36 +60,28 @@ const ChartSection: React.FC<{ children: React.ReactNode }> = ({ children }) => 
 
 const TradePriceChart: React.FC<{ trade: Trade }> = ({ trade }) => {
   const { user } = useAuthState();
-  const height = useIsMobile() ? MOBILE_HEIGHT : DESKTOP_HEIGHT;
   const symbol = user ? resolveChartSymbol(trade.tags) : null;
   const chartWindow = useTradeChartWindow(trade);
-  const { data, loading, error } = useCandles(symbol, symbol ? chartWindow : null);
-  const overlays = useMemo(() => (data ? chartOverlays(trade, data) : null), [trade, data]);
+  const result = useCandles(symbol, symbol ? chartWindow : null);
+  const { data } = result;
+  const overlays = useMemo(
+    () => (data ? buildChartOverlays([trade], data.candles, data.interval, formatCurrency) : null),
+    [trade, data]
+  );
 
   if (!user) return null;
   if (!symbol) return <ChartSection><InfoStrip>{NO_SYMBOL_HINT}</InfoStrip></ChartSection>;
-  if (loading) return <ChartSection><Shimmer height={height} /></ChartSection>;
-  if (error) return <ChartSection><InfoStrip tone="warning">{error}</InfoStrip></ChartSection>;
-  if (!data || !overlays) return null;
-  if (data.candles.length === 0) {
-    return <ChartSection><InfoStrip>{MARKET_CLOSED}</InfoStrip></ChartSection>;
-  }
 
+  const hasTimes = trade.entry_time || trade.exit_time;
   return (
     <ChartSection>
-      <PriceChart
-        candles={data.candles}
-        markers={overlays.markers}
-        priceLines={overlays.priceLines}
-        precision={pricePrecision(symbol)}
-        height={height}
+      <CandleChartBody
+        symbol={symbol}
+        requestedInterval={chartWindow.interval}
+        result={result}
+        overlays={overlays}
+        footer={!hasTimes && <InfoStrip sx={{ mt: 1 }}>{NO_TIMES_HINT}</InfoStrip>}
       />
-      <Typography variant="caption" sx={{ display: 'block', mt: 0.75, color: 'text.tertiary' }}>
-        {captionText(data, chartWindow)}
-      </Typography>
-      {!trade.entry_time && !trade.exit_time && (
-        <InfoStrip sx={{ mt: 1 }}>{NO_TIMES_HINT}</InfoStrip>
-      )}
     </ChartSection>
   );
 };

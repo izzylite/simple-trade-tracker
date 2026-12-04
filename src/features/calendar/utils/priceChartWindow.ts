@@ -98,6 +98,14 @@ export function tradeChartWindow(trade: TradeTiming, nowMs: number): ChartWindow
   return toChartWindow(tradeRange(trade), nowMs);
 }
 
+/**
+ * The clock floored to the minute. A window built from it only changes once a minute, so
+ * a chart that rebuilds its window on a re-render keeps the same candle cache key.
+ */
+export function currentMinuteMs(): number {
+  return Math.floor(Date.now() / MINUTE_MS) * MINUTE_MS;
+}
+
 /** A whole local day, with the end clamped to now. */
 export function dayChartWindow(day: Date, nowMs: number): ChartWindow {
   return toChartWindow(localDayRange(day), nowMs);
