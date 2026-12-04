@@ -106,7 +106,7 @@ export function msToApiDate(ms: number): string {
 
 /** Parse a Candle's datetime → UTC ms. Handles both daily-format
  *  ("YYYY-MM-DD") and intraday ("YYYY-MM-DD HH:mm:ss"). */
-function candleTimeMs(c: Candle): number {
+export function candleTimeMs(c: Candle): number {
   const iso = c.datetime.includes(" ")
     ? c.datetime.replace(" ", "T") + "Z"
     : c.datetime + "T00:00:00Z";

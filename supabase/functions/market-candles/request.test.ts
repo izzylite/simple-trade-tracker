@@ -1,0 +1,227 @@
+// Run from supabase/functions:
+//   DENO_NO_PACKAGE_JSON=1 deno test --no-check --no-lock --allow-env --allow-read \
+//     --allow-net=registry.npmjs.org market-candles/request.test.ts
+import { assert, assertEquals } from 'https://deno.land/std@0.224.0/assert/mod.ts';
+import { CHART_SYMBOLS, toProviderSymbol } from '../_shared/chartSymbols.ts';
+import {
+  type ChartInterval,
+  fallbackInterval,
+  parseCandleRequest,
+  toChartCandles,
+} from './request.ts';
+
+// Copy of the frontend catalog (src/features/events/services/instrumentCatalog.ts).
+// Every one of these must be chartable.
+const FX_PAIRS = [
+  'EURUSD', 'GBPUSD', 'USDJPY', 'AUDUSD', 'USDCAD', 'NZDUSD', 'USDCHF',
+  'EURJPY', 'EURGBP', 'EURAUD', 'EURCAD', 'EURCHF', 'EURNZD',
+  'GBPJPY', 'GBPAUD', 'GBPCAD', 'GBPCHF', 'GBPNZD',
+  'AUDJPY', 'CADJPY', 'CHFJPY', 'NZDJPY',
+  'AUDCAD', 'AUDCHF', 'AUDNZD', 'CADCHF', 'NZDCAD', 'NZDCHF',
+];
+const NON_FX = {
+  XAUUSD: 'XAUUSD=X',
+  XAGUSD: 'XAGUSD=X',
+  BTCUSD: 'BTC-USD',
+  ETHUSD: 'ETH-USD',
+  US30: '^DJI',
+  NAS100: '^NDX',
+  SPX500: '^GSPC',
+  US2000: '^RUT',
+  GER40: '^GDAXI',
+  EU50: '^STOXX50E',
+  UK100: '^FTSE',
+  JP225: '^N225',
+  AUS200: '^AXJO',
+};
+const CATALOG = [...FX_PAIRS, ...Object.keys(NON_FX)];
+
+const MIN = 60_000;
+const HOUR = 60 * MIN;
+const DAY = 24 * HOUR;
+const FROM = Date.UTC(2026, 10, 18, 8, 0, 0);
+
+const body = (over: Record<string, unknown> = {}, spanMs = DAY) => ({
+  symbol: 'EURUSD',
+  interval: '5min',
+  from: new Date(FROM).toISOString(),
+  to: new Date(FROM + spanMs).toISOString(),
+  ...over,
+});
+
+// ------------------------------------------------------------ chartSymbols
+
+Deno.test('toProviderSymbol: spot metals, NDX and FX map as specified', () => {
+  assertEquals(toProviderSymbol('XAUUSD'), 'XAUUSD=X');
+  assertEquals(toProviderSymbol('NAS100'), '^NDX');
+  assertEquals(toProviderSymbol('GBPNZD'), 'GBPNZD=X');
+  assertEquals(toProviderSymbol('FOO'), null);
+});
+
+Deno.test('every frontend catalog symbol maps, with the exact provider symbol', () => {
+  assertEquals(CATALOG.length, 41);
+  for (const pair of FX_PAIRS) assertEquals(toProviderSymbol(pair), `${pair}=X`, pair);
+  for (const [sym, expected] of Object.entries(NON_FX)) {
+    assertEquals(toProviderSymbol(sym), expected, sym);
+  }
+});
+
+Deno.test('CHART_SYMBOLS has exactly the catalog keys (no extras)', () => {
+  assertEquals(Object.keys(CHART_SYMBOLS).sort(), [...CATALOG].sort());
+});
+
+Deno.test('toProviderSymbol: inherited Object keys are not symbols', () => {
+  for (const key of ['constructor', 'toString', '__proto__', 'hasOwnProperty', 'eurusd', '']) {
+    assertEquals(toProviderSymbol(key), null, key);
+  }
+});
+
+// ------------------------------------------------------------ parseCandleRequest
+
+Deno.test('parseCandleRequest: accepts a 1-day 5-min window, resolves provider symbol', () => {
+  const r = parseCandleRequest(body());
+  assert(r.ok);
+  assertEquals(r.value, {
+    symbol: 'EURUSD',
+    providerSymbol: 'EURUSD=X',
+    interval: '5min',
+    fromMs: FROM,
+    toMs: FROM + DAY,
+  });
+});
+
+Deno.test('parseCandleRequest: accepts every allowed interval', () => {
+  const all: ChartInterval[] = ['1min', '5min', '15min', '30min', '1h', '1day'];
+  for (const interval of all) {
+    const r = parseCandleRequest(body({ interval }, 6 * HOUR));
+    assert(r.ok, interval);
+    assertEquals(r.value.interval, interval);
+  }
+});
+
+Deno.test('parseCandleRequest: rejects non-object bodies', () => {
+  for (const b of [null, undefined, 'x', 42, [], [body()]]) {
+    assertEquals(parseCandleRequest(b).ok, false, JSON.stringify(b));
+  }
+});
+
+Deno.test('parseCandleRequest: rejects unknown or non-string symbols', () => {
+  for (const symbol of ['FOO', 'eurusd', '', 'constructor', 123, null, undefined]) {
+    const r = parseCandleRequest(body({ symbol }));
+    assertEquals(r.ok, false, String(symbol));
+  }
+});
+
+Deno.test('parseCandleRequest: rejects intervals outside the allowed set', () => {
+  for (const interval of ['4h', '2h', '1week', '1m', '', 5, null, undefined]) {
+    assertEquals(parseCandleRequest(body({ interval })).ok, false, String(interval));
+  }
+});
+
+Deno.test('parseCandleRequest: rejects to <= from', () => {
+  const same = new Date(FROM).toISOString();
+  assertEquals(parseCandleRequest(body({ from: same, to: same })).ok, false);
+  const earlier = new Date(FROM - HOUR).toISOString();
+  assertEquals(parseCandleRequest(body({ to: earlier })).ok, false);
+});
+
+Deno.test('parseCandleRequest: rejects malformed or zone-less timestamps', () => {
+  const bad = ['', 'yesterday', '2026-11-18', '2026-11-18T08:00:00', 'not a date', 12345, null];
+  for (const from of bad) {
+    assertEquals(parseCandleRequest(body({ from })).ok, false, String(from));
+  }
+  assertEquals(parseCandleRequest(body({ to: '2026-13-45T00:00:00Z' })).ok, false);
+});
+
+Deno.test('parseCandleRequest: accepts offset timestamps and normalizes to UTC ms', () => {
+  const r = parseCandleRequest(body({
+    from: '2026-11-18T09:00:00+01:00',
+    to: '2026-11-18T10:00:00+01:00',
+    interval: '1min',
+  }));
+  assert(r.ok);
+  assertEquals(r.value.fromMs, Date.UTC(2026, 10, 18, 8, 0, 0));
+  assertEquals(r.value.toMs, Date.UTC(2026, 10, 18, 9, 0, 0));
+});
+
+Deno.test('parseCandleRequest: window cap is 31 days inclusive', () => {
+  const ok = parseCandleRequest(body({ interval: '1day' }, 31 * DAY));
+  assert(ok.ok);
+  const over = parseCandleRequest(body({ interval: '1day' }, 31 * DAY + 1));
+  assertEquals(over.ok, false);
+  // 32 days at 1day is only 32 bars, so the window rule (not the bar rule) rejects it.
+  assertEquals(parseCandleRequest(body({ interval: '1day' }, 32 * DAY)).ok, false);
+});
+
+Deno.test('parseCandleRequest: 5-min over 8 days is > 2000 bars and rejected', () => {
+  const r = parseCandleRequest(body({ interval: '5min' }, 8 * DAY));
+  assertEquals(r.ok, false);
+});
+
+Deno.test('parseCandleRequest: bar cap is 2000 estimated bars, inclusive', () => {
+  const at = parseCandleRequest(body({ interval: '5min' }, 2000 * 5 * MIN));
+  assert(at.ok);
+  const over = parseCandleRequest(body({ interval: '5min' }, 2000 * 5 * MIN + 1));
+  assertEquals(over.ok, false);
+  assertEquals(parseCandleRequest(body({ interval: '1min' }, 2 * DAY)).ok, false);
+  assert(parseCandleRequest(body({ interval: '1h' }, 31 * DAY)).ok);
+});
+
+Deno.test('parseCandleRequest: error messages never echo input', () => {
+  const r = parseCandleRequest(body({ symbol: '<script>alert(1)</script>' }));
+  assert(!r.ok);
+  assert(!r.error.includes('<script>'));
+});
+
+// ------------------------------------------------------------ fallbackInterval
+
+Deno.test('fallbackInterval: sub-hour intervals fall back to 1h, others have none', () => {
+  for (const i of ['1min', '5min', '15min', '30min'] as const) {
+    assertEquals(fallbackInterval(i), '1h', i);
+  }
+  assertEquals(fallbackInterval('1h'), null);
+  assertEquals(fallbackInterval('1day'), null);
+});
+
+// ------------------------------------------------------------ toChartCandles
+
+const candle = (datetime: string, close = 1.1) => ({
+  datetime, open: 1, high: 2, low: 0.5, close, volume: 99,
+});
+
+Deno.test('toChartCandles: parses the provider datetime as UTC unix seconds', () => {
+  assertEquals(toChartCandles([candle('2026-12-01 08:40:00')]), [
+    { time: 1796114400, open: 1, high: 2, low: 0.5, close: 1.1 },
+  ]);
+});
+
+Deno.test('toChartCandles: daily candles land on UTC midnight', () => {
+  const [c] = toChartCandles([candle('2026-12-01')]);
+  assertEquals(c.time, Date.UTC(2026, 11, 1) / 1000);
+});
+
+Deno.test('toChartCandles: sorts ascending and drops duplicate times (first wins)', () => {
+  const out = toChartCandles([
+    candle('2026-12-01 08:50:00', 3),
+    candle('2026-12-01 08:40:00', 1),
+    candle('2026-12-01 08:45:00', 2),
+    candle('2026-12-01 08:40:00', 9),
+  ]);
+  assertEquals(out.map((c) => c.time), [1796114400, 1796114700, 1796115000]);
+  assertEquals(out.map((c) => c.close), [1, 2, 3]);
+});
+
+Deno.test('toChartCandles: drops unparseable datetimes, strips extra fields, handles []', () => {
+  assertEquals(toChartCandles([]), []);
+  const out = toChartCandles([candle('garbage'), candle('2026-12-01 08:40:00')]);
+  assertEquals(out.length, 1);
+  assertEquals(Object.keys(out[0]).sort(), ['close', 'high', 'low', 'open', 'time']);
+});
+
+Deno.test('toChartCandles: drops bars with non-finite prices', () => {
+  const out = toChartCandles([
+    candle('2026-12-01 08:40:00', NaN),
+    candle('2026-12-01 08:45:00', 2),
+  ]);
+  assertEquals(out.map((c) => c.time), [1796114700]);
+});
