@@ -3,7 +3,7 @@
  * component turns into lightweight-charts primitives.
  */
 import type { Trade, TradeDirection } from 'features/calendar/types/dualWrite';
-import { INTERVAL_SECONDS, snapToBar, type ChartInterval } from './priceChartWindow';
+import { INTERVAL_SECONDS, type ChartInterval } from './priceChartWindow';
 
 export interface PriceLineSpec {
   price: number;
@@ -12,7 +12,10 @@ export interface PriceLineSpec {
 }
 
 export interface TradeMarkerSpec {
-  /** Unix seconds of the bar the marker sits on. */
+  /**
+   * Unix seconds. From `buildTradeOverlays` this is the raw trade time;
+   * `alignMarkersToCandles` moves it onto the candle that contains it.
+   */
   time: number;
   kind: 'entry' | 'exit';
   direction: TradeDirection | null;
@@ -66,19 +69,17 @@ function exitText(trade: Trade, formatAmount: (n: number) => string): string {
   return sign > 0 ? `${UP} +${magnitude}` : `${DOWN} ${MINUS}${magnitude}`;
 }
 
-function buildMarkers(
-  trade: Trade,
-  interval: ChartInterval,
-  formatAmount: (n: number) => string
-): TradeMarkerSpec[] {
+const toUnixSeconds = (date: Date) => Math.floor(date.getTime() / 1000);
+
+function buildMarkers(trade: Trade, formatAmount: (n: number) => string): TradeMarkerSpec[] {
   const common = { direction: trade.direction ?? null, outcome: trade.trade_type };
   const markers: TradeMarkerSpec[] = [];
   if (trade.entry_time) {
-    const time = snapToBar(trade.entry_time.getTime(), interval);
+    const time = toUnixSeconds(trade.entry_time);
     markers.push({ ...common, kind: 'entry', time, text: 'Entry' });
   }
   if (trade.exit_time) {
-    const time = snapToBar(trade.exit_time.getTime(), interval);
+    const time = toUnixSeconds(trade.exit_time);
     markers.push({ ...common, kind: 'exit', time, text: exitText(trade, formatAmount) });
   }
   return markers;
@@ -90,15 +91,16 @@ function buildMarkers(
  * `formatAmount(Math.abs(amount))`. `formatAmount` returns the whole money string,
  * currency symbol included (e.g. `formatCurrency` from utils/formatters).
  *
- * Pass the interval the candles actually came back at: the server can fall back to 1h.
+ * Marker times are the raw trade times, not snapped to any interval grid: bars are not
+ * always on that grid (index 1h bars start at :30), so only `alignMarkersToCandles`,
+ * which sees the real candles, positions them.
  */
 export function buildTradeOverlays(
   trade: Trade,
-  interval: ChartInterval,
   formatAmount: (n: number) => string
 ): TradeOverlays {
   return {
-    markers: buildMarkers(trade, interval, formatAmount),
+    markers: buildMarkers(trade, formatAmount),
     priceLines: buildPriceLines(trade),
   };
 }

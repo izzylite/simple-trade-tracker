@@ -144,6 +144,22 @@ describe('TradePriceChart', () => {
     expect(precision).toBe(5);
   });
 
+  it('puts a first-hour index entry on the :30 bar after a 1h fallback', () => {
+    const utc = (h: number, m: number) => Date.UTC(2026, 11, 1, h, m) / 1000;
+    const indexBars = [14, 15, 16].map((h) => candleAt(utc(h, 30)));
+    result({ candles: indexBars, interval: '1h', source: 'yahoo' });
+    const trade = timedTrade({
+      tags: ['Asset:NAS100'],
+      entry_time: new Date('2026-12-01T14:45:00Z'),
+      exit_time: new Date('2026-12-01T15:40:00Z'),
+    });
+    render(<TradePriceChart trade={trade} />);
+    expect(chartProps().markers.map((m) => [m.kind, m.time])).toEqual([
+      ['entry', utc(14, 30)],
+      ['exit', utc(15, 30)],
+    ]);
+  });
+
   it('keeps the same window across re-renders, so the fetch is not repeated', () => {
     result({ candles: HOUR_BARS });
     const trade = timedTrade();

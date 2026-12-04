@@ -283,7 +283,7 @@ const formatUsd = (n: number) => `$${n.toFixed(2)}`;
 
 describe('buildTradeOverlays: price lines', () => {
   it('returns no lines when the trade has no prices', () => {
-    expect(buildTradeOverlays(makeTrade(), '5min', formatUsd).priceLines).toEqual([]);
+    expect(buildTradeOverlays(makeTrade(), formatUsd).priceLines).toEqual([]);
   });
 
   it('returns one titled line per price that exists, in a stable order', () => {
@@ -293,7 +293,7 @@ describe('buildTradeOverlays: price lines', () => {
       stop_loss: 1.09,
       take_profit: 1.15,
     });
-    expect(buildTradeOverlays(trade, '5min', formatUsd).priceLines).toEqual([
+    expect(buildTradeOverlays(trade, formatUsd).priceLines).toEqual([
       { price: 1.1, kind: 'entry', title: 'Entry' },
       { price: 1.12, kind: 'exit', title: 'Exit' },
       { price: 1.09, kind: 'sl', title: 'SL' },
@@ -303,30 +303,41 @@ describe('buildTradeOverlays: price lines', () => {
 
   it('skips only the missing prices', () => {
     const trade = makeTrade({ entry_price: 1.1, take_profit: 1.15 });
-    const kinds = buildTradeOverlays(trade, '5min', formatUsd).priceLines.map((l) => l.kind);
+    const kinds = buildTradeOverlays(trade, formatUsd).priceLines.map((l) => l.kind);
     expect(kinds).toEqual(['entry', 'tp']);
   });
 
   it('treats a zero price as unset, like the rest of the app', () => {
     const trade = makeTrade({ entry_price: 0, stop_loss: 0 });
-    expect(buildTradeOverlays(trade, '5min', formatUsd).priceLines).toEqual([]);
+    expect(buildTradeOverlays(trade, formatUsd).priceLines).toEqual([]);
   });
 });
 
 describe('buildTradeOverlays: markers', () => {
   it('returns no markers when the trade has no times', () => {
-    expect(buildTradeOverlays(makeTrade(), '5min', formatUsd).markers).toEqual([]);
+    expect(buildTradeOverlays(makeTrade(), formatUsd).markers).toEqual([]);
   });
 
   it('adds only an entry marker when there is no exit time', () => {
     const trade = makeTrade({ entry_time: at('2026-12-01T08:42:00Z') });
-    const { markers } = buildTradeOverlays(trade, '5min', formatUsd);
+    const { markers } = buildTradeOverlays(trade, formatUsd);
     expect(markers.map((m) => m.kind)).toEqual(['entry']);
   });
 
-  it('snaps a UTC+1 09:42 entry onto the 08:40 UTC 5-minute bar', () => {
+  it('carries the raw entry time in unix seconds, not snapped to any bar', () => {
     const trade = makeTrade({ entry_time: new Date('2026-12-01T09:42:00+01:00') });
-    const [entry] = buildTradeOverlays(trade, '5min', formatUsd).markers;
+    const [entry] = buildTradeOverlays(trade, formatUsd).markers;
+    expect(entry.time).toBe(Date.UTC(2026, 11, 1, 8, 42) / 1000);
+  });
+
+  it('lands a UTC+1 09:42 entry on the 08:40 UTC candle of 5-minute data', () => {
+    const trade = makeTrade({ entry_time: new Date('2026-12-01T09:42:00+01:00') });
+    const fiveMin = [30, 35, 40, 45].map((m) => ({ time: Date.UTC(2026, 11, 1, 8, m) / 1000 }));
+    const [entry] = alignMarkersToCandles(
+      buildTradeOverlays(trade, formatUsd).markers,
+      fiveMin,
+      '5min'
+    );
     expect(entry.time).toBe(1796114400);
   });
 
@@ -338,25 +349,25 @@ describe('buildTradeOverlays: markers', () => {
       entry_time: at('2026-12-01T08:42:00Z'),
       exit_time: at('2026-12-01T09:17:00Z'),
     });
-    const { markers } = buildTradeOverlays(trade, '15min', formatUsd);
+    const { markers } = buildTradeOverlays(trade, formatUsd);
     expect(markers).toEqual([
-      { kind: 'entry', time: Date.UTC(2026, 11, 1, 8, 30) / 1000, direction: 'bullish',
+      { kind: 'entry', time: Date.UTC(2026, 11, 1, 8, 42) / 1000, direction: 'bullish',
         outcome: 'win', text: 'Entry' },
-      { kind: 'exit', time: Date.UTC(2026, 11, 1, 9, 15) / 1000, direction: 'bullish',
+      { kind: 'exit', time: Date.UTC(2026, 11, 1, 9, 17) / 1000, direction: 'bullish',
         outcome: 'win', text: '↑ +$50.00' },
     ]);
   });
 
   it('uses a null direction when the trade has none', () => {
     const trade = makeTrade({ entry_time: at('2026-12-01T08:42:00Z') });
-    expect(buildTradeOverlays(trade, '5min', formatUsd).markers[0].direction).toBeNull();
+    expect(buildTradeOverlays(trade, formatUsd).markers[0].direction).toBeNull();
   });
 });
 
 describe('buildTradeOverlays: exit marker text', () => {
   const exitText = (overrides: Parameters<typeof makeTrade>[0], format = formatUsd) => {
     const trade = makeTrade({ exit_time: at('2026-12-01T09:17:00Z'), ...overrides });
-    return buildTradeOverlays(trade, '5min', format).markers[0].text;
+    return buildTradeOverlays(trade, format).markers[0].text;
   };
 
   it('shows an up arrow and plus sign for a win', () => {
@@ -430,6 +441,21 @@ describe('alignMarkersToCandles', () => {
   it('returns markers sorted by time', () => {
     const out = alignMarkersToCandles([marker(2 * H, 'exit'), marker(H)], candles, '1h');
     expect(out.map((m) => m.kind)).toEqual(['entry', 'exit']);
+  });
+
+  it('puts a first-hour entry on the :30 index bar it falls in', () => {
+    const utc = (h: number, m: number) => Date.UTC(2026, 11, 1, h, m) / 1000;
+    const indexBars = [14, 15, 16].map((h) => ({ time: utc(h, 30) }));
+    const out = alignMarkersToCandles([marker(utc(14, 45))], indexBars, '1h');
+    expect(out.map((m) => m.time)).toEqual([utc(14, 30)]);
+  });
+
+  it('puts a 10:45 entry on the 10:30 bar, and on the 10:00 bar of on-the-hour data', () => {
+    const utc = (h: number, m: number) => Date.UTC(2026, 11, 1, h, m) / 1000;
+    const at30 = [9, 10, 11].map((h) => ({ time: utc(h, 30) }));
+    const onHour = [9, 10, 11].map((h) => ({ time: utc(h, 0) }));
+    expect(alignMarkersToCandles([marker(utc(10, 45))], at30, '1h')[0].time).toBe(utc(10, 30));
+    expect(alignMarkersToCandles([marker(utc(10, 45))], onHour, '1h')[0].time).toBe(utc(10, 0));
   });
 
   it('returns nothing when there are no candles', () => {

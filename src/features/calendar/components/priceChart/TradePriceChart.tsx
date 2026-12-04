@@ -63,9 +63,9 @@ function useTradeChartWindow(trade: Trade): ChartWindow {
   }, [entryMs, exitMs, dayMs, session]);
 }
 
-/** Overlays at the interval the server actually used, with markers on real candles. */
+/** Overlays with each marker on the candle that contains its raw time. */
 function chartOverlays(trade: Trade, data: CandleResponse): TradeOverlays {
-  const { markers, priceLines } = buildTradeOverlays(trade, data.interval, formatCurrency);
+  const { markers, priceLines } = buildTradeOverlays(trade, formatCurrency);
   return { priceLines, markers: alignMarkersToCandles(markers, data.candles, data.interval) };
 }
 
