@@ -4,6 +4,7 @@ import { DateTimePicker } from '@mui/x-date-pickers/DateTimePicker';
 import { startOfDay } from 'date-fns';
 import { useDialogTokens } from 'styles/dialogTokens';
 import { Z_INDEX } from 'styles/zIndex';
+import { isExitBeforeEntry } from '../../utils/tradeTimes';
 import { validateTradeTimes } from './tradeFormHelpers';
 
 interface TradeTimeFieldsProps {
@@ -60,7 +61,11 @@ const TradeTimeFields: React.FC<TradeTimeFieldsProps> = ({
   onExitTimeChange,
 }) => {
   const theme = useTheme();
-  const error = validateTradeTimes(entryTime, exitTime);
+  const message = validateTradeTimes(entryTime, exitTime);
+  // Only the cross-field ordering error is forced onto both pickers. Leave `error` undefined
+  // otherwise: a defined value would suppress each picker's own invalid-date indicator, so a
+  // partially typed time would not be flagged on the field that is incomplete.
+  const orderError = isExitBeforeEntry(entryTime, exitTime) || undefined;
   // Midnight keeps the fields the user did not touch (minutes, seconds) at zero.
   const dayStart = useMemo(() => startOfDay(referenceDate), [referenceDate]);
 
@@ -78,23 +83,23 @@ const TradeTimeFields: React.FC<TradeTimeFieldsProps> = ({
           label="Entry time"
           value={entryTime}
           referenceDate={dayStart}
-          error={!!error}
+          error={orderError}
           onChange={onEntryTimeChange}
         />
         <TimeField
           label="Exit time"
           value={exitTime}
           referenceDate={dayStart}
-          error={!!error}
+          error={orderError}
           onChange={onExitTimeChange}
         />
       </Box>
-      {error && (
+      {message && (
         <Typography
           role="alert"
           sx={{ mt: 0.75, fontSize: '0.74rem', lineHeight: 1.4, color: theme.palette.error.main }}
         >
-          {error}
+          {message}
         </Typography>
       )}
     </Box>

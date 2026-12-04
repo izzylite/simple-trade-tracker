@@ -78,6 +78,16 @@ export const createEditTradeData = (trade: Trade): NewTradeForm => ({
     : [],
 });
 
-/** Error for a swapped pair, or null when the times are consistent (or either is unset). */
-export const validateTradeTimes = (entry: Date | null, exit: Date | null): string | null =>
-  isExitBeforeEntry(entry, exit) ? EXIT_BEFORE_ENTRY_MESSAGE : null;
+export const INCOMPLETE_TIME_MESSAGE = 'Enter a complete time or clear it';
+
+/** A picker reports a partially typed value (e.g. hh:mm with no date) as an Invalid Date. */
+const isIncompleteTime = (time: Date | null): boolean => !!time && isNaN(time.getTime());
+
+/**
+ * Error for a partially typed time or a swapped pair, or null when the times are consistent
+ * (or either is unset). An incomplete time would otherwise be saved as null, silently.
+ */
+export const validateTradeTimes = (entry: Date | null, exit: Date | null): string | null => {
+  if (isIncompleteTime(entry) || isIncompleteTime(exit)) return INCOMPLETE_TIME_MESSAGE;
+  return isExitBeforeEntry(entry, exit) ? EXIT_BEFORE_ENTRY_MESSAGE : null;
+};

@@ -49,6 +49,14 @@ describe('validateTradeTimes', () => {
     expect(validateTradeTimes(ENTRY, swingExit)).toBeNull();
   });
 
+  it('rejects a partially typed (Invalid Date) time rather than saving it as null', () => {
+    const incomplete = 'Enter a complete time or clear it';
+    expect(validateTradeTimes(new Date(NaN), null)).toBe(incomplete);
+    expect(validateTradeTimes(null, new Date(NaN))).toBe(incomplete);
+    expect(validateTradeTimes(ENTRY, new Date(NaN))).toBe(incomplete);
+    expect(validateTradeTimes(new Date(NaN), EXIT)).toBe(incomplete);
+  });
+
   it('accepts a missing side', () => {
     expect(validateTradeTimes(null, ENTRY)).toBeNull();
     expect(validateTradeTimes(ENTRY, null)).toBeNull();
