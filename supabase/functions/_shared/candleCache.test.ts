@@ -9,6 +9,7 @@
 import {
   assert,
   assertEquals,
+  assertRejects,
 } from "https://deno.land/std@0.224.0/assert/mod.ts";
 import { getMarketHistory, msToApiDate } from "./candleCache.ts";
 
@@ -299,6 +300,149 @@ Deno.test("(d) without todayTtlSeconds: today is never read or written", async (
     assertEquals(twelve.calls.length, 1);
     assertEquals(res?.candles.map((c) => c.close), [8]);
     assertEquals(db.datesRead().includes(tDay), false);
+    assertEquals(db.upserts.length, 0);
+  } finally {
+    twelve.restore();
+  }
+});
+
+// ---------------------------------------------------------------------------
+// beforeProviderFetch: a caller veto that fires only when a provider call is
+// about to happen, never on a cache hit.
+// ---------------------------------------------------------------------------
+
+/** getMarketHistory with a hook that records its call count into `events`. */
+function hooked(db: FakeSupabase, req: ReturnType<typeof request>, events: string[]) {
+  return getMarketHistory(
+    // deno-lint-ignore no-explicit-any
+    db as any,
+    { ...req, beforeProviderFetch: () => (events.push("hook"), Promise.resolve()) },
+  );
+}
+
+Deno.test("hook: not called on a full cache hit", async () => {
+  const yMs = todayMs() - MS_PER_DAY;
+  const yDay = isoDay(yMs);
+  const db = new FakeSupabase([
+    row(yDay, {
+      candles: [bar(`${yDay} 10:00:00`, 7)],
+      is_partial: false,
+      fetched_at: new Date().toISOString(),
+    }),
+  ]);
+  const twelve = stubTwelve([]);
+  const events: string[] = [];
+  try {
+    const res = await hooked(db, request(yMs, yMs + MS_PER_DAY - 1000), events);
+    assertEquals(res?.candles.map((c) => c.close), [7]);
+    assertEquals(events, []);
+    assertEquals(twelve.calls.length, 0);
+  } finally {
+    twelve.restore();
+  }
+});
+
+Deno.test("hook: called once on a miss, BEFORE the provider call", async () => {
+  const yMs = todayMs() - MS_PER_DAY;
+  const yDay = isoDay(yMs);
+  const db = new FakeSupabase([]);
+  const twelve = stubTwelve([bar(`${yDay} 10:00:00`, 2)]);
+  const events: string[] = [];
+  const real = globalThis.fetch;
+  globalThis.fetch = ((input: string | URL | Request) => {
+    events.push("fetch");
+    return real(input);
+  }) as typeof fetch;
+  try {
+    const res = await hooked(db, request(yMs, yMs + MS_PER_DAY - 1000), events);
+    assertEquals(res?.candles.map((c) => c.close), [2]);
+    assertEquals(events, ["hook", "fetch"]);
+  } finally {
+    twelve.restore();
+  }
+});
+
+Deno.test("hook: fresh today row (TTL) skips it; stale today fires it once", async () => {
+  const tMs = todayMs();
+  const tDay = isoDay(tMs);
+  for (const [ageMs, expected] of [[30_000, 0], [90_000, 1]]) {
+    const db = new FakeSupabase([
+      row(tDay, {
+        candles: [bar(`${tDay} 00:00:00`, 5)],
+        is_partial: true,
+        fetched_at: new Date(Date.now() - ageMs).toISOString(),
+      }),
+    ]);
+    const twelve = stubTwelve([bar(`${tDay} 00:00:00`, 6)]);
+    const events: string[] = [];
+    try {
+      await hooked(db, request(tMs, Date.now(), 60), events);
+      assertEquals(events.length, expected, `age ${ageMs}`);
+      assertEquals(twelve.calls.length, expected, `age ${ageMs}`);
+    } finally {
+      twelve.restore();
+    }
+  }
+});
+
+Deno.test("hook: past miss + stale today is ONE widened fetch, so ONE hook call", async () => {
+  const tMs = todayMs();
+  const yDay = isoDay(tMs - MS_PER_DAY);
+  const db = new FakeSupabase([]);
+  const twelve = stubTwelve([bar(`${yDay} 12:00:00`, 1)]);
+  const events: string[] = [];
+  try {
+    await hooked(db, request(tMs - MS_PER_DAY, Date.now(), 60), events);
+    assertEquals(events, ["hook"]);
+    assertEquals(twelve.calls.length, 1);
+  } finally {
+    twelve.restore();
+  }
+});
+
+Deno.test("hook: also guards the uncached (outputsize) path", async () => {
+  const db = new FakeSupabase([]);
+  const twelve = stubTwelve([bar("2026-01-01 00:00:00", 1)]);
+  const events: string[] = [];
+  try {
+    await getMarketHistory(
+      // deno-lint-ignore no-explicit-any
+      db as any,
+      {
+        symbol: SYMBOL,
+        interval: INTERVAL,
+        outputsize: 5,
+        period1: 0,
+        period2: 1,
+        beforeProviderFetch: () => (events.push("hook"), Promise.resolve()),
+      },
+    );
+    assertEquals(events, ["hook"]);
+  } finally {
+    twelve.restore();
+  }
+});
+
+Deno.test("hook: a rejection propagates (not swallowed, not null); no provider call", async () => {
+  const yMs = todayMs() - MS_PER_DAY;
+  const db = new FakeSupabase([]);
+  const twelve = stubTwelve([bar(`${isoDay(yMs)} 10:00:00`, 2)]);
+  class Veto extends Error {}
+  try {
+    await assertRejects(
+      () =>
+        getMarketHistory(
+          // deno-lint-ignore no-explicit-any
+          db as any,
+          {
+            ...request(yMs, yMs + MS_PER_DAY - 1000),
+            beforeProviderFetch: () => Promise.reject(new Veto("over budget")),
+          },
+        ),
+      Veto,
+      "over budget",
+    );
+    assertEquals(twelve.calls.length, 0);
     assertEquals(db.upserts.length, 0);
   } finally {
     twelve.restore();

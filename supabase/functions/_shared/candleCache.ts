@@ -26,15 +26,21 @@
  */
 
 import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
-import { log } from "./supabase.ts";
 import {
   type Candle,
   type CandleInterval,
   fetchTimeSeries,
 } from "./twelvedata.ts";
 import { fetchYahooTimeSeries } from "./prices.ts";
+import {
+  bumpAccessedAt,
+  type CandleSource,
+  readCacheRows,
+  readFreshTodayRow,
+  writeCacheRows,
+} from "./candleCacheStore.ts";
 
-export type CandleSource = "twelvedata" | "yahoo";
+export type { CandleSource };
 
 export interface CandleHistoryRequest {
   /** Yahoo-format symbol (the wrapper translates internally). */
@@ -55,6 +61,12 @@ export interface CandleHistoryRequest {
    *  served while younger than this many seconds. Undefined/0 = today is
    *  never read from or written to the cache. */
   todayTtlSeconds?: number;
+  /** Runs right before a provider fetch this request actually needs (cache
+   *  miss, stale today, or an uncached path) — never on a full cache hit.
+   *  A rejection propagates out of getMarketHistory (it is NOT swallowed or
+   *  turned into null), so a caller can veto provider spend, e.g. a budget
+   *  limit. Unset = behaviour unchanged. */
+  beforeProviderFetch?: () => Promise<void>;
 }
 
 export interface CandleHistoryResult {
@@ -131,10 +143,14 @@ function candleUtcDate(c: Candle): string {
  * from them, so an internally-expanded fetch doesn't have to thread new
  * period values through. For outputsize mode we use whatever the caller
  * passed in.
+ *
+ * Every provider call in this file goes through here, so this is where the
+ * caller's `beforeProviderFetch` veto runs (before any network I/O).
  */
 async function fetchFromProviders(
   req: CandleHistoryRequest,
 ): Promise<CandleHistoryResult | null> {
+  if (req.beforeProviderFetch) await req.beforeProviderFetch();
   const twelve = await fetchTimeSeries(req.symbol, {
     interval: req.interval,
     outputsize: req.outputsize,
@@ -169,117 +185,6 @@ async function fetchFromProviders(
   });
   if (yahoo === null) return null;
   return { candles: yahoo, source: "yahoo" };
-}
-
-// ============================================================
-// Cache I/O
-// ============================================================
-
-interface CachedDayRow {
-  cache_date: string;
-  candles: Candle[];
-  source: CandleSource;
-}
-
-async function readCacheRows(
-  supabase: SupabaseClient,
-  req: CandleHistoryRequest,
-  days: string[],
-): Promise<CachedDayRow[]> {
-  const { data, error } = await supabase
-    .from("candle_cache")
-    .select("cache_date, candles, source")
-    .eq("symbol", req.symbol.toUpperCase())
-    .eq("interval", req.interval)
-    .eq("timezone", req.timezone ?? "")
-    .in("cache_date", days)
-    // A partial row is today's still-forming snapshot from an earlier
-    // request; once that day is in the past it must be refetched whole.
-    .eq("is_partial", false);
-  if (error) {
-    log("Candle cache read error", "warn", error);
-    return [];
-  }
-  return (data ?? []).map((r) => ({
-    // Postgres DATE normally comes back as "YYYY-MM-DD", but driver
-    // versions occasionally include a time/zone suffix. Slicing to 10
-    // chars matches the format we generate locally via toIsoDate, so
-    // Map keys line up regardless of driver quirks.
-    cache_date: (r.cache_date as string).slice(0, 10),
-    candles: r.candles as Candle[],
-    source: r.source as CandleSource,
-  }));
-}
-
-/** Today's shared partial row, if it is younger than `ttlSeconds`. */
-async function readFreshTodayRow(
-  supabase: SupabaseClient,
-  req: CandleHistoryRequest,
-  today: string,
-  ttlSeconds: number,
-): Promise<CachedDayRow | null> {
-  const { data, error } = await supabase
-    .from("candle_cache")
-    .select("cache_date, candles, source, fetched_at")
-    .eq("symbol", req.symbol.toUpperCase())
-    .eq("interval", req.interval)
-    .eq("timezone", req.timezone ?? "")
-    .eq("cache_date", today)
-    .maybeSingle();
-  if (error) {
-    log("Candle cache today read error", "warn", error);
-    return null;
-  }
-  if (!data) return null;
-  const ageMs = Date.now() - Date.parse(data.fetched_at as string);
-  if (!(ageMs <= ttlSeconds * 1000)) return null; // stale, or unparseable
-  return {
-    cache_date: today,
-    candles: data.candles as Candle[],
-    source: data.source as CandleSource,
-  };
-}
-
-async function writeCacheRows(
-  supabase: SupabaseClient,
-  rows: Array<{
-    symbol: string;
-    interval: string;
-    timezone: string;
-    cache_date: string;
-    candles: Candle[];
-    source: CandleSource;
-    fetched_at: string;
-    accessed_at: string;
-    /** Always sent: an upsert over an old partial row must clear it. */
-    is_partial: boolean;
-  }>,
-): Promise<void> {
-  if (rows.length === 0) return;
-  // Default conflict target = the PK (symbol, interval, timezone,
-  // cache_date); concurrent writers of the same day just last-write-win.
-  const { error } = await supabase.from("candle_cache").upsert(rows);
-  if (error) log("Candle cache write error", "warn", error);
-}
-
-/** Fire-and-forget LRU bump. Stale accessed_at only shortens this
- *  row's lifetime by at most one cron tick — never a correctness risk. */
-function bumpAccessedAt(
-  supabase: SupabaseClient,
-  req: CandleHistoryRequest,
-  days: string[],
-): void {
-  if (days.length === 0) return;
-  supabase
-    .from("candle_cache")
-    .update({ accessed_at: new Date().toISOString() })
-    .eq("symbol", req.symbol.toUpperCase())
-    .eq("interval", req.interval)
-    .eq("timezone", req.timezone ?? "")
-    .in("cache_date", days)
-    .then(({ error }) => {
-      if (error) log("Candle cache accessed_at bump failed", "warn", error);
-    });
 }
 
 // ============================================================

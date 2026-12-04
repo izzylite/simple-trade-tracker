@@ -17,6 +17,9 @@
  *    a valid answer, never a reason to fall back to another interval.
  *  - Market data is public, so nothing here is user-scoped; the JWT gate and the
  *    per-user rate limit exist to stop the endpoint being a free data proxy.
+ *  - Two durable buckets: per-user counts EVERY valid request; the global bucket
+ *    guards provider spend only (see providerBudget.ts), so cache hits are free
+ *    and one noisy group of accounts can't 429 everyone's cached charts.
  */
 import {
   corsHeaders,
@@ -30,6 +33,11 @@ import {
 import { checkRateLimit, rateLimitedResponse, type RateLimitPolicy } from '../_shared/rateLimit.ts';
 import { getMarketHistory, msToApiDate } from '../_shared/candleCache.ts';
 import {
+  GLOBAL_RATE_LIMIT,
+  ProviderBudgetExceededError,
+  providerBudgetGate,
+} from './providerBudget.ts';
+import {
   type CandleRequest,
   type ChartInterval,
   fallbackInterval,
@@ -41,16 +49,6 @@ export const USER_RATE_LIMIT: RateLimitPolicy = {
   bucket: 'market-candles:user',
   windowSeconds: 60,
   max: 60,
-};
-
-/**
- * Backstop across ALL callers, bounding total provider spend even if many
- * accounts each stay under their own cap.
- */
-export const GLOBAL_RATE_LIMIT: RateLimitPolicy = {
-  bucket: 'market-candles:all',
-  windowSeconds: 60,
-  max: 1200,
 };
 
 /** Shared "today" cache TTL: concurrent viewers of a live chart share one fetch. */
@@ -67,27 +65,23 @@ function json(body: unknown, status = 200): Response {
   });
 }
 
+/** The 429 for both buckets: callers only need to know when to retry. */
+function limitedResponse(retryAfterSeconds: number): Response {
+  const wait = Math.max(1, Math.ceil(retryAfterSeconds));
+  return rateLimitedResponse(retryAfterSeconds, `Too many chart requests. Try again in ${wait}s.`);
+}
+
 /**
- * Returns a 429 when the caller is over a limit, else null. The global bucket
- * is only counted for callers the per-user bucket allowed. Fails OPEN on a
- * limiter RPC error (logged): callers can't induce it, and a DB blip shouldn't
- * blank every chart.
+ * Returns a 429 when the user is over their per-user limit, else null. Fails
+ * OPEN on a limiter RPC error (logged): callers can't induce it, and a DB blip
+ * shouldn't blank every chart.
  */
-async function enforceRateLimit(admin: ServiceClient, userId: string): Promise<Response | null> {
-  const checks: Array<[RateLimitPolicy, string]> = [
-    [USER_RATE_LIMIT, userId],
-    [GLOBAL_RATE_LIMIT, 'all'],
-  ];
+async function enforceUserRateLimit(admin: ServiceClient, userId: string) {
   try {
-    for (const [policy, subject] of checks) {
-      const decision = await checkRateLimit(admin, policy, subject);
-      if (decision.allowed) continue;
-      log('market-candles rate limited', 'warn', { bucket: policy.bucket });
-      const wait = Math.max(1, Math.ceil(decision.retryAfterSeconds));
-      return rateLimitedResponse(
-        decision.retryAfterSeconds,
-        `Too many chart requests. Try again in ${wait}s.`,
-      );
+    const decision = await checkRateLimit(admin, USER_RATE_LIMIT, userId);
+    if (!decision.allowed) {
+      log('market-candles rate limited', 'warn', { bucket: USER_RATE_LIMIT.bucket });
+      return limitedResponse(decision.retryAfterSeconds);
     }
   } catch (err) {
     log('market-candles rate limit check failed; allowing', 'error', {
@@ -109,12 +103,16 @@ function loadHistory(admin: ServiceClient, r: CandleRequest, interval: ChartInte
     period1: Math.floor(r.fromMs / 1000),
     period2: Math.floor(r.toMs / 1000),
     todayTtlSeconds: TODAY_TTL_SECONDS,
+    // Counts the global bucket only when a provider is actually about to be called.
+    beforeProviderFetch: providerBudgetGate(admin),
   });
 }
 
 /**
  * Requested interval first; on provider failure (null) one retry at the
- * fallback interval. A non-null result, including zero candles, is final.
+ * fallback interval. A non-null result, including zero candles, is final. A
+ * spent global provider budget (thrown by the pre-fetch hook, on either
+ * attempt) is a 429, not a 502.
  */
 async function respondWithCandles(admin: ServiceClient, r: CandleRequest): Promise<Response> {
   const intervals = [r.interval, fallbackInterval(r.interval)].filter(
@@ -129,6 +127,10 @@ async function respondWithCandles(admin: ServiceClient, r: CandleRequest): Promi
       log('market-candles provider failure', 'warn', { symbol: r.symbol, interval });
     }
   } catch (err) {
+    if (err instanceof ProviderBudgetExceededError) {
+      log('market-candles rate limited', 'warn', { bucket: GLOBAL_RATE_LIMIT.bucket });
+      return limitedResponse(err.retryAfterSeconds);
+    }
     log('market-candles failed', 'error', {
       message: err instanceof Error ? err.message : String(err),
     });
@@ -148,9 +150,10 @@ Deno.serve(async (req: Request) => {
   const parsed = parseCandleRequest(await parseJsonBody<unknown>(req));
   if (!parsed.ok) return errorResponse(parsed.error);
 
-  // Counted only for well-formed requests that would actually reach a provider.
+  // Counted for every well-formed request, cache hits included. The global
+  // bucket is separate: it only counts provider fetches (providerBudget.ts).
   const admin = createServiceClient();
-  const limited = await enforceRateLimit(admin, auth.user.id);
+  const limited = await enforceUserRateLimit(admin, auth.user.id);
   if (limited) return limited;
 
   return await respondWithCandles(admin, parsed.value);

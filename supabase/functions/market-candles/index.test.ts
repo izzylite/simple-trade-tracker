@@ -16,7 +16,8 @@ Deno.env.set('SUPABASE_SERVICE_ROLE_KEY', 'sb_secret_service_role_key');
 Deno.env.set('TWELVE_DATA_API_KEY', 'test-twelve-key');
 
 const handler = await loadServeHandler(() => import('./index.ts'));
-const { USER_RATE_LIMIT, GLOBAL_RATE_LIMIT } = await import('./index.ts');
+const { USER_RATE_LIMIT } = await import('./index.ts');
+const { GLOBAL_RATE_LIMIT } = await import('./providerBudget.ts');
 
 const FROM = Date.UTC(2026, 10, 18, 8, 0, 0); // a past day: never "today"
 const HOUR = 3_600_000;
@@ -50,12 +51,22 @@ const TWELVE_ROWS = [ // Twelve returns newest first
   { datetime: '2026-11-18 08:05:00', open: '2300.5', high: '2301.6', low: '2300', close: '2301.5' },
   { datetime: '2026-11-18 08:00:00', open: '2300', high: '2300.9', low: '2299.5', close: '2300.5' },
 ];
+// One complete cached UTC day covering the test window (no provider call needed).
+const CACHED_DAY = [{
+  cache_date: '2026-11-18',
+  source: 'twelvedata',
+  candles: [
+    { datetime: '2026-11-18 08:00:00', open: 1, high: 2, low: 0.5, close: 1.5 },
+    { datetime: '2026-11-18 09:00:00', open: 1.5, high: 2.5, low: 1, close: 2 },
+  ],
+}];
 const TWELVE_NO_DATA = { code: 400, status: 'error', message: 'No data is available' };
 const TWELVE_FAIL = { code: 429, status: 'error', message: 'secret-provider-detail' };
 
 interface Routes {
   user?: unknown; // undefined → valid user; null → auth rejects the token
   rate?: (c: RecordedCall) => Response;
+  cacheRows?: unknown[]; // rows returned for candle_cache reads (default: none cached)
   twelve?: (c: RecordedCall) => Response;
   yahoo?: (c: RecordedCall) => Response;
 }
@@ -69,7 +80,9 @@ function route(r: Routes) {
       return r.rate ? r.rate(c) : json([{ allowed: true, retry_after_seconds: 0 }]);
     }
     if (isCache(c)) {
-      return c.body === null ? json([]) : new Response(null, { status: 201 });
+      if (c.body === null) return json(r.cacheRows ?? []); // SELECT
+      // Upsert (JSON array body) vs accessed_at bump (JSON object body).
+      return new Response(null, { status: c.body.startsWith('[') ? 201 : 204 });
     }
     if (isTwelve(c)) return r.twelve ? r.twelve(c) : json({ values: TWELVE_ROWS, status: 'ok' });
     if (isYahoo(c)) return r.yahoo ? r.yahoo(c) : json({ chart: { error: { code: 'x' } } }, 404);
@@ -77,8 +90,16 @@ function route(r: Routes) {
   };
 }
 
+// The handler fires a few un-awaited calls (e.g. the cache's accessed_at bump), so
+// yield one macrotask before the stub is removed to keep them off the real network.
+const settle = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+
 const run = (req: Request, r: Routes = {}) =>
-  withFetchStub(route(r), () => quietly(() => handler(req)));
+  withFetchStub(route(r), () => quietly(async () => {
+    const res = await handler(req);
+    await settle();
+    return res;
+  }));
 
 // ------------------------------------------------------------ happy path
 
@@ -225,7 +246,11 @@ Deno.test('405 on non-POST and CORS preflight is answered without auth', async (
 
 // ------------------------------------------------------------ rate limiting
 
-Deno.test('rate limits: per-user (60/60s) then global (1200/60s, subject all)', async () => {
+const buckets = (calls: RecordedCall[]) => calls.filter(isRateRpc).map(bucketOf);
+const globalExhausted = (c: RecordedCall) =>
+  json([{ allowed: bucketOf(c) !== GLOBAL_RATE_LIMIT.bucket, retry_after_seconds: 9 }]);
+
+Deno.test('rate limits: per-user first, then global once for the provider fetch', async () => {
   const { calls } = await run(post(valid()));
   const rpc = calls.filter(isRateRpc).map((c) => JSON.parse(c.body!));
   assertEquals(rpc, [
@@ -234,6 +259,67 @@ Deno.test('rate limits: per-user (60/60s) then global (1200/60s, subject all)', 
   ]);
   assertEquals(USER_RATE_LIMIT.bucket, 'market-candles:user');
   assertEquals(GLOBAL_RATE_LIMIT.bucket, 'market-candles:all');
+});
+
+Deno.test('cache hit: counts the per-user bucket only; global is never touched', async () => {
+  const { result, calls } = await run(post(valid()), { cacheRows: CACHED_DAY });
+  assertEquals(result.status, 200);
+  const body = await result.json();
+  assertEquals(body.candles.map((c: { close: number }) => c.close), [1.5, 2]);
+  assertEquals(body.source, 'twelvedata');
+  assertEquals(buckets(calls), [USER_RATE_LIMIT.bucket]);
+  assertEquals(calls.filter(isTwelve).length + calls.filter(isYahoo).length, 0);
+});
+
+Deno.test('cache hit is served even when the global bucket is exhausted', async () => {
+  const { result, calls } = await run(post(valid()), {
+    cacheRows: CACHED_DAY,
+    rate: globalExhausted,
+  });
+  assertEquals(result.status, 200);
+  assertEquals((await result.json()).candles.length, 2);
+  assertEquals(buckets(calls), [USER_RATE_LIMIT.bucket]);
+});
+
+Deno.test('cache miss + global exhausted → 429 + Retry-After, no provider call', async () => {
+  const { result, calls } = await run(post(valid()), { rate: globalExhausted });
+  assertEquals(result.status, 429);
+  assertEquals(result.headers.get('Retry-After'), '9');
+  assertEquals((await result.json()).success, false);
+  assertEquals(buckets(calls), [USER_RATE_LIMIT.bucket, GLOBAL_RATE_LIMIT.bucket]);
+  assertEquals(calls.filter(isTwelve).length + calls.filter(isYahoo).length, 0);
+});
+
+Deno.test('the 1h fallback fetch is counted too, and a spent budget there is a 429', async () => {
+  let globalCalls = 0;
+  const { result, calls } = await run(post(valid()), {
+    twelve: () => json(TWELVE_FAIL),
+    rate: (c) => {
+      const isGlobal = bucketOf(c) === GLOBAL_RATE_LIMIT.bucket;
+      return json([{ allowed: !isGlobal || ++globalCalls < 2, retry_after_seconds: 5 }]);
+    },
+  });
+  assertEquals(result.status, 429);
+  assertEquals(buckets(calls), [
+    USER_RATE_LIMIT.bucket,
+    GLOBAL_RATE_LIMIT.bucket, // 5min attempt (fails at the provider)
+    GLOBAL_RATE_LIMIT.bucket, // 1h attempt (vetoed)
+  ]);
+  assertEquals(calls.filter(isTwelve).map(twelveInterval), ['5min']);
+});
+
+Deno.test('fallback within budget: both fetches count against the global bucket', async () => {
+  const { result, calls } = await run(post(valid()), {
+    twelve: (c) => twelveInterval(c) === '1h'
+      ? json({ values: TWELVE_ROWS, status: 'ok' })
+      : json(TWELVE_FAIL),
+  });
+  assertEquals(result.status, 200);
+  assertEquals(buckets(calls), [
+    USER_RATE_LIMIT.bucket,
+    GLOBAL_RATE_LIMIT.bucket,
+    GLOBAL_RATE_LIMIT.bucket,
+  ]);
 });
 
 Deno.test('over the user limit → 429 + Retry-After; no global count or provider call', async () => {
@@ -246,24 +332,28 @@ Deno.test('over the user limit → 429 + Retry-After; no global count or provide
   assertEquals(calls.filter(isTwelve).length, 0);
 });
 
-Deno.test('global backstop blocks even when the per-user bucket allows', async () => {
+Deno.test('user bucket exhausted blocks even a would-be cache hit', async () => {
   const { result, calls } = await run(post(valid()), {
-    rate: (c) => json([{
-      allowed: bucketOf(c) !== GLOBAL_RATE_LIMIT.bucket,
-      retry_after_seconds: 9,
-    }]),
+    cacheRows: CACHED_DAY,
+    rate: () => json([{ allowed: false, retry_after_seconds: 3 }]),
   });
   assertEquals(result.status, 429);
-  assertEquals(calls.filter(isRateRpc).map(bucketOf), [
-    USER_RATE_LIMIT.bucket,
-    GLOBAL_RATE_LIMIT.bucket,
-  ]);
-  assertEquals(calls.filter(isTwelve).length, 0);
+  assertEquals(calls.filter(isCache).length, 0);
 });
 
-Deno.test('limiter RPC failure fails OPEN: the request is still served', async () => {
+Deno.test('limiter RPC failure fails OPEN on both buckets: request still served', async () => {
   const { result } = await run(post(valid()), {
     rate: () => json({ message: 'db down' }, 500),
   });
   assertEquals(result.status, 200);
+});
+
+Deno.test('global limiter RPC failure alone fails open; user bucket still enforced', async () => {
+  const { result, calls } = await run(post(valid()), {
+    rate: (c) => bucketOf(c) === GLOBAL_RATE_LIMIT.bucket
+      ? json({ message: 'db down' }, 500)
+      : json([{ allowed: true, retry_after_seconds: 0 }]),
+  });
+  assertEquals(result.status, 200);
+  assertEquals(buckets(calls), [USER_RATE_LIMIT.bucket, GLOBAL_RATE_LIMIT.bucket]);
 });
