@@ -1,6 +1,7 @@
 import { ImportConfig } from '../../types/import';
 import { detectColumnMapping, validateAndCorrectMappings } from '../columnDetection';
 import { mapRowToTrade, TRADE_FIELD_METADATA, validateImportData } from '../importValidation';
+import { parseTradeTime, tradeTimeToISO } from '../tradeTimes';
 
 const ISO_ENTRY = '2026-12-04T08:40:00.000Z';
 const ISO_EXIT = '2026-12-04T09:15:30.000Z';
@@ -79,6 +80,7 @@ describe('mapping a row', () => {
     ['an Excel serial number', 46000],
     ['a numeric string', '5'],
     ['a blank', '   '],
+    ['a date with no time', '2026-12-04'],
   ])('ignores %s without raising a row error', (_label, value) => {
     const { trade, errors } = mapRow({ ...baseRow, 'Entry Time': value, 'Exit Time': ISO_EXIT });
     expect(errors).toEqual([]);
@@ -130,5 +132,31 @@ describe('mapping compatibility check', () => {
     );
     expect(corrections).toHaveLength(1);
     expect(correctedMappings[0].target).toBe('ignore');
+  });
+});
+
+describe('parseTradeTime', () => {
+  it('reads ISO date-times, with T or a space, in UTC or with an offset', () => {
+    expect(parseTradeTime(ISO_ENTRY)?.toISOString()).toBe(ISO_ENTRY);
+    expect(parseTradeTime('2026-12-04T09:40:00+01:00')?.toISOString()).toBe(ISO_ENTRY);
+    expect(parseTradeTime(' 2026-12-04 09:40 ')).toBeInstanceOf(Date);
+  });
+
+  it('rejects a date with no time part instead of reading it as local midnight', () => {
+    expect(parseTradeTime('2026-12-04')).toBeUndefined();
+    expect(parseTradeTime('20261204')).toBeUndefined();
+  });
+});
+
+describe('tradeTimeToISO', () => {
+  it('serializes a Date or an ISO string as a UTC instant', () => {
+    expect(tradeTimeToISO(new Date(ISO_ENTRY))).toBe(ISO_ENTRY);
+    expect(tradeTimeToISO('2026-12-04T09:40:00+01:00')).toBe(ISO_ENTRY);
+  });
+
+  it('returns null when unset or invalid', () => {
+    [null, undefined, '', 'nope', new Date(NaN)].forEach((v) =>
+      expect(tradeTimeToISO(v)).toBeNull()
+    );
   });
 });

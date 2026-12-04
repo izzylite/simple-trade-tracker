@@ -2,30 +2,21 @@
  * Trade-chart symbols: which instruments get a price chart, and how many decimals
  * their prices carry.
  *
- * CHARTABLE_SYMBOLS duplicates the keys of CHART_SYMBOLS in
- * supabase/functions/_shared/chartSymbols.ts on purpose (Deno and CRA cannot share
- * a module). Keep the two in sync; priceChart.test.ts fails on drift.
+ * CHARTABLE_SYMBOLS must equal the keys of CHART_SYMBOLS in
+ * supabase/functions/_shared/chartSymbols.ts (Deno and CRA cannot share a module).
+ * priceChartSymbols.test.ts fails on drift.
  */
 import {
   extractInstrumentsFromTags,
   getInstrumentCategory,
+  INSTRUMENTS,
 } from 'features/events/services/instrumentCatalog';
 
-/** The 28 forex pairs in the instrument catalog. */
-const FX_PAIRS = [
-  'EURUSD', 'GBPUSD', 'USDJPY', 'AUDUSD', 'USDCAD', 'NZDUSD', 'USDCHF',
-  'EURJPY', 'EURGBP', 'EURAUD', 'EURCAD', 'EURCHF', 'EURNZD',
-  'GBPJPY', 'GBPAUD', 'GBPCAD', 'GBPCHF', 'GBPNZD',
-  'AUDJPY', 'CADJPY', 'CHFJPY', 'NZDJPY',
-  'AUDCAD', 'AUDCHF', 'AUDNZD', 'CADCHF', 'NZDCAD', 'NZDCHF',
-];
-
-const OTHER_SYMBOLS = [
-  'XAUUSD', 'XAGUSD', 'BTCUSD', 'ETHUSD',
-  'NAS100', 'US30', 'SPX500', 'US2000', 'GER40', 'EU50', 'UK100', 'JP225', 'AUS200',
-];
-
-export const CHARTABLE_SYMBOLS: ReadonlySet<string> = new Set([...FX_PAIRS, ...OTHER_SYMBOLS]);
+/**
+ * Every catalog instrument has a chart mapping, so the catalog is the chartable set. A
+ * catalog addition without a server mapping fails the drift test.
+ */
+export const CHARTABLE_SYMBOLS: ReadonlySet<string> = new Set(INSTRUMENTS);
 
 /** The trade's chart symbol: its first `Asset:<SYM>` tag that has a chart mapping. */
 export function resolveChartSymbol(tags?: string[]): string | null {

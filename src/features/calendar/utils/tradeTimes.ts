@@ -17,17 +17,28 @@ export interface TradeTimes {
 export const isTradeTimeField = (field: string): field is TradeTimeField =>
   field === 'entry_time' || field === 'exit_time';
 
-/** ISO 8601 UTC instant for the export columns ('' when unset or invalid). */
-export const formatTradeTime = (value: Date | string | null | undefined): string => {
-  if (!value) return '';
-  const date = new Date(value);
-  return isNaN(date.getTime()) ? '' : date.toISOString();
+/**
+ * An optional trade time as an ISO 8601 UTC instant (always `Z`), or null when unset or
+ * invalid. Accepts a Date or an already-serialized string (e.g. a realtime record). Used
+ * for the export columns and for the repository's DB writes.
+ */
+export const tradeTimeToISO = (value: Date | string | null | undefined): string | null => {
+  if (!value) return null;
+  const date = value instanceof Date ? value : new Date(value);
+  return isNaN(date.getTime()) ? null : date.toISOString();
 };
 
-/** Parse an ISO 8601 cell. Anything else (numbers, free text, blanks) is ignored. */
+/** A time of day after the date: `T` or a space, then hours. */
+const HAS_TIME_PART = /[T ]\d{2}/;
+
+/**
+ * Parse an ISO 8601 date-time cell. Anything else (numbers, free text, blanks) is ignored,
+ * and so is a date with no time: parseISO would read it as local midnight, a made-up time.
+ */
 export const parseTradeTime = (value: unknown): Date | undefined => {
-  if (typeof value !== 'string' || !value.trim()) return undefined;
-  const parsed = parseISO(value.trim());
+  const text = typeof value === 'string' ? value.trim() : '';
+  if (!HAS_TIME_PART.test(text)) return undefined;
+  const parsed = parseISO(text);
   return isNaN(parsed.getTime()) ? undefined : parsed;
 };
 

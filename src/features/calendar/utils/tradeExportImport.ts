@@ -3,7 +3,7 @@ import { format, parse } from 'date-fns';
 import { error, warn } from 'utils/logger';
 import { formatTagsWithCapitalizedGroups } from 'utils/tagColors';
 import { loadXLSX } from './loadXLSX';
-import { formatTradeTime, parseImportedTradeTimes } from './tradeTimes';
+import { parseImportedTradeTimes, tradeTimeToISO } from './tradeTimes';
 
 // Helper function to prepare trade data for export
 const prepareTradeDataForExport = (trades: Trade[], initial_balance: number = 0) => {
@@ -34,8 +34,8 @@ const prepareTradeDataForExport = (trades: Trade[], initial_balance: number = 0)
     'Account Balance': trade.accountBalance.toFixed(2),
     'Entry Price': trade.entry_price || '',
     'Exit Price': trade.exit_price || '',
-    'Entry Time': formatTradeTime(trade.entry_time),
-    'Exit Time': formatTradeTime(trade.exit_time),
+    'Entry Time': tradeTimeToISO(trade.entry_time) ?? '',
+    'Exit Time': tradeTimeToISO(trade.exit_time) ?? '',
     Tags: trade.tags?.join(', ') || '',
     'Risk to Reward': trade.risk_to_reward?.toFixed(2) || '',
     Session: trade.session || '',

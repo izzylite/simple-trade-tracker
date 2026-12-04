@@ -22,6 +22,7 @@ import { TradeImage } from 'features/calendar/components/trades/TradeForm';
 // Economic events imports
 import { tradeEconomicEventService } from 'features/events/services/tradeEconomicEventService';
 import { getRelevantCurrenciesFromTags } from 'features/events/services/instrumentCatalog';
+import { tradeTimeToISO } from 'features/calendar/utils/tradeTimes';
 import { TradeEconomicEvent } from 'features/calendar/types/dualWrite';
 
  
@@ -52,16 +53,6 @@ export const parseTradeTimes = (data: any): Pick<Trade, 'entry_time' | 'exit_tim
   entry_time: parseOptionalDate(data.entry_time),
   exit_time: parseOptionalDate(data.exit_time),
 });
-
-/**
- * Serialize an optional instant as an ISO-8601 UTC string (always `Z`), or null.
- * Accepts a Date or an already-serialized string (e.g. from a realtime record).
- */
-const toOptionalISOString = (dateValue: Date | string | null | undefined): string | null => {
-  if (!dateValue) return null;
-  const parsed = dateValue instanceof Date ? dateValue : new Date(dateValue);
-  return isNaN(parsed.getTime()) ? null : parsed.toISOString();
-};
 
 /**
  * Safely convert a date value to ISO string
@@ -963,8 +954,8 @@ export class TradeRepository extends AbstractBaseRepository<Trade> {
         risk_to_reward: trade.risk_to_reward ?? null,
         partials_taken: trade.partials_taken ?? null,
         direction: trade.direction ?? null,
-        entry_time: toOptionalISOString(trade.entry_time),
-        exit_time: toOptionalISOString(trade.exit_time),
+        entry_time: tradeTimeToISO(trade.entry_time),
+        exit_time: tradeTimeToISO(trade.exit_time),
         tags: sortTags(trade.tags),
         notes: trade.notes || '',
         images: trade.images || [],
@@ -1386,8 +1377,8 @@ export class TradeRepository extends AbstractBaseRepository<Trade> {
         risk_to_reward: trade.risk_to_reward ?? null,
         partials_taken: trade.partials_taken,
         direction: trade.direction ?? null,
-        entry_time: toOptionalISOString(trade.entry_time),
-        exit_time: toOptionalISOString(trade.exit_time),
+        entry_time: tradeTimeToISO(trade.entry_time),
+        exit_time: tradeTimeToISO(trade.exit_time),
         notes: trade.notes,
         tags: sortTags(trade.tags),
         images: trade.images || [],
