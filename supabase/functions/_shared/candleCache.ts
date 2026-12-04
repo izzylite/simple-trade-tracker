@@ -18,7 +18,7 @@
  * upsert. Today's portion is fetched in the same provider call that
  * covers the missing past days, so the mixed case costs one API credit.
  *
- * Opt-in `todayTtlSeconds` (migration 20261204000100): today's bucket is
+ * Opt-in `todayTtlSeconds` (migration 20261204165211): today's bucket is
  * cached as a shared row flagged `is_partial=true` and served while its
  * `fetched_at` is younger than the TTL. Past-day reads only accept
  * `is_partial=false`, so yesterday's partial row is refetched (and
