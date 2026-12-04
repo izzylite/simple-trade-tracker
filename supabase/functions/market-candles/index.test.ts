@@ -17,7 +17,7 @@ Deno.env.set('TWELVE_DATA_API_KEY', 'test-twelve-key');
 
 const handler = await loadServeHandler(() => import('./index.ts'));
 const { USER_RATE_LIMIT } = await import('./index.ts');
-const { GLOBAL_RATE_LIMIT } = await import('./providerBudget.ts');
+const { GLOBAL_RATE_LIMIT, USER_FETCH_RATE_LIMIT } = await import('./providerBudget.ts');
 
 const FROM = Date.UTC(2026, 10, 18, 8, 0, 0); // a past day: never "today"
 const HOUR = 3_600_000;
@@ -227,6 +227,7 @@ Deno.test('400 on invalid bodies, before any rate-limit count or provider call',
     valid({ interval: '4h' }),
     valid({ to: iso(FROM) }),
     valid({ to: iso(FROM + 8 * 24 * HOUR) }), // 5-min over 8 days: > 2000 bars
+    valid({ from: iso(Date.now() + HOUR), to: iso(Date.now() + 2 * HOUR) }), // future from
   ];
   for (const b of bad) {
     const { result, calls } = await run(post(b));
@@ -250,15 +251,50 @@ const buckets = (calls: RecordedCall[]) => calls.filter(isRateRpc).map(bucketOf)
 const globalExhausted = (c: RecordedCall) =>
   json([{ allowed: bucketOf(c) !== GLOBAL_RATE_LIMIT.bucket, retry_after_seconds: 9 }]);
 
-Deno.test('rate limits: per-user first, then global once for the provider fetch', async () => {
+const FETCH_BUCKETS = [USER_FETCH_RATE_LIMIT.bucket, GLOBAL_RATE_LIMIT.bucket];
+
+Deno.test('rate limits: per-user, then per-user provider + global for the fetch', async () => {
   const { calls } = await run(post(valid()));
   const rpc = calls.filter(isRateRpc).map((c) => JSON.parse(c.body!));
   assertEquals(rpc, [
     { p_bucket: USER_RATE_LIMIT.bucket, p_subject: 'user-1', p_window_seconds: 60, p_max: 60 },
+    { p_bucket: 'market-candles:user-fetch', p_subject: 'user-1', p_window_seconds: 60, p_max: 10 },
     { p_bucket: GLOBAL_RATE_LIMIT.bucket, p_subject: 'all', p_window_seconds: 60, p_max: 1200 },
   ]);
   assertEquals(USER_RATE_LIMIT.bucket, 'market-candles:user');
   assertEquals(GLOBAL_RATE_LIMIT.bucket, 'market-candles:all');
+});
+
+Deno.test('global budget max comes from MARKET_CANDLES_PROVIDER_BUDGET_PER_MIN', async () => {
+  Deno.env.set('MARKET_CANDLES_PROVIDER_BUDGET_PER_MIN', '50');
+  try {
+    const { calls } = await run(post(valid()));
+    const global = calls.filter((c) => isRateRpc(c) && bucketOf(c) === GLOBAL_RATE_LIMIT.bucket);
+    assertEquals(global.map((c) => JSON.parse(c.body!).p_max), [50]);
+  } finally {
+    Deno.env.delete('MARKET_CANDLES_PROVIDER_BUDGET_PER_MIN');
+  }
+});
+
+const userFetchExhausted = (c: RecordedCall) =>
+  json([{ allowed: bucketOf(c) !== USER_FETCH_RATE_LIMIT.bucket, retry_after_seconds: 7 }]);
+
+Deno.test('miss + per-user provider bucket spent → 429; no global count, no fetch', async () => {
+  const { result, calls } = await run(post(valid()), { rate: userFetchExhausted });
+  assertEquals(result.status, 429);
+  assertEquals(result.headers.get('Retry-After'), '7');
+  assertEquals(buckets(calls), [USER_RATE_LIMIT.bucket, USER_FETCH_RATE_LIMIT.bucket]);
+  assertEquals(calls.filter(isTwelve).length + calls.filter(isYahoo).length, 0);
+});
+
+Deno.test('cache hit is unaffected by a spent per-user provider bucket', async () => {
+  const { result, calls } = await run(post(valid()), {
+    cacheRows: CACHED_DAY,
+    rate: userFetchExhausted,
+  });
+  assertEquals(result.status, 200);
+  assertEquals((await result.json()).candles.length, 2);
+  assertEquals(buckets(calls), [USER_RATE_LIMIT.bucket]);
 });
 
 Deno.test('cache hit: counts the per-user bucket only; global is never touched', async () => {
@@ -286,7 +322,7 @@ Deno.test('cache miss + global exhausted → 429 + Retry-After, no provider call
   assertEquals(result.status, 429);
   assertEquals(result.headers.get('Retry-After'), '9');
   assertEquals((await result.json()).success, false);
-  assertEquals(buckets(calls), [USER_RATE_LIMIT.bucket, GLOBAL_RATE_LIMIT.bucket]);
+  assertEquals(buckets(calls), [USER_RATE_LIMIT.bucket, ...FETCH_BUCKETS]);
   assertEquals(calls.filter(isTwelve).length + calls.filter(isYahoo).length, 0);
 });
 
@@ -302,27 +338,23 @@ Deno.test('the 1h fallback fetch is counted too, and a spent budget there is a 4
   assertEquals(result.status, 429);
   assertEquals(buckets(calls), [
     USER_RATE_LIMIT.bucket,
-    GLOBAL_RATE_LIMIT.bucket, // 5min attempt (fails at the provider)
-    GLOBAL_RATE_LIMIT.bucket, // 1h attempt (vetoed)
+    ...FETCH_BUCKETS, // 5min attempt (fails at the provider)
+    ...FETCH_BUCKETS, // 1h attempt (vetoed at the global bucket)
   ]);
   assertEquals(calls.filter(isTwelve).map(twelveInterval), ['5min']);
 });
 
-Deno.test('fallback within budget: both fetches count against the global bucket', async () => {
+Deno.test('fallback within budget: both fetches count against the provider buckets', async () => {
   const { result, calls } = await run(post(valid()), {
     twelve: (c) => twelveInterval(c) === '1h'
       ? json({ values: TWELVE_ROWS, status: 'ok' })
       : json(TWELVE_FAIL),
   });
   assertEquals(result.status, 200);
-  assertEquals(buckets(calls), [
-    USER_RATE_LIMIT.bucket,
-    GLOBAL_RATE_LIMIT.bucket,
-    GLOBAL_RATE_LIMIT.bucket,
-  ]);
+  assertEquals(buckets(calls), [USER_RATE_LIMIT.bucket, ...FETCH_BUCKETS, ...FETCH_BUCKETS]);
 });
 
-Deno.test('over the user limit → 429 + Retry-After; no global count or provider call', async () => {
+Deno.test('over the user limit → 429 + Retry-After; no budget count or fetch', async () => {
   const { result, calls } = await run(post(valid()), {
     rate: () => json([{ allowed: false, retry_after_seconds: 17 }]),
   });
@@ -355,5 +387,5 @@ Deno.test('global limiter RPC failure alone fails open; user bucket still enforc
       : json([{ allowed: true, retry_after_seconds: 0 }]),
   });
   assertEquals(result.status, 200);
-  assertEquals(buckets(calls), [USER_RATE_LIMIT.bucket, GLOBAL_RATE_LIMIT.bucket]);
+  assertEquals(buckets(calls), [USER_RATE_LIMIT.bucket, ...FETCH_BUCKETS]);
 });

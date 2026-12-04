@@ -167,6 +167,18 @@ Deno.test('parseCandleRequest: bar cap is 2000 estimated bars, inclusive', () =>
   assert(parseCandleRequest(body({ interval: '1h' }, 31 * DAY)).ok);
 });
 
+Deno.test('parseCandleRequest: from more than 5 min in the future is rejected', () => {
+  const now = FROM - 10 * MIN; // FROM is 10 min ahead of "now"
+  const r = parseCandleRequest(body(), now);
+  assert(!r.ok);
+  assertEquals(r.error, 'from must not be in the future');
+  // Inclusive 5-min slack for client clock skew.
+  assert(parseCandleRequest(body(), FROM - 5 * MIN).ok);
+  assertEquals(parseCandleRequest(body(), FROM - 5 * MIN - 1).ok, false);
+  // Default `now` is the real clock: a past window is fine.
+  assert(parseCandleRequest(body()).ok);
+});
+
 Deno.test('parseCandleRequest: error messages never echo input', () => {
   const r = parseCandleRequest(body({ symbol: '<script>alert(1)</script>' }));
   assert(!r.ok);

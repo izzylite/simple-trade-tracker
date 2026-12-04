@@ -17,9 +17,9 @@
  *    a valid answer, never a reason to fall back to another interval.
  *  - Market data is public, so nothing here is user-scoped; the JWT gate and the
  *    per-user rate limit exist to stop the endpoint being a free data proxy.
- *  - Two durable buckets: per-user counts EVERY valid request; the global bucket
- *    guards provider spend only (see providerBudget.ts), so cache hits are free
- *    and one noisy group of accounts can't 429 everyone's cached charts.
+ *  - Durable buckets: per-user counts EVERY valid request; a per-user provider
+ *    bucket and the global bucket guard provider spend only (providerBudget.ts),
+ *    so cache hits are free and one noisy account can't 429 everyone's charts.
  */
 import {
   corsHeaders,
@@ -33,7 +33,7 @@ import {
 import { checkRateLimit, rateLimitedResponse, type RateLimitPolicy } from '../_shared/rateLimit.ts';
 import { getMarketHistory, msToApiDate } from '../_shared/candleCache.ts';
 import {
-  GLOBAL_RATE_LIMIT,
+  globalRateLimitFromEnv,
   ProviderBudgetExceededError,
   providerBudgetGate,
 } from './providerBudget.ts';
@@ -91,7 +91,14 @@ async function enforceUserRateLimit(admin: ServiceClient, userId: string) {
   return null;
 }
 
-function loadHistory(admin: ServiceClient, r: CandleRequest, interval: ChartInterval) {
+type ProviderGate = () => Promise<void>;
+
+function loadHistory(
+  admin: ServiceClient,
+  r: CandleRequest,
+  interval: ChartInterval,
+  gate: ProviderGate,
+) {
   return getMarketHistory(admin, {
     symbol: r.providerSymbol,
     interval,
@@ -103,34 +110,37 @@ function loadHistory(admin: ServiceClient, r: CandleRequest, interval: ChartInte
     period1: Math.floor(r.fromMs / 1000),
     period2: Math.floor(r.toMs / 1000),
     todayTtlSeconds: TODAY_TTL_SECONDS,
-    // Counts the global bucket only when a provider is actually about to be called.
-    beforeProviderFetch: providerBudgetGate(admin),
+    // Counts the provider buckets only when a provider is actually about to be called.
+    beforeProviderFetch: gate,
   });
 }
 
 /**
  * Requested interval first; on provider failure (null) one retry at the
  * fallback interval. A non-null result, including zero candles, is final. A
- * spent global provider budget (thrown by the pre-fetch hook, on either
- * attempt) is a 429, not a 502.
+ * spent provider budget, per-user or global (thrown by the pre-fetch hook, on
+ * either attempt), is a 429, not a 502.
  */
-async function respondWithCandles(admin: ServiceClient, r: CandleRequest): Promise<Response> {
+async function respondWithCandles(
+  admin: ServiceClient,
+  userId: string,
+  r: CandleRequest,
+): Promise<Response> {
   const intervals = [r.interval, fallbackInterval(r.interval)].filter(
     (i): i is ChartInterval => i !== null,
   );
+  // Built once per request, so the budget env var is read once per invocation.
+  const gate = providerBudgetGate(admin, userId, globalRateLimitFromEnv());
   try {
     for (const interval of intervals) {
-      const result = await loadHistory(admin, r, interval);
+      const result = await loadHistory(admin, r, interval, gate);
       if (result) {
         return json({ candles: toChartCandles(result.candles), interval, source: result.source });
       }
       log('market-candles provider failure', 'warn', { symbol: r.symbol, interval });
     }
   } catch (err) {
-    if (err instanceof ProviderBudgetExceededError) {
-      log('market-candles rate limited', 'warn', { bucket: GLOBAL_RATE_LIMIT.bucket });
-      return limitedResponse(err.retryAfterSeconds);
-    }
+    if (err instanceof ProviderBudgetExceededError) return limitedResponse(err.retryAfterSeconds);
     log('market-candles failed', 'error', {
       message: err instanceof Error ? err.message : String(err),
     });
@@ -150,11 +160,11 @@ Deno.serve(async (req: Request) => {
   const parsed = parseCandleRequest(await parseJsonBody<unknown>(req));
   if (!parsed.ok) return errorResponse(parsed.error);
 
-  // Counted for every well-formed request, cache hits included. The global
-  // bucket is separate: it only counts provider fetches (providerBudget.ts).
+  // Counted for every well-formed request, cache hits included. The provider
+  // buckets are separate: they only count provider fetches (providerBudget.ts).
   const admin = createServiceClient();
   const limited = await enforceUserRateLimit(admin, auth.user.id);
   if (limited) return limited;
 
-  return await respondWithCandles(admin, parsed.value);
+  return await respondWithCandles(admin, auth.user.id, parsed.value);
 });

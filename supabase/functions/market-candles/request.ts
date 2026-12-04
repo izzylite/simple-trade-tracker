@@ -46,6 +46,9 @@ const INTERVAL_MS: Record<ChartInterval, number> = {
 };
 
 export const MAX_WINDOW_MS = 31 * DAY_MS;
+/** Client clock-skew slack for `from`; a later `from` has no data and would
+ *  dodge the cache (every request a provider call), so it is rejected. */
+export const MAX_FROM_AHEAD_MS = 5 * MINUTE_MS;
 export const MAX_BARS = 2000;
 
 /** ISO-8601 with an explicit zone: a zone-less string would parse in the host zone. */
@@ -66,8 +69,9 @@ const fail = (error: string): ParseResult => ({ ok: false, error });
 /**
  * Validate a `{ symbol, interval, from, to }` body. Error messages are static
  * (they never echo input), so they are safe to return to the client.
+ * `nowMs` is injectable for tests.
  */
-export function parseCandleRequest(body: unknown): ParseResult {
+export function parseCandleRequest(body: unknown, nowMs: number = Date.now()): ParseResult {
   if (!body || typeof body !== 'object' || Array.isArray(body)) {
     return fail('Invalid request body');
   }
@@ -83,6 +87,7 @@ export function parseCandleRequest(body: unknown): ParseResult {
     return fail('from and to must be ISO-8601 timestamps with a time zone');
   }
   if (toMs <= fromMs) return fail('to must be after from');
+  if (fromMs > nowMs + MAX_FROM_AHEAD_MS) return fail('from must not be in the future');
 
   const spanMs = toMs - fromMs;
   if (spanMs > MAX_WINDOW_MS) return fail('Window too large (max 31 days)');
