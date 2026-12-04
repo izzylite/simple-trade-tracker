@@ -10,7 +10,7 @@ import type { Theme } from '@mui/material/styles';
 import {
   ColorType,
   LineStyle,
-  TickMarkType,
+  type AutoscaleInfo,
   type CandlestickStyleOptions,
   type ChartOptions,
   type CreatePriceLineOptions,
@@ -50,40 +50,11 @@ export function getPriceChartColors(theme: Theme): PriceChartColors {
   };
 }
 
-// --- Local-time formatting. Timestamps stay UTC; Intl renders them in local time. ---
-
-const HH_MM: Intl.DateTimeFormatOptions = { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' };
-
-/** The browser's locale and time zone. */
-const dateFormat = (options: Intl.DateTimeFormatOptions) =>
-  new Intl.DateTimeFormat(undefined, options);
-
-const TICK_FORMATS: Record<TickMarkType, Intl.DateTimeFormat> = {
-  [TickMarkType.Year]: dateFormat({ year: 'numeric' }),
-  [TickMarkType.Month]: dateFormat({ month: 'short' }),
-  [TickMarkType.DayOfMonth]: dateFormat({ day: 'numeric', month: 'short' }),
-  [TickMarkType.Time]: dateFormat(HH_MM),
-  [TickMarkType.TimeWithSeconds]: dateFormat({ ...HH_MM, second: '2-digit' }),
-};
-
-const CROSSHAIR_FORMAT = dateFormat({ weekday: 'short', day: 'numeric', month: 'short', ...HH_MM });
-
-/** Our candles always carry unix seconds; the other `Time` shapes are handled for safety. */
-function timeToDate(time: Time): Date {
-  if (typeof time === 'number') return new Date(time * 1000);
-  if (typeof time === 'string') return new Date(time);
-  return new Date(time.year, time.month - 1, time.day);
-}
-
-const formatTick = (time: Time, type: TickMarkType) => TICK_FORMATS[type].format(timeToDate(time));
-const formatCrosshairTime = (time: Time) => CROSSHAIR_FORMAT.format(timeToDate(time));
-
-/** Options that never change: sizing and formatters. Attribution keeps its default (on). */
-export const BASE_CHART_OPTIONS: DeepPartial<ChartOptions> = {
-  autoSize: true,
-  localization: { timeFormatter: formatCrosshairTime },
-  timeScale: { timeVisible: true, secondsVisible: false, tickMarkFormatter: formatTick },
-};
+/**
+ * Options that never change. Attribution keeps its default (on). Time formatting depends
+ * on the served interval: see `chartTimeOptions` (priceChartTime.ts).
+ */
+export const BASE_CHART_OPTIONS: DeepPartial<ChartOptions> = { autoSize: true };
 
 /** Theme-dependent chart options; re-applied when the theme mode changes. */
 export function themedChartOptions(c: PriceChartColors): DeepPartial<ChartOptions> {
@@ -170,5 +141,26 @@ export function toPriceLineOptions(
     lineWidth: 1,
     lineStyle: dashed ? LineStyle.Dashed : LineStyle.Solid,
     axisLabelVisible: true,
+  };
+}
+
+/**
+ * Autoscale result widened to include `prices` (the price lines): lightweight-charts
+ * autoscales to the visible candles only, so an SL or TP beyond them would sit off-screen.
+ * `null` (no visible data) and a null price range pass through unchanged.
+ */
+export function includePricesInRange(
+  info: AutoscaleInfo | null,
+  prices: number[]
+): AutoscaleInfo | null {
+  const finite = prices.filter(Number.isFinite);
+  if (!info?.priceRange || finite.length === 0) return info;
+  const { minValue, maxValue } = info.priceRange;
+  return {
+    ...info,
+    priceRange: {
+      minValue: Math.min(minValue, ...finite),
+      maxValue: Math.max(maxValue, ...finite),
+    },
   };
 }

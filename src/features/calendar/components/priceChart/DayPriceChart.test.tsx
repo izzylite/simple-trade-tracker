@@ -199,6 +199,48 @@ describe('DayPriceChart: collapsing', () => {
   });
 });
 
+describe('DayPriceChart: trades logged while open', () => {
+  const HOUR = 3600_000;
+  /** Serve 1h bars across whatever window is asked for, like the endpoint would. */
+  const serveHourBars = () =>
+    mockUseCandles.mockImplementation((_symbol, w) => {
+      if (!w) return { data: null, loading: false, error: null };
+      const candles = [];
+      for (let t = Math.ceil(w.fromMs / HOUR) * HOUR; t < w.toMs; t += HOUR) {
+        candles.push(candleAt(t / 1000));
+      }
+      return {
+        data: { candles, interval: '1h', source: 'twelvedata' },
+        loading: false,
+        error: null,
+      };
+    });
+
+  it('rebuilds the window for a newer trade, so its markers are kept', () => {
+    serveHourBars();
+    localStorage.setItem(STORAGE_KEY, 'true');
+    const today = new Date(NOW);
+    const at = (offset: number) => new Date(NOW + offset);
+    const first = timedTradeOn('EURUSD', {
+      trade_date: today, entry_time: at(-3 * HOUR), exit_time: at(-2 * HOUR),
+    });
+    const { rerender } = render(<DayPriceChart date={today} trades={[first]} />);
+    expect(chartProps().markers).toHaveLength(2);
+
+    jest.setSystemTime(NOW + 2 * HOUR);
+    const later = timedTradeOn('EURUSD', {
+      trade_date: today, entry_time: at(0.5 * HOUR), exit_time: at(1.5 * HOUR),
+    });
+    rerender(<DayPriceChart date={today} trades={[first, later]} />);
+    expect(mockUseCandles).toHaveBeenLastCalledWith(
+      'EURUSD',
+      dayChartWindow(today, NOW + 2 * HOUR)
+    );
+    expect(chartProps().markers).toHaveLength(4);
+    jest.setSystemTime(NOW);
+  });
+});
+
 describe('DayPriceChart: symbol chips', () => {
   beforeEach(() => {
     localStorage.setItem(STORAGE_KEY, 'true');
@@ -325,7 +367,7 @@ describe('DayPriceChart: states', () => {
     result({ candles: HOUR_BARS, interval: '1h' });
     render(<DayPriceChart date={DAY} trades={[timedTradeOn('EURUSD')]} />);
     expect(mockUseCandles.mock.calls.pop()?.[1]?.interval).toBe('5min');
-    expect(screen.getByText(/Showing 1h candles/)).toBeInTheDocument();
+    expect(screen.getByText(/Showing 1-hour candles/)).toBeInTheDocument();
     expect(screen.getByText(/Twelve Data/)).toBeInTheDocument();
     expect(screen.getByText(/Prices may differ slightly from your broker's feed/))
       .toBeInTheDocument();

@@ -57,7 +57,7 @@ const exit: TradeMarkerSpec = {
 
 type Props = React.ComponentProps<typeof PriceChart>;
 const defaults: Props = {
-  candles, markers: [entry, exit], priceLines: [], precision: 5, height: 320,
+  candles, markers: [entry, exit], priceLines: [], precision: 5, height: 320, interval: '5min',
 };
 
 const renderChart = (props: Partial<Props> = {}, theme = dark) =>
@@ -179,5 +179,36 @@ describe('PriceChart price lines', () => {
     );
     expect(mockSeries.removePriceLine).toHaveBeenCalledTimes(3);
     expect(mockSeries.createPriceLine).toHaveBeenCalledTimes(4);
+  });
+
+  it('autoscales to keep every price line on screen', () => {
+    renderChart({ priceLines: lines });
+    const call = mockSeries.applyOptions.mock.calls
+      .map((c) => c[0])
+      .filter((o) => 'autoscaleInfoProvider' in o)
+      .at(-1);
+    const candleRange = () => ({ priceRange: { minValue: 1.1, maxValue: 1.12 } });
+    expect(call.autoscaleInfoProvider(candleRange)).toEqual({
+      priceRange: { minValue: 1.09, maxValue: 1.15 },
+    });
+  });
+});
+
+describe('PriceChart time axis', () => {
+  const timeVisible = () =>
+    mockChart.applyOptions.mock.calls
+      .map((c) => c[0])
+      .filter((o) => o.timeScale && 'timeVisible' in o.timeScale)
+      .at(-1).timeScale.timeVisible;
+
+  it('shows times of day for intraday candles and dates only for daily ones', () => {
+    const { rerender } = renderChart({ interval: '1h' });
+    expect(timeVisible()).toBe(true);
+    rerender(
+      <ThemeProvider theme={dark}>
+        <PriceChart {...defaults} interval="1day" />
+      </ThemeProvider>
+    );
+    expect(timeVisible()).toBe(false);
   });
 });

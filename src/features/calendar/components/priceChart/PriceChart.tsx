@@ -15,6 +15,7 @@ import {
   CandlestickSeries,
   createChart,
   createSeriesMarkers,
+  type AutoscaleInfoProvider,
   type IChartApi,
   type ISeriesApi,
   type ISeriesMarkersPluginApi,
@@ -23,14 +24,17 @@ import {
 } from 'lightweight-charts';
 import type { ChartCandle } from '../../services/candleService';
 import type { PriceLineSpec, TradeMarkerSpec } from '../../utils/priceChartOverlays';
+import type { ChartInterval } from '../../utils/priceChartWindow';
 import {
   BASE_CHART_OPTIONS,
   candleColors,
   getPriceChartColors,
+  includePricesInRange,
   themedChartOptions,
   toPriceLineOptions,
   toSeriesMarkers,
 } from './priceChartStyle';
+import { chartTimeOptions } from './priceChartTime';
 
 export interface PriceChartProps {
   candles: ChartCandle[];
@@ -39,6 +43,8 @@ export interface PriceChartProps {
   /** Price decimals (see `pricePrecision`). */
   precision: number;
   height: number;
+  /** The interval actually served: daily bars get UTC, date-only time labels. */
+  interval: ChartInterval;
 }
 
 interface ChartHandles {
@@ -73,11 +79,16 @@ const PriceChart: React.FC<PriceChartProps> = ({
   priceLines,
   precision,
   height,
+  interval,
 }) => {
   const theme = useTheme();
   const container = useRef<HTMLDivElement>(null);
   const handles = useChart(container);
   const colors = useMemo(() => getPriceChartColors(theme), [theme]);
+
+  useEffect(() => {
+    handles.current?.chart.applyOptions(chartTimeOptions(interval));
+  }, [handles, interval]);
 
   useEffect(() => {
     handles.current?.chart.applyOptions(themedChartOptions(colors));
@@ -111,6 +122,14 @@ const PriceChart: React.FC<PriceChartProps> = ({
       if (h.alive) lines.forEach((line) => h.series.removePriceLine(line));
     };
   }, [handles, priceLines, colors]);
+
+  // Autoscale only sees candles: widen it so an SL/TP beyond them stays on screen.
+  useEffect(() => {
+    const prices = priceLines.map((line) => line.price);
+    const autoscaleInfoProvider: AutoscaleInfoProvider = (original) =>
+      includePricesInRange(original(), prices);
+    handles.current?.series.applyOptions({ autoscaleInfoProvider });
+  }, [handles, priceLines]);
 
   return <Box ref={container} sx={{ width: '100%', height, minWidth: 0 }} />;
 };

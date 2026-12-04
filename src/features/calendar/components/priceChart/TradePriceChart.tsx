@@ -6,7 +6,9 @@
  * candles, or times it says what is missing instead.
  *
  * Signed-out visitors (public shared calendar / note pages) see nothing: the candle
- * endpoint needs a user session.
+ * endpoint needs a user session. In a read-only view (e.g. a signed-in viewer of someone
+ * else's shared calendar) the "add a tag / add times" hints are left out: the viewer
+ * cannot edit the trade.
  */
 import React, { useMemo } from 'react';
 import { Box, Typography } from '@mui/material';
@@ -58,7 +60,13 @@ const ChartSection: React.FC<{ children: React.ReactNode }> = ({ children }) => 
   </Box>
 );
 
-const TradePriceChart: React.FC<{ trade: Trade }> = ({ trade }) => {
+export interface TradePriceChartProps {
+  trade: Trade;
+  /** The viewer cannot edit the trade: show no hints about missing tags or times. */
+  readOnly?: boolean;
+}
+
+const TradePriceChart: React.FC<TradePriceChartProps> = ({ trade, readOnly = false }) => {
   const { user } = useAuthState();
   const symbol = user ? resolveChartSymbol(trade.tags) : null;
   const chartWindow = useTradeChartWindow(trade);
@@ -70,9 +78,11 @@ const TradePriceChart: React.FC<{ trade: Trade }> = ({ trade }) => {
   );
 
   if (!user) return null;
-  if (!symbol) return <ChartSection><InfoStrip>{NO_SYMBOL_HINT}</InfoStrip></ChartSection>;
+  if (!symbol) {
+    return readOnly ? null : <ChartSection><InfoStrip>{NO_SYMBOL_HINT}</InfoStrip></ChartSection>;
+  }
 
-  const hasTimes = trade.entry_time || trade.exit_time;
+  const showTimesHint = !readOnly && !trade.entry_time && !trade.exit_time;
   return (
     <ChartSection>
       <CandleChartBody
@@ -80,7 +90,7 @@ const TradePriceChart: React.FC<{ trade: Trade }> = ({ trade }) => {
         requestedInterval={chartWindow.interval}
         result={result}
         overlays={overlays}
-        footer={!hasTimes && <InfoStrip sx={{ mt: 1 }}>{NO_TIMES_HINT}</InfoStrip>}
+        footer={showTimesHint && <InfoStrip sx={{ mt: 1 }}>{NO_TIMES_HINT}</InfoStrip>}
       />
     </ChartSection>
   );

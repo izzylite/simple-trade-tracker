@@ -24,7 +24,7 @@ import { formatCurrency } from 'utils/formatters';
 import type { Trade } from '../../types/dualWrite';
 import { useCandles } from '../../hooks/useCandles';
 import { resolveChartSymbol } from '../../utils/priceChartSymbols';
-import { currentMinuteMs, dayChartWindow } from '../../utils/priceChartWindow';
+import { currentMinuteMs, dayChartWindow, MINUTE_MS } from '../../utils/priceChartWindow';
 import { buildChartOverlays } from '../../utils/priceChartOverlays';
 import CandleChartBody from './CandleChartBody';
 
@@ -67,19 +67,30 @@ function groupBySymbol(trades: Trade[]): SymbolGroup[] {
 }
 
 /** A picked symbol belongs to the day it was picked on: another day starts from its default. */
-interface Pick {
+interface SymbolPick {
   dayMs: number;
   symbol: string;
 }
 
 /** The day's symbol groups and the selected one: the user's pick for this day, else the top. */
 function useSymbolSelection(trades: Trade[], dayMs: number) {
-  const [pick, setPick] = useState<Pick | null>(null);
+  const [pick, setPick] = useState<SymbolPick | null>(null);
   const groups = useMemo(() => groupBySymbol(trades), [trades]);
   const pickedSymbol = pick?.dayMs === dayMs ? pick.symbol : null;
   const selected = groups.find((g) => g.symbol === pickedSymbol) ?? groups[0];
   const select = (symbol: string) => setPick({ dayMs, symbol });
   return { groups, selected, select };
+}
+
+/**
+ * The latest entry or exit time among `trades`, rounded up to the minute (0 when none has a
+ * time). A window keyed on it rebuilds when a newer trade is logged, and only then.
+ */
+function latestTradeMinuteMs(trades: Trade[]): number {
+  const times = trades.flatMap((t) => [t.entry_time, t.exit_time])
+    .map((d) => d?.getTime() ?? 0)
+    .filter(Number.isFinite);
+  return Math.ceil(Math.max(0, ...times) / MINUTE_MS) * MINUTE_MS;
 }
 
 /** Open state that survives reloads. */
@@ -176,11 +187,15 @@ const DayPriceChart: React.FC<DayPriceChartProps> = ({ date, trades, isActive = 
   const dayMs = date.getTime();
   const { groups, selected, select } = useSymbolSelection(trades, dayMs);
 
-  // Built when shown, so "now" is fresh then; stable for as long as the chart stays shown.
+  // Built when shown, so "now" is fresh then; stable while the chart stays shown, except
+  // that a newer trade on the symbol rebuilds it (one fetch) so its markers fit the window.
   const shown = open && isActive;
+  const latestMs = latestTradeMinuteMs(selected?.trades ?? []);
   const chartWindow = useMemo(
-    () => (shown ? dayChartWindow(new Date(dayMs), currentMinuteMs()) : null),
-    [shown, dayMs]
+    () => (shown
+      ? dayChartWindow(new Date(dayMs), Math.max(currentMinuteMs(), latestMs))
+      : null),
+    [shown, dayMs, latestMs]
   );
   const symbol = user && shown && selected ? selected.symbol : null;
   const result = useCandles(symbol, symbol ? chartWindow : null);

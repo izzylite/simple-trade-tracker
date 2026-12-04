@@ -13,7 +13,7 @@ import { useIsMobile } from 'hooks/useResponsive';
 import type { CandleResponse } from '../../services/candleService';
 import type { UseCandlesResult } from '../../hooks/useCandles';
 import { pricePrecision } from '../../utils/priceChartSymbols';
-import type { ChartInterval } from '../../utils/priceChartWindow';
+import { CHART_INTERVAL_LABELS, type ChartInterval } from '../../utils/priceChartWindow';
 import type { TradeOverlays } from '../../utils/priceChartOverlays';
 import PriceChart from './PriceChart';
 
@@ -37,7 +37,9 @@ export interface CandleChartBodyProps {
 
 function captionText(data: CandleResponse, requestedInterval: ChartInterval): string {
   const source = `Source: ${SOURCE_LABELS[data.source] ?? data.source}`;
-  const fallback = data.interval !== requestedInterval && `Showing ${data.interval} candles`;
+  const fallback =
+    data.interval !== requestedInterval &&
+    `Showing ${CHART_INTERVAL_LABELS[data.interval]} candles`;
   return [fallback, source, BROKER_CAVEAT].filter(Boolean).join(' · ');
 }
 
@@ -64,6 +66,7 @@ const CandleChartBody: React.FC<CandleChartBodyProps> = ({
         priceLines={overlays.priceLines}
         precision={pricePrecision(symbol)}
         height={height}
+        interval={data.interval}
       />
       <Typography variant="caption" sx={{ display: 'block', mt: 0.75, color: 'text.tertiary' }}>
         {captionText(data, requestedInterval)}

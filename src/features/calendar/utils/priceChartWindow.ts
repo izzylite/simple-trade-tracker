@@ -19,6 +19,16 @@ export const INTERVAL_SECONDS: Record<ChartInterval, number> = {
   '1day': 24 * 60 * 60,
 };
 
+/** Interval names for people, e.g. "Showing 1-hour candles". */
+export const CHART_INTERVAL_LABELS: Record<ChartInterval, string> = {
+  '1min': '1-minute',
+  '5min': '5-minute',
+  '15min': '15-minute',
+  '30min': '30-minute',
+  '1h': '1-hour',
+  '1day': 'daily',
+};
+
 /** Finest first: chooseInterval takes the first one that fits the bar budget. */
 const INTERVALS_FINE_TO_COARSE: ChartInterval[] = ['1min', '5min', '15min', '30min', '1h', '1day'];
 
@@ -28,7 +38,7 @@ export interface ChartWindow {
   interval: ChartInterval;
 }
 
-const MINUTE_MS = 60_000;
+export const MINUTE_MS = 60_000;
 const HOUR_MS = 60 * MINUTE_MS;
 const DAY_MS = 24 * HOUR_MS;
 

@@ -120,6 +120,17 @@ describe('TradePriceChart', () => {
     ).toBeInTheDocument();
   });
 
+  it('read-only (a shared calendar viewer): no owner hints, chart still drawn', () => {
+    result({ candles: HOUR_BARS });
+    const { container } = render(
+      <TradePriceChart trade={makeTrade({ tags: ['Setup:Breakout'] })} readOnly />
+    );
+    expect(container).toBeEmptyDOMElement();
+    render(<TradePriceChart trade={makeTrade({ tags: ['Asset:EURUSD'] })} readOnly />);
+    expect(screen.getByTestId('price-chart')).toBeInTheDocument();
+    expect(screen.queryByText(/Add entry and exit times/)).not.toBeInTheDocument();
+  });
+
   it('names the source and the broker-feed caveat', () => {
     result({ candles: HOUR_BARS });
     render(<TradePriceChart trade={timedTrade()} />);
@@ -133,7 +144,7 @@ describe('TradePriceChart', () => {
     result({ candles: HOUR_BARS, interval: '1h' });
     render(<TradePriceChart trade={timedTrade()} />);
     expect(mockUseCandles.mock.calls[0][1]?.interval).toBe('1min');
-    expect(screen.getByText(/Showing 1h candles/)).toBeInTheDocument();
+    expect(screen.getByText(/Showing 1-hour candles/)).toBeInTheDocument();
     const { markers, priceLines, precision } = chartProps();
     expect(markers.map((m) => [m.kind, m.time])).toEqual([
       ['entry', HOUR_BARS[1].time],

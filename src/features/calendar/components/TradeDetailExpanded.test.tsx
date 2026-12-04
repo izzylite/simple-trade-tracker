@@ -9,7 +9,9 @@ jest.mock('components/common/RichTextEditor', () => ({ __esModule: true, default
 jest.mock('./sharing/ShareButton', () => ({ __esModule: true, default: () => null }));
 jest.mock('./priceChart/TradePriceChart', () => ({
   __esModule: true,
-  default: () => <div data-testid="trade-price-chart" />,
+  default: ({ readOnly }: { readOnly?: boolean }) => (
+    <div data-testid="trade-price-chart" data-read-only={String(Boolean(readOnly))} />
+  ),
 }));
 
 /** Renders, then waits for the lazy price chart so it never settles outside act. */
@@ -46,9 +48,9 @@ describe('TradeDetailExpanded entry/exit tile', () => {
 });
 
 describe('TradeDetailExpanded price chart', () => {
-  it('shows the price chart by default', async () => {
+  it('shows the price chart by default, read-only when the trade view is', async () => {
     await renderTrade({});
-    expect(screen.getByTestId('trade-price-chart')).toBeInTheDocument();
+    expect(screen.getByTestId('trade-price-chart')).toHaveAttribute('data-read-only', 'true');
   });
 
   it('leaves the chart out when showPriceChart is false', async () => {

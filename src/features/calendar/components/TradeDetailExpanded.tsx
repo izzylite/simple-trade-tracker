@@ -582,7 +582,7 @@ const TradeDetailExpanded: React.FC<TradeDetailExpandedProps> = ({
                 {showPriceChart && (
                   // Fallback matches TradePriceChart's height: 260 on phones, 320 otherwise.
                   <Suspense fallback={<Shimmer sx={{ mt: 1.5, height: { xs: 260, sm: 320 } }} />}>
-                    <TradePriceChart trade={trade} />
+                    <TradePriceChart trade={trade} readOnly={isReadOnly} />
                   </Suspense>
                 )}
 
