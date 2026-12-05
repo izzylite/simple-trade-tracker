@@ -86,7 +86,7 @@ const GlobalAIChatFab = lazy(() => import('features/orion/components/aiChat/Glob
 const GlobalTradeViewer = lazy(() => import('features/calendar/components/trades/GlobalTradeViewer'));
 const GlobalTradeOperations = lazy(() => import('features/calendar/components/trades/GlobalTradeOperations'));
 const GlobalEventNotifications = lazy(() => import('features/events/components/notifications/GlobalEventNotifications'));
-// Lazy so lightweight-charts loads only when a chart is first opened.
+// Lazy so Vela loads only when a chart is first opened.
 const ChartDialog = lazy(() => import('features/calendar/components/priceChart/dialog/ChartDialog'));
 
 

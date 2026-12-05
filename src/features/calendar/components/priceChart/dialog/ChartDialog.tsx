@@ -2,14 +2,15 @@
  * ChartDialog: the one place charts live. Read-only: nothing chosen or drawn here is saved.
  *
  * Opened through `useChartDialog().openChart(request)` (ChartDialogContext), which mounts
- * a fresh dialog per request and lazy-loads this module, so lightweight-charts only ships
- * once a chart is opened. Desktop: ~90vw x 80vh with the chart filling it (an exception
- * to the 350 px rule: the dialog exists for a big chart). Phones: full screen.
+ * a fresh dialog per request and lazy-loads this module, so Vela only ships once a chart
+ * is opened. Desktop: ~90vw x 80vh with the chart filling it (an exception to the 350 px
+ * rule: the dialog exists for a big chart). Phones: full screen.
  *
- * Escape while Fib mode is on only leaves Fib mode: useFibTool swallows that keypress
- * before the dialog sees it.
+ * Escape while Fib is armed only disarms it: the dialog takes that keypress in the capture
+ * phase, before Vela's canvas (which would disarm on its own, too early for `onClose` to
+ * tell) and before the dialog's own Escape-to-close. The next Escape closes.
  */
-import React from 'react';
+import React, { useLayoutEffect, useRef } from 'react';
 import { Dialog } from '@mui/material';
 import { useFullScreenDialog } from 'components/common/useFullScreenDialog';
 import { dialogProps } from 'styles/dialogStyles';
@@ -19,6 +20,7 @@ import type { ChartDialogProps, ChartRequest } from '../../../contexts/ChartDial
 import ChartDialogBody from './ChartDialogBody';
 import ChartDialogHeader from './ChartDialogHeader';
 import { isTradeRequest } from './chartDialogRequest';
+import type { FibTool } from '../vela/useVelaFib';
 import { useChartDialogState } from './useChartDialogState';
 
 /**
@@ -34,13 +36,23 @@ const DESKTOP_PAPER_SX = {
   maxHeight: '80vh',
 } as const;
 
+/** The Fib tool of the dialog's content (null while unmounted), for the Escape rule. */
+type FibRef = React.MutableRefObject<FibTool | null>;
+
 const ChartDialogContent: React.FC<{
   request: ChartRequest;
   fullScreen: boolean;
   onClose(): void;
-}> = ({ request, fullScreen, onClose }) => {
+  fibRef: FibRef;
+}> = ({ request, fullScreen, onClose, fibRef }) => {
   const state = useChartDialogState(request);
   const { fib } = state;
+  useLayoutEffect(() => {
+    fibRef.current = fib;
+    return () => {
+      fibRef.current = null;
+    };
+  }, [fib, fibRef]);
   return (
     <>
       <ChartDialogHeader
@@ -70,10 +82,18 @@ const ChartDialogContent: React.FC<{
 const ChartDialog: React.FC<ChartDialogProps> = ({ request, open, onClose }) => {
   const { paperSx } = useDialogTokens();
   const { fullScreen, fullScreenPaperSx } = useFullScreenDialog();
+  const fibRef: FibRef = useRef<FibTool | null>(null);
+  const onKeyDownCapture = (e: React.KeyboardEvent) => {
+    const fib = fibRef.current;
+    if (e.key !== 'Escape' || !fib?.active) return;
+    fib.toggle();
+    e.stopPropagation();
+  };
   return (
     <Dialog
       open={open}
       onClose={onClose}
+      onKeyDownCapture={onKeyDownCapture}
       fullScreen={fullScreen}
       maxWidth={false}
       sx={{ ...dialogProps.sx, zIndex: CHART_DIALOG_Z_INDEX }}
@@ -90,7 +110,12 @@ const ChartDialog: React.FC<ChartDialogProps> = ({ request, open, onClose }) => 
         },
       }}
     >
-      <ChartDialogContent request={request} fullScreen={fullScreen} onClose={onClose} />
+      <ChartDialogContent
+        request={request}
+        fullScreen={fullScreen}
+        onClose={onClose}
+        fibRef={fibRef}
+      />
     </Dialog>
   );
 };

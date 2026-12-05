@@ -1,10 +1,7 @@
 import { makeTrade } from 'test-utils/makeTrade';
 import {
-  alignMarkersToCandles,
-  buildChartOverlays,
   buildTradeOverlays,
   exitMarkerTone,
-  type TradeMarkerSpec,
 } from '../priceChartOverlays';
 
 // Explicit-zone ISO strings keep every test independent of the runner's time zone.
@@ -58,17 +55,6 @@ describe('buildTradeOverlays: markers', () => {
     const trade = makeTrade({ entry_time: new Date('2026-12-01T09:42:00+01:00') });
     const [entry] = buildTradeOverlays(trade, formatUsd).markers;
     expect(entry.time).toBe(Date.UTC(2026, 11, 1, 8, 42) / 1000);
-  });
-
-  it('lands a UTC+1 09:42 entry on the 08:40 UTC candle of 5-minute data', () => {
-    const trade = makeTrade({ entry_time: new Date('2026-12-01T09:42:00+01:00') });
-    const fiveMin = [30, 35, 40, 45].map((m) => ({ time: Date.UTC(2026, 11, 1, 8, m) / 1000 }));
-    const [entry] = alignMarkersToCandles(
-      buildTradeOverlays(trade, formatUsd).markers,
-      fiveMin,
-      '5min'
-    );
-    expect(entry.time).toBe(1796114400);
   });
 
   it('carries direction and outcome and orders entry before exit', () => {
@@ -142,89 +128,5 @@ describe('exitMarkerTone', () => {
     expect(exitMarkerTone('↑ +$5.00')).toBe('win');
     expect(exitMarkerTone('↓ −$5.00')).toBe('loss');
     expect(exitMarkerTone('$0')).toBe('flat');
-  });
-});
-
-describe('alignMarkersToCandles', () => {
-  const H = 3600;
-  // Index 1h bars stamped at :30, like Yahoo's.
-  const candles = [0, 1, 2].map((i) => ({ time: 1800 + i * H }));
-  const marker = (time: number, kind: TradeMarkerSpec['kind'] = 'entry'): TradeMarkerSpec => ({
-    time, kind, direction: null, outcome: 'win', text: kind,
-  });
-
-  it('moves a marker onto the last candle at or before its time', () => {
-    expect(alignMarkersToCandles([marker(H)], candles, '1h').map((m) => m.time)).toEqual([1800]);
-    expect(alignMarkersToCandles([marker(1800)], candles, '1h')[0].time).toBe(1800);
-  });
-
-  it('drops markers before the first candle or past the last candle plus one interval', () => {
-    const last = candles[2].time;
-    const kept = alignMarkersToCandles(
-      [marker(0), marker(last + H - 1, 'exit'), marker(last + H)],
-      candles,
-      '1h'
-    );
-    expect(kept.map((m) => [m.kind, m.time])).toEqual([['exit', last]]);
-  });
-
-  it('returns markers sorted by time', () => {
-    const out = alignMarkersToCandles([marker(2 * H, 'exit'), marker(H)], candles, '1h');
-    expect(out.map((m) => m.kind)).toEqual(['entry', 'exit']);
-  });
-
-  it('puts a first-hour entry on the :30 index bar it falls in', () => {
-    const utc = (h: number, m: number) => Date.UTC(2026, 11, 1, h, m) / 1000;
-    const indexBars = [14, 15, 16].map((h) => ({ time: utc(h, 30) }));
-    const out = alignMarkersToCandles([marker(utc(14, 45))], indexBars, '1h');
-    expect(out.map((m) => m.time)).toEqual([utc(14, 30)]);
-  });
-
-  it('puts a 10:45 entry on the 10:30 bar, and on the 10:00 bar of on-the-hour data', () => {
-    const utc = (h: number, m: number) => Date.UTC(2026, 11, 1, h, m) / 1000;
-    const at30 = [9, 10, 11].map((h) => ({ time: utc(h, 30) }));
-    const onHour = [9, 10, 11].map((h) => ({ time: utc(h, 0) }));
-    expect(alignMarkersToCandles([marker(utc(10, 45))], at30, '1h')[0].time).toBe(utc(10, 30));
-    expect(alignMarkersToCandles([marker(utc(10, 45))], onHour, '1h')[0].time).toBe(utc(10, 0));
-  });
-
-  it('returns nothing when there are no candles', () => {
-    expect(alignMarkersToCandles([marker(H)], [], '1h')).toEqual([]);
-  });
-});
-
-describe('buildChartOverlays', () => {
-  const H = 3600;
-  const hourBars = [0, 1, 2, 3].map((i) => ({ time: i * H }));
-  const timed = (entry: number, exit: number, extra = {}) =>
-    makeTrade({
-      amount: 10,
-      trade_type: 'win',
-      entry_price: 1.1,
-      stop_loss: 1.09,
-      entry_time: new Date(entry * 1000),
-      exit_time: new Date(exit * 1000),
-      ...extra,
-    });
-
-  it("keeps a lone trade's price lines and puts its markers on candles", () => {
-    const out = buildChartOverlays([timed(H + 600, 2 * H + 600)], hourBars, '1h', formatUsd);
-    expect(out.markers.map((m) => [m.kind, m.time])).toEqual([['entry', H], ['exit', 2 * H]]);
-    expect(out.priceLines.map((l) => l.kind)).toEqual(['entry', 'sl']);
-  });
-
-  it("merges every trade's markers in time order, with no price lines for several", () => {
-    const late = timed(2 * H + 60, 3 * H + 60);
-    const early = timed(60, H + 60);
-    const out = buildChartOverlays([late, early], hourBars, '1h', formatUsd);
-    expect(out.markers.map((m) => m.time)).toEqual([0, H, 2 * H, 3 * H]);
-    expect(out.priceLines).toEqual([]);
-  });
-
-  it('returns nothing for no trades', () => {
-    expect(buildChartOverlays([], hourBars, '1h', formatUsd)).toEqual({
-      markers: [],
-      priceLines: [],
-    });
   });
 });

@@ -1,17 +1,17 @@
 /**
- * Which trades the chart dialog marks and which price lines it draws. Pure.
+ * Which trades the chart dialog marks and how they are drawn. Pure.
  */
 import { formatCurrency } from 'utils/formatters';
 import type { Trade } from '../../../types/dualWrite';
 import { resolveChartSymbol } from '../../../utils/priceChartSymbols';
-import {
-  buildChartOverlays,
-  buildTradeOverlays,
-  type TradeOverlays,
-} from '../../../utils/priceChartOverlays';
 import type { ChartInterval, ChartWindow } from '../../../utils/priceChartWindow';
+import {
+  buildTradeDrawings,
+  type DrawingSpec,
+  type TradeDrawingColors,
+} from '../vela/tradeDrawings';
 
-const NO_OVERLAYS: TradeOverlays = { markers: [], priceLines: [] };
+const NO_DRAWINGS: DrawingSpec[] = [];
 
 /**
  * The trades to mark on `symbol`: the lean query's rows, with the request's own full trade
@@ -26,20 +26,18 @@ export function chartDialogTrades(seeds: Trade[], lean: Trade[], symbol: string 
 }
 
 /**
- * Every trade's markers, each on its candle. Entry/exit/SL/TP lines for the focused trade
- * when it is on the chart, else only when exactly one trade is (several would clutter it).
+ * The trades' drawings, once candles are on the chart (the served interval sizes an open
+ * position). Levels (position or SL/TP rays) go to the focused trade, else a lone one.
  */
-export function chartDialogOverlays(
+export function chartDialogDrawings(
   trades: Trade[],
   focusTradeId: string | null,
-  candles: ReadonlyArray<{ time: number }>,
-  interval: ChartInterval | null
-): TradeOverlays {
-  if (interval === null || candles.length === 0) return NO_OVERLAYS;
-  const overlays = buildChartOverlays(trades, candles, interval, formatCurrency);
-  const focus = focusTradeId === null ? undefined : trades.find((t) => t.id === focusTradeId);
-  if (!focus) return overlays;
-  return { ...overlays, priceLines: buildTradeOverlays(focus, formatCurrency).priceLines };
+  hasCandles: boolean,
+  interval: ChartInterval | null,
+  colors: TradeDrawingColors
+): DrawingSpec[] {
+  if (interval === null || !hasCandles) return NO_DRAWINGS;
+  return buildTradeDrawings(trades, focusTradeId, colors, formatCurrency, interval);
 }
 
 /** One key per initial window: the chart fits once per key and holds still on prepends. */

@@ -6,7 +6,7 @@
  * reach the same dialog.
  *
  * This file imports no chart code: the dialog component is passed in by the app, lazily
- * loaded, so lightweight-charts stays out of the main bundle and is fetched only when a
+ * loaded, so Vela stays out of the main bundle and is fetched only when a
  * chart is first opened. While that chunk downloads, a light spinner stands in for the
  * dialog so the click has feedback. Signed-out viewers cannot fetch candles, so
  * `openChart` does nothing for them and no dialog renders.

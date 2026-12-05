@@ -1,7 +1,7 @@
 import { makeTrade } from 'test-utils/makeTrade';
 import { anchoredWindow } from '../../../utils/chartHistory';
 import { dayChartWindow, tradeChartWindow } from '../../../utils/priceChartWindow';
-import { chartDialogOverlays, chartDialogTrades, chartFitKey } from './chartDialogData';
+import { chartDialogDrawings, chartDialogTrades, chartFitKey } from './chartDialogData';
 import { requestTrades, resolveChartRequest, windowCentreMs } from './chartDialogRequest';
 
 const NOW = Date.UTC(2026, 11, 4, 12);
@@ -92,29 +92,24 @@ describe('chartDialogTrades', () => {
   });
 });
 
-describe('chartDialogOverlays', () => {
-  // 5-min bars covering both trades' times.
-  const start = Date.UTC(2026, 11, 1, 9) / 1000;
-  const candles = Array.from({ length: 30 }, (_, i) => ({ time: start + i * 300 }));
+describe('chartDialogDrawings', () => {
+  const COLORS = { win: 'green', loss: 'red', flat: 'grey', neutral: 'violet' };
   const focus = timed(['Asset:EURUSD'], { entry_price: 1.1, stop_loss: 1.09, take_profit: 1.12 });
   const other = timed(['Asset:EURUSD'], { entry_price: 1.2, stop_loss: 1.19 });
+  const types = (trades: typeof focus[], focusId: string | null) =>
+    chartDialogDrawings(trades, focusId, true, '5min', COLORS).map((d) => d.type).sort();
 
-  it("marks every trade but draws only the focused trade's lines", () => {
-    const overlays = chartDialogOverlays([other, focus], focus.id, candles, '5min');
-    expect(overlays.markers).toHaveLength(4);
-    expect(overlays.priceLines.map((l) => l.price).sort()).toEqual([1.09, 1.1, 1.12]);
+  it("marks every trade but draws only the focused trade's levels", () => {
+    expect(types([other, focus], focus.id)).toEqual(['iconstamp', 'iconstamp', 'position']);
   });
 
-  it('draws lines for a lone trade, none for several without a focus', () => {
-    expect(chartDialogOverlays([other], null, candles, '5min').priceLines).toHaveLength(2);
-    expect(chartDialogOverlays([other, focus], null, candles, '5min').priceLines).toEqual([]);
+  it('draws levels for a lone trade, none for several without a focus', () => {
+    expect(types([other], null)).toEqual(['hray', 'iconstamp']);
+    expect(types([other, focus], null)).toEqual(['iconstamp', 'iconstamp']);
   });
 
   it('has nothing to draw before candles arrive', () => {
-    expect(chartDialogOverlays([focus], focus.id, [], '5min')).toEqual({
-      markers: [],
-      priceLines: [],
-    });
-    expect(chartDialogOverlays([focus], focus.id, candles, null).markers).toEqual([]);
+    expect(chartDialogDrawings([focus], focus.id, false, '5min', COLORS)).toEqual([]);
+    expect(chartDialogDrawings([focus], focus.id, true, null, COLORS)).toEqual([]);
   });
 });

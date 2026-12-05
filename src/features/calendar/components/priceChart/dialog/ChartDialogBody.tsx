@@ -3,7 +3,8 @@
  * market-closed states, and a footer with the source caption and the pan-back notes.
  *
  * The chart stays mounted while a new symbol or candle size loads (the cover hides it),
- * so the Fib tool keeps its chart and the view refits once the new candles land.
+ * so the Fib tool and the trade drawings keep their chart, and the view refits once the new
+ * candles land.
  */
 import React from 'react';
 import { Box, Button, Typography } from '@mui/material';
@@ -11,7 +12,7 @@ import InfoStrip from 'components/common/InfoStrip';
 import Shimmer from 'components/Shimmer';
 import { SAFE_AREA_BOTTOM } from 'components/common/useFullScreenDialog';
 import { MARKET_CLOSED, NO_SYMBOL_HINT, chartCaption } from '../chartCaptions';
-import PriceChart from '../PriceChart';
+import VelaChart from '../vela/VelaChart';
 import type { ChartDialogState } from './useChartDialogState';
 
 const PICK_SYMBOL_HINT = 'Pick a symbol to see its chart';
@@ -50,19 +51,15 @@ const ChartArea: React.FC<{ state: ChartDialogState; noSymbolHint: string }> = (
   state,
   noSymbolHint,
 }) => {
-  const { history, overlays } = state;
+  const { history } = state;
   if (state.awaitingSymbol) return <Cover padded={false}><Shimmer /></Cover>;
   if (state.symbol === null) return <Cover><InfoStrip>{noSymbolHint}</InfoStrip></Cover>;
   return (
     <>
-      {/* No padding: Fib reads pointer positions relative to this box's corner. */}
-      <Box ref={state.setChartContainer} sx={{ position: 'absolute', inset: 0 }}>
-        <PriceChart
+      <Box sx={{ position: 'absolute', inset: 0 }}>
+        <VelaChart
           candles={history.candles}
-          markers={overlays.markers}
-          priceLines={overlays.priceLines}
           precision={state.precision}
-          height="100%"
           interval={history.servedInterval ?? state.chartWindow.interval}
           fitKey={state.fitKey ?? undefined}
           onNearStart={state.onNearStart}

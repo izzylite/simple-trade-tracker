@@ -5,13 +5,6 @@ import { createAppTheme } from 'theme';
 import { getPriceChartColors } from '../priceChartStyle';
 import VelaChart, { type VelaChartProps } from './VelaChart';
 
-// priceChartStyle still imports lightweight-charts (ESM, unparseable by CRA Jest) for
-// PriceChart; only its enums are touched at import time. Drop this once that is trimmed.
-jest.mock('lightweight-charts', () => ({
-  ColorType: { Solid: 'solid' },
-  LineStyle: { Solid: 0, Dashed: 2 },
-}));
-
 // Jest cannot run Vela (ESM + WebGL): a fake class records what VelaChart asks of it.
 // CRA resets jest.fn mocks before each test, so the fakes are built per instance.
 jest.mock('@luxalgo/vela', () => {

@@ -1,5 +1,6 @@
 import React from 'react';
 import {
+  act,
   fireEvent,
   render as rtlRender,
   renderHook,
@@ -21,9 +22,12 @@ import { useChartTrades } from '../../../hooks/useChartTrades';
 import { getTradeRepository } from '../../../services/calendarService';
 import { anchoredWindow, centredWindow } from '../../../utils/chartHistory';
 import { tradeChartWindow, type ChartWindow } from '../../../utils/priceChartWindow';
-import { useFibTool, type FibTool } from '../fib/useFibTool';
-import type { PriceChartProps } from '../PriceChart';
-import type { ChartApiHandles } from '../usePriceChartRange';
+import type { Vela } from '@luxalgo/vela';
+import { fakeVelaChart } from '../vela/testing/fakeVelaChart';
+import type { DrawingSpec } from '../vela/tradeDrawings';
+import { useTradeDrawings } from '../vela/useTradeDrawings';
+import { useVelaFib, type FibTool } from '../vela/useVelaFib';
+import type { VelaChartProps } from '../vela/VelaChart';
 import { Z_INDEX } from 'styles/zIndex';
 import ChartDialog, { CHART_DIALOG_Z_INDEX } from './ChartDialog';
 import { windowCentreMs } from './chartDialogRequest';
@@ -36,21 +40,19 @@ jest.mock('contexts/AuthStateContext', () => ({ useAuthState: jest.fn() }));
 jest.mock('../../../hooks/useCandleHistory', () => ({ useCandleHistory: jest.fn() }));
 jest.mock('../../../hooks/useChartTrades', () => ({ useChartTrades: jest.fn() }));
 jest.mock('../../../services/calendarService', () => ({ getTradeRepository: jest.fn() }));
-jest.mock('../fib/useFibTool', () => ({ useFibTool: jest.fn() }));
-jest.mock('lightweight-charts', () => ({
-  MismatchDirection: { NearestLeft: -1, None: 0, NearestRight: 1 },
-}));
+jest.mock('../vela/useVelaFib', () => ({ useVelaFib: jest.fn() }));
+jest.mock('../vela/useTradeDrawings', () => ({ useTradeDrawings: jest.fn() }));
 jest.mock('../../../utils/priceChartWindow', () => ({
   ...jest.requireActual('../../../utils/priceChartWindow'),
   currentMinuteMs: () => MOCK_NOW,
 }));
 /** When set, the stand-in chart hands this over through onChartReady. */
-let mockChartApi: ChartApiHandles | null = null;
+let mockChartApi: Vela | null = null;
 /** The props of the stand-in chart's last render (functions included). */
-let mockChartProps: PriceChartProps | null = null;
-jest.mock('../PriceChart', () => {
+let mockChartProps: VelaChartProps | null = null;
+jest.mock('../vela/VelaChart', () => {
   const { useEffect } = jest.requireActual('react');
-  const StandInChart = (props: PriceChartProps) => {
+  const StandInChart = (props: VelaChartProps) => {
     mockChartProps = props;
     useEffect(() => {
       if (!mockChartApi) return undefined;
@@ -66,7 +68,8 @@ const mockAuth = useAuthState as jest.MockedFunction<typeof useAuthState>;
 const mockHistory = useCandleHistory as jest.MockedFunction<typeof useCandleHistory>;
 const mockChartTrades = useChartTrades as jest.MockedFunction<typeof useChartTrades>;
 const mockRepo = getTradeRepository as jest.MockedFunction<typeof getTradeRepository>;
-const mockFibTool = useFibTool as jest.MockedFunction<typeof useFibTool>;
+const mockFibTool = useVelaFib as jest.MockedFunction<typeof useVelaFib>;
+const mockTradeDrawings = useTradeDrawings as jest.MockedFunction<typeof useTradeDrawings>;
 
 const theme = createAppTheme('dark');
 const start = Date.UTC(2026, 11, 1, 9) / 1000;
@@ -104,6 +107,7 @@ beforeEach(() => {
   loadOlder = jest.fn();
   fib = { active: false, hasFib: false, toggle: jest.fn(), clear: jest.fn() };
   mockFibTool.mockImplementation(() => fib);
+  mockTradeDrawings.mockReturnValue(new Set());
   mockChartTrades.mockReturnValue({ trades: [], error: null });
   getRecentTradeTags = jest.fn().mockResolvedValue([['Asset:GBPUSD'], ['Asset:GBPUSD']]);
   mockRepo.mockReturnValue({ getRecentTradeTags } as unknown as ReturnType<
@@ -134,9 +138,14 @@ const lastWindow = (): [string | null, ChartWindow | null] => {
   const [symbol, w] = mockHistory.mock.calls.at(-1)!;
   return [symbol, w];
 };
-const chartProps = (): PriceChartProps =>
+const chartProps = (): VelaChartProps =>
   JSON.parse(screen.getByTestId('price-chart').getAttribute('data-props')!);
 const intervalButton = (name: string) => screen.getByRole('button', { name: `${name} candles` });
+/** The trade drawing specs of the latest render. */
+const lastSpecs = (): DrawingSpec[] => mockTradeDrawings.mock.calls.at(-1)![1];
+const specTypes = () => lastSpecs().map((d) => d.type).sort();
+const anchorPrices = (d: DrawingSpec) =>
+  (d.init.anchors as Array<{ price: number }>).map((a) => a.price).sort();
 
 const trade = makeTrade({
   tags: ['Asset:EURUSD'],
@@ -158,7 +167,7 @@ describe('ChartDialog opened on a trade', () => {
     expect(chartProps().fitKey).toBe(
       `EURUSD|${tradeWindow.interval}|${tradeWindow.fromMs}|${tradeWindow.toMs}`
     );
-    expect(chartProps().height).toBe('100%');
+    expect(chartProps().interval).toBe(tradeWindow.interval);
   });
 
   it('re-requests a 1h window centred on the trade and clears the Fib on a new size', () => {
@@ -181,7 +190,7 @@ describe('ChartDialog opened on a trade', () => {
       .toBeInTheDocument();
   });
 
-  it("marks every trade on the symbol but draws only the focused trade's lines", () => {
+  it("marks every trade on the symbol but draws only the focused trade's levels", () => {
     const other = makeTrade({
       tags: ['Asset:EURUSD'],
       entry_price: 1.3,
@@ -191,9 +200,10 @@ describe('ChartDialog opened on a trade', () => {
     });
     mockChartTrades.mockReturnValue({ trades: [other], error: null });
     openWith({ trade });
-    const props = chartProps();
-    expect(props.markers).toHaveLength(4);
-    expect(props.priceLines.map((l) => l.price).sort()).toEqual([1.09, 1.1, 1.12]);
+    // Both entries are marked; only the focused trade gets its levels (one position).
+    expect(specTypes()).toEqual(['iconstamp', 'iconstamp', 'position']);
+    const position = lastSpecs().find((d) => d.type === 'position')!;
+    expect(anchorPrices(position)).toEqual([1.09, 1.1, 1.12]);
     expect(mockChartTrades).toHaveBeenLastCalledWith(
       trade.calendar_id, 'EURUSD', BARS[0].time * 1000, tradeWindow.toMs
     );
@@ -303,13 +313,13 @@ describe('ChartDialog opened from the toolbar or a day', () => {
   it("opens a day on its most-traded symbol and marks the day's trades without lines", () => {
     const second = makeTrade({
       tags: ['Asset:EURUSD'],
+      entry_price: 1.15,
       stop_loss: 1.05,
       entry_time: new Date(BARS[50].time * 1000),
     });
     openWith({ date: new Date(2026, 11, 1), trades: [trade, second], calendarId: 'cal-1' });
     expect(lastWindow()[0]).toBe('EURUSD');
-    expect(chartProps().markers).toHaveLength(3);
-    expect(chartProps().priceLines).toEqual([]);
+    expect(specTypes()).toEqual(['iconstamp', 'iconstamp']);
   });
 });
 
@@ -352,7 +362,7 @@ describe('ChartDialog Fib, close and access', () => {
   });
 
   it('wires the Fib toggle and Clear to the tool', () => {
-    mockChartApi = fakeChartApi();
+    mockChartApi = fakeVelaChart().chart;
     fib = { ...fib, active: true, hasFib: true };
     openWith({ trade });
     const fibButton = screen.getByRole('button', { name: 'Fibonacci retracement' });
@@ -364,8 +374,8 @@ describe('ChartDialog Fib, close and access', () => {
   });
 
   it('leaves Fib mode on Escape without closing the dialog', () => {
-    mockChartApi = fakeChartApi();
-    mockFibTool.mockImplementation(jest.requireActual('../fib/useFibTool').useFibTool);
+    mockChartApi = fakeVelaChart().chart;
+    mockFibTool.mockImplementation(jest.requireActual('../vela/useVelaFib').useVelaFib);
     const onClose = jest.fn();
     rtlRender(
       <ThemeProvider theme={theme}>
@@ -381,6 +391,33 @@ describe('ChartDialog Fib, close and access', () => {
     expect(onClose).not.toHaveBeenCalled();
     fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("disarms Fib and removes the user's drawings on a new candle size", () => {
+    const fake = fakeVelaChart();
+    mockChartApi = fake.chart;
+    mockFibTool.mockImplementation(jest.requireActual('../vela/useVelaFib').useVelaFib);
+    openWith({ trade });
+    const fibButton = screen.getByRole('button', { name: 'Fibonacci retracement' });
+    fireEvent.click(fibButton);
+    expect(fibButton).toHaveAttribute('aria-pressed', 'true');
+    act(() => fake.place('user-fib'));
+    fireEvent.click(intervalButton('1-hour'));
+    expect(fibButton).toHaveAttribute('aria-pressed', 'false');
+    expect(fake.drawings.removeMany).toHaveBeenCalledWith(['user-fib']);
+    expect(screen.getByRole('button', { name: 'Clear' })).toBeDisabled();
+  });
+
+  it("centres a toolbar chart's new candle size on the visible range (ms)", async () => {
+    const fake = fakeVelaChart();
+    const centre = Date.UTC(2026, 10, 20, 12);
+    fake.getVisibleRange.mockReturnValue({ from: centre - 3_600_000, to: centre + 3_600_000 });
+    mockChartApi = fake.chart;
+    openWith({ calendarId: 'cal-7' });
+    const fibButton = screen.getByRole('button', { name: 'Fibonacci retracement' });
+    await waitFor(() => expect(fibButton).toBeEnabled());
+    fireEvent.click(intervalButton('15-minute'));
+    expect(lastWindow()).toEqual(['GBPUSD', centredWindow(centre, '15min', NOW)]);
   });
 
   it('closes from the close button', async () => {
@@ -424,14 +461,3 @@ describe('ChartDialog Fib, close and access', () => {
     spy.mockRestore();
   });
 });
-
-/** Enough of a chart for the real useFibTool: options, a primitive slot, a time scale. */
-function fakeChartApi(): ChartApiHandles {
-  const chart = {
-    applyOptions: jest.fn(),
-    options: () => ({ handleScroll: {}, handleScale: {} }),
-    timeScale: () => ({ getVisibleRange: () => null }),
-  };
-  const series = { attachPrimitive: jest.fn(), detachPrimitive: jest.fn() };
-  return { chart, series } as unknown as ChartApiHandles;
-}

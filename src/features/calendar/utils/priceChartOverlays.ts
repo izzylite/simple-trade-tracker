@@ -1,9 +1,8 @@
 /**
- * Markers and price lines drawn over a trade's chart, as plain specs the chart
- * component turns into lightweight-charts primitives.
+ * Markers and price lines for a trade's chart, as plain specs that the chart's trade
+ * drawings (`priceChart/vela/tradeDrawings.ts`) turn into Vela drawings.
  */
 import type { Trade, TradeDirection } from 'features/calendar/types/dualWrite';
-import { INTERVAL_SECONDS, type ChartInterval } from './priceChartWindow';
 
 export interface PriceLineSpec {
   price: number;
@@ -12,10 +11,7 @@ export interface PriceLineSpec {
 }
 
 export interface TradeMarkerSpec {
-  /**
-   * Unix seconds. From `buildTradeOverlays` this is the raw trade time;
-   * `alignMarkersToCandles` moves it onto the candle that contains it.
-   */
+  /** Unix seconds: the raw trade time. */
   time: number;
   kind: 'entry' | 'exit';
   direction: TradeDirection | null;
@@ -91,9 +87,8 @@ function buildMarkers(trade: Trade, formatAmount: (n: number) => string): TradeM
  * `formatAmount(Math.abs(amount))`. `formatAmount` returns the whole money string,
  * currency symbol included (e.g. `formatCurrency` from utils/formatters).
  *
- * Marker times are the raw trade times, not snapped to any interval grid: bars are not
- * always on that grid (index 1h bars start at :30), so only `alignMarkersToCandles`,
- * which sees the real candles, positions them.
+ * Marker times are the raw trade times, not snapped to any interval grid (bars are not
+ * always on it: index 1h bars start at :30).
  */
 export function buildTradeOverlays(
   trade: Trade,
@@ -112,54 +107,4 @@ export function buildTradeOverlays(
 export function exitMarkerTone(text: string): MarkerTone {
   if (text.startsWith(UP)) return 'win';
   return text.startsWith(DOWN) ? 'loss' : 'flat';
-}
-
-/** Time of the last candle at or before `time`; candles are sorted ascending. */
-function lastCandleAtOrBefore(candles: ReadonlyArray<{ time: number }>, time: number): number {
-  let lo = 0;
-  let hi = candles.length - 1;
-  while (lo < hi) {
-    const mid = Math.ceil((lo + hi) / 2);
-    if (candles[mid].time <= time) lo = mid;
-    else hi = mid - 1;
-  }
-  return candles[lo].time;
-}
-
-/**
- * Put each marker on an existing candle, as lightweight-charts requires: the last candle
- * at or before the marker's time (index 1h bars can be stamped at :30, not :00). Markers
- * before the first candle, or at or past the last candle plus one interval, are dropped.
- * The result is sorted by time. `candles` must be sorted ascending.
- */
-export function alignMarkersToCandles(
-  markers: TradeMarkerSpec[],
-  candles: ReadonlyArray<{ time: number }>,
-  interval: ChartInterval
-): TradeMarkerSpec[] {
-  if (candles.length === 0) return [];
-  const first = candles[0].time;
-  const end = candles[candles.length - 1].time + INTERVAL_SECONDS[interval];
-  return markers
-    .filter((m) => m.time >= first && m.time < end)
-    .map((m) => ({ ...m, time: lastCandleAtOrBefore(candles, m.time) }))
-    .sort((a, b) => a.time - b.time);
-}
-
-/**
- * The overlays for the trades drawn on one chart: every trade's markers, each on its candle
- * and sorted by time. Price lines come only from a lone trade, because several trades'
- * entry/SL/TP lines would clutter the chart.
- */
-export function buildChartOverlays(
-  trades: Trade[],
-  candles: ReadonlyArray<{ time: number }>,
-  interval: ChartInterval,
-  formatAmount: (n: number) => string
-): TradeOverlays {
-  const built = trades.map((trade) => buildTradeOverlays(trade, formatAmount));
-  return {
-    markers: alignMarkersToCandles(built.flatMap((o) => o.markers), candles, interval),
-    priceLines: built.length === 1 ? built[0].priceLines : [],
-  };
 }

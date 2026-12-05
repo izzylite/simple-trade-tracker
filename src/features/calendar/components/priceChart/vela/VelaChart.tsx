@@ -23,7 +23,7 @@ import { logger } from 'utils/logger';
 import type { ChartCandle } from '../../../services/candleService';
 import type { ChartInterval } from '../../../utils/priceChartWindow';
 import { getPriceChartColors } from '../priceChartStyle';
-import { useStableCallback } from '../usePriceChartRange';
+import { useStableCallback } from './useStableCallback';
 import { isNearOldest, toVelaBars, toVelaTimeframe, type VelaBar } from './velaAdapter';
 import { velaTheme } from './velaTheme';
 
