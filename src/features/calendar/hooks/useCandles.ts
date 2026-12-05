@@ -82,6 +82,19 @@ function loadCandles(symbol: string, w: ChartWindow): Promise<CandleResponse> {
   return request;
 }
 
+/**
+ * A window's candles through the shared cache: a fresh cached response is returned
+ * as-is (and touched), otherwise the fetch joins any in-flight request for the same key.
+ * For callers that fetch imperatively, e.g. the chart dialog's paged history.
+ */
+export function loadCandlesCached(symbol: string, w: ChartWindow): Promise<CandleResponse> {
+  const key = candleKey(symbol, w);
+  const hit = peekCache(key);
+  if (!hit) return loadCandles(symbol, w);
+  storeCache(key, hit);
+  return Promise.resolve(hit.response);
+}
+
 /** Empty the cache and forget in-flight requests. For tests. */
 export function clearCandleCache(): void {
   cache.clear();
@@ -97,7 +110,7 @@ interface Settled {
 const IDLE: UseCandlesResult = { data: null, loading: false, error: null };
 const LOADING: UseCandlesResult = { data: null, loading: true, error: null };
 
-const errorMessage = (err: unknown) => (err instanceof Error ? err.message : String(err));
+export const errorMessage = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
 export function useCandles(symbol: string | null, w: ChartWindow | null): UseCandlesResult {
   const fromMs = w?.fromMs ?? null;

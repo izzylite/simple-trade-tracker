@@ -10,6 +10,7 @@ import {
 } from '../priceChartWindow';
 import {
   HISTORY_CHUNK_BARS,
+  SERVER_MAX_BARS,
   anchoredWindow,
   centredWindow,
   maxWindowMs,
@@ -115,6 +116,32 @@ describe('previousChunkWindow', () => {
     const w = previousChunkWindow(NOW / 1000, '1day');
     expect(span(w)).toBe(300 * DAY_MS);
     expect(span(w)).toBeLessThanOrEqual(maxWindowMs('1day'));
+  });
+});
+
+describe('previousChunkWindow with a bar count (empty-chunk probes)', () => {
+  it('spans the requested bars, ending at the oldest bar', () => {
+    const w = previousChunkWindow(NOW / 1000, '1min', SERVER_MAX_BARS);
+    expect(SERVER_MAX_BARS).toBe(2000);
+    expect(w.toMs).toBe(NOW);
+    expect(span(w)).toBe(2000 * MINUTE_MS);
+  });
+
+  it('clamps the bar count to the 2000-bar server cap', () => {
+    expect(span(previousChunkWindow(NOW / 1000, '1min', 5000))).toBe(2000 * MINUTE_MS);
+  });
+
+  it('clamps the span to the per-interval server cap', () => {
+    expect(span(previousChunkWindow(NOW / 1000, '1h', 2000))).toBe(maxWindowMs('1h'));
+    expect(span(previousChunkWindow(NOW / 1000, '1day', 2000))).toBe(maxWindowMs('1day'));
+  });
+
+  it('stays within both caps for every interval at the probe size', () => {
+    ALL_INTERVALS.forEach((interval) => {
+      const w = previousChunkWindow(NOW / 1000, interval, SERVER_MAX_BARS);
+      expect(span(w)).toBeLessThanOrEqual(maxWindowMs(interval));
+      expect(span(w) / (INTERVAL_SECONDS[interval] * 1000)).toBeLessThanOrEqual(2000);
+    });
   });
 });
 

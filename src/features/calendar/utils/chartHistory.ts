@@ -17,6 +17,9 @@ import {
 /** Bars in the initial window and in each pan-back chunk. */
 export const HISTORY_CHUNK_BARS = TARGET_BARS;
 
+/** The server's per-request bar cap; also the probe size after an empty chunk. */
+export const SERVER_MAX_BARS = 2000;
+
 /** Empty chunks in a row (market closed) before paging gives up. */
 const MAX_EMPTY_CHUNKS = 3;
 /** Calendar days of emptiness before paging gives up, whatever the chunk size. */
@@ -31,9 +34,9 @@ export function maxWindowMs(interval: ChartInterval): number {
   return interval === '1day' ? 730 * DAY_MS : 31 * DAY_MS;
 }
 
-/** 300 bars of `interval`, clamped to the server cap and to at least one hour. */
-function chunkSpanMs(interval: ChartInterval): number {
-  const barsMs = HISTORY_CHUNK_BARS * INTERVAL_SECONDS[interval] * 1000;
+/** `bars` of `interval` (≤ 2000), clamped to the server span cap and to at least one hour. */
+function chunkSpanMs(interval: ChartInterval, bars: number = HISTORY_CHUNK_BARS): number {
+  const barsMs = Math.min(bars, SERVER_MAX_BARS) * INTERVAL_SECONDS[interval] * 1000;
   return Math.min(Math.max(barsMs, HOUR_MS), maxWindowMs(interval));
 }
 
@@ -55,13 +58,19 @@ export function centredWindow(
 }
 
 /**
- * The 300 bars before the oldest bar loaded (`oldestBarSec`, unix seconds). The window
- * ends AT that bar and the server treats `to` as inclusive, so the response can repeat
- * the oldest bar: callers drop candles with `time >= oldestBarSec`.
+ * The `bars` (default 300) before the oldest bar loaded (`oldestBarSec`, unix seconds),
+ * clamped to the server caps. After an empty chunk the caller probes with
+ * SERVER_MAX_BARS so a closed market is crossed in fewer requests. The window ends AT
+ * that bar and the server treats `to` as inclusive, so the response can repeat the
+ * oldest bar: callers drop candles with `time >= oldestBarSec`.
  */
-export function previousChunkWindow(oldestBarSec: number, interval: ChartInterval): ChartWindow {
+export function previousChunkWindow(
+  oldestBarSec: number,
+  interval: ChartInterval,
+  bars: number = HISTORY_CHUNK_BARS,
+): ChartWindow {
   const toMs = oldestBarSec * 1000;
-  return { fromMs: toMs - chunkSpanMs(interval), toMs, interval };
+  return { fromMs: toMs - chunkSpanMs(interval, bars), toMs, interval };
 }
 
 /** Ascending candles, one per `time`; where both sides have a time, `current` wins. */
