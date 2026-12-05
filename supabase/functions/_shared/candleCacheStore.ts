@@ -26,7 +26,25 @@ export interface CachedDayRow {
   source: CandleSource;
 }
 
-export async function readCacheRows(
+/**
+ * PostgREST carries `.in()` values in the URL (~13 chars per date once
+ * encoded), so one query for a 2-year daily window (~730 dates, ~9.5 KB) is
+ * over the gateway's ~8 KB limit: the read errors and the cache is bypassed.
+ * Past-day lists are therefore split into queries of at most this many dates.
+ */
+const DAYS_PER_QUERY = 80;
+
+function dayChunks(days: string[]): string[][] {
+  const chunks: string[][] = [];
+  for (let i = 0; i < days.length; i += DAYS_PER_QUERY) {
+    chunks.push(days.slice(i, i + DAYS_PER_QUERY));
+  }
+  return chunks;
+}
+
+/** Rows for one bounded list of days. A failed query returns [] (its days are
+ *  treated as misses and refetched), never throws. */
+async function readCacheChunk(
   supabase: SupabaseClient,
   key: CacheKey,
   days: string[],
@@ -54,6 +72,17 @@ export async function readCacheRows(
     candles: r.candles as Candle[],
     source: r.source as CandleSource,
   }));
+}
+
+export async function readCacheRows(
+  supabase: SupabaseClient,
+  key: CacheKey,
+  days: string[],
+): Promise<CachedDayRow[]> {
+  const pages = await Promise.all(
+    dayChunks(days).map((chunk) => readCacheChunk(supabase, key, chunk)),
+  );
+  return pages.flat();
 }
 
 /** Today's shared partial row at any age, with what the refresh lease needs. */
@@ -153,15 +182,16 @@ export function bumpAccessedAt(
   key: CacheKey,
   days: string[],
 ): void {
-  if (days.length === 0) return;
-  supabase
-    .from("candle_cache")
-    .update({ accessed_at: new Date().toISOString() })
-    .eq("symbol", key.symbol.toUpperCase())
-    .eq("interval", key.interval)
-    .eq("timezone", key.timezone ?? "")
-    .in("cache_date", days)
-    .then(({ error }) => {
-      if (error) log("Candle cache accessed_at bump failed", "warn", error);
-    });
+  for (const chunk of dayChunks(days)) {
+    supabase
+      .from("candle_cache")
+      .update({ accessed_at: new Date().toISOString() })
+      .eq("symbol", key.symbol.toUpperCase())
+      .eq("interval", key.interval)
+      .eq("timezone", key.timezone ?? "")
+      .in("cache_date", chunk)
+      .then(({ error }) => {
+        if (error) log("Candle cache accessed_at bump failed", "warn", error);
+      });
+  }
 }

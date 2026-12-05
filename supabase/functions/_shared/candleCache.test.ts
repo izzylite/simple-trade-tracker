@@ -326,3 +326,49 @@ Deno.test("hook: a rejection propagates (not swallowed, not null); no provider c
     twelve.restore();
   }
 });
+
+// ---------------------------------------------------------------------------
+// Long daily windows (market-candles allows 1day up to 730 days): PostgREST
+// carries `.in()` values in the URL, so one query for ~730 dates is ~9.5 KB,
+// over the gateway limit. It must be split, or the read fails and every
+// 2-year chart silently bypasses the cache and re-spends provider budget.
+// ---------------------------------------------------------------------------
+
+const MAX_IN_VALUES = 80;
+
+Deno.test("730-day daily window: chunked cache reads/bumps, no provider call", async () => {
+  const days = Array.from({ length: 730 }, (_, i) => isoDay(todayMs() - (730 - i) * MS_PER_DAY));
+  const db = new FakeSupabase(
+    days.map((d, i) =>
+      row(d, { interval: "1day", candles: [bar(d, i)], is_partial: false })
+    ),
+  );
+  const twelve = stubTwelve([]);
+  try {
+    const startMs = todayMs() - 730 * MS_PER_DAY;
+    const req = { ...request(startMs, todayMs() - 1000), interval: "1day" as const };
+    const res = await getMarketHistory(
+      // deno-lint-ignore no-explicit-any
+      db as any,
+      req,
+    );
+    assertEquals(twelve.calls.length, 0);
+    assertEquals(res?.candles.length, 730);
+    assertEquals(res?.candles.map((c) => c.close), days.map((_, i) => i));
+    const inLists = db.queries
+      .flatMap((q) => q.filters)
+      .filter(([, v]) => Array.isArray(v))
+      .map(([, v]) => v as string[]);
+    assert(inLists.length > 1, "reads and bumps are split across several queries");
+    assert(inLists.every((l) => l.length <= MAX_IN_VALUES), "every .in() list is bounded");
+    // Reads cover each day once; the LRU bump covers each served day once.
+    assertEquals(db.datesRead().length, 730);
+    const bumped = db.queries
+      .filter((q) => q.op === "update")
+      .flatMap((q) => q.filters.filter(([c]) => c === "cache_date"))
+      .flatMap(([, v]) => v as string[]);
+    assertEquals(bumped.length, 730);
+  } finally {
+    twelve.restore();
+  }
+});
