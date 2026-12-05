@@ -3,7 +3,7 @@
  * Inner content for daily trades view — usable inside a dialog (DayDialog) or side panel
  */
 
-import React, { useState, useMemo, useCallback, useEffect, lazy, Suspense } from 'react';
+import React, { useState, useMemo, useCallback, useEffect } from 'react';
 import {
   Box,
   Button,
@@ -26,9 +26,7 @@ import { TradeRepository } from 'services/repositories/TradeRepository';
 import { logger } from 'utils/logger';
 import EconomicEventsView from 'features/events/components/EconomicEventsView';
 import UnifiedDrawer from 'components/common/UnifiedDrawer';
-
-// Code-split: the chart library stays out of the main bundle.
-const DayPriceChart = lazy(() => import('../priceChart/DayPriceChart'));
+import { DayChartButton } from '../priceChart/ChartButton';
 
 export interface DayTradesContentProps {
   date: Date;
@@ -210,9 +208,7 @@ const DayTradesContent: React.FC<DayTradesContentProps> = ({
           />
         )}
 
-        <Suspense fallback={null}>
-          <DayPriceChart date={date} trades={trades} isActive={isActive} />
-        </Suspense>
+        {calendarId && <DayChartButton date={date} trades={trades ?? []} calendarId={calendarId} />}
 
         <TradeList
           trades={trades}

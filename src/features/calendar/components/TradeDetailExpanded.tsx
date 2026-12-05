@@ -1,4 +1,4 @@
-import React, { useState, useEffect, Suspense, lazy } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   Box,
   Typography,
@@ -42,10 +42,7 @@ import { useTradeSyncContextOptional } from '../contexts/TradeSyncContext';
 import { normalizeTradeDates } from '../utils/tradeUtils';
 import { EYEBROW_SX, TNUM, MONO_FONT, getInsetTileSx } from 'styles/designTokens';
 import PnlValue from 'components/common/PnlValue';
-import Shimmer from 'components/Shimmer';
-
-// Lazy so lightweight-charts loads in its own chunk, only when a trade is expanded.
-const TradePriceChart = lazy(() => import('./priceChart/TradePriceChart'));
+import { TradeChartButton } from './priceChart/ChartButton';
 
 const numberSx = { fontFamily: MONO_FONT, fontFeatureSettings: TNUM } as const;
 
@@ -66,7 +63,7 @@ interface TradeDetailExpandedProps {
   animate?: boolean;
   trades?: Array<{ id: string;[key: string]: any }>;
   tradeOperations: TradeOperationsProps;
-  /** Show the price chart. Off on the public shared-trade page (no user session there). */
+  /** Offer the chart button. Off on the public shared-trade page (no user session there). */
   showPriceChart?: boolean;
 }
 
@@ -579,12 +576,7 @@ const TradeDetailExpanded: React.FC<TradeDetailExpandedProps> = ({
                   )}
                 </Box>
 
-                {showPriceChart && (
-                  // Fallback matches TradePriceChart's height: 260 on phones, 320 otherwise.
-                  <Suspense fallback={<Shimmer sx={{ mt: 1.5, height: { xs: 260, sm: 320 } }} />}>
-                    <TradePriceChart trade={trade} readOnly={isReadOnly} />
-                  </Suspense>
-                )}
+                {showPriceChart && <TradeChartButton trade={trade} readOnly={isReadOnly} />}
 
                 <Divider sx={{ my: 1.5 }} />
 

@@ -140,6 +140,7 @@ import SidePanel from 'components/sidePanel/SidePanel';
 import SearchContent from 'features/calendar/components/sidePanel/SearchContent';
 import TagManagementContent from 'features/calendar/components/sidePanel/TagManagementContent';
 import DayTradesContent from 'features/calendar/components/sidePanel/DayTradesContent';
+import ChartButton from 'features/calendar/components/priceChart/ChartButton';
 import StatsContent from 'features/performance/components/StatsContent';
 import StatsDrawer from 'features/performance/components/StatsDrawer';
 
@@ -1937,6 +1938,13 @@ const TradeCalendarInner: FC<TradeCalendarProps> = (props): React.ReactElement =
                       Tags
                     </Button>
                   </Tooltip>
+                  {calendarId && (
+                    <ChartButton
+                      request={{ calendarId }}
+                      tooltip="Price chart"
+                      sx={pillSx(false)}
+                    />
+                  )}
                 </Box>
               </Box>
             );

@@ -1,6 +1,6 @@
 /**
- * The words every price-chart surface shows around the chart (trade detail, day panel,
- * chart dialog), kept in one place so they cannot drift apart.
+ * The words the chart surfaces show (the chart dialog, and the hint where a trade has no
+ * chartable symbol), kept in one place so they cannot drift apart.
  */
 import { CHART_INTERVAL_LABELS, type ChartInterval } from '../../utils/priceChartWindow';
 
