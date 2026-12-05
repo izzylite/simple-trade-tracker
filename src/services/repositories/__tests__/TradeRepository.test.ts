@@ -382,6 +382,31 @@ describe('getChartTrades', () => {
     expect(builder.order).toHaveBeenCalledWith('id', { ascending: true });
   });
 
+  it('passes the abort signal to every page query when one is given', async () => {
+    const controller = new AbortController();
+    const first = queryResolving({
+      data: Array.from({ length: 1000 }, () => chartRow()),
+      error: null,
+    });
+    const second = queryResolving({ data: [chartRow()], error: null });
+    first.abortSignal = jest.fn(() => first);
+    second.abortSignal = jest.fn(() => second);
+    mockFrom.mockReturnValueOnce(first).mockReturnValueOnce(second);
+
+    await new TradeRepository().getChartTrades('c1', 'EURUSD', FROM, TO, controller.signal);
+
+    expect(first.abortSignal).toHaveBeenCalledWith(controller.signal);
+    expect(second.abortSignal).toHaveBeenCalledWith(controller.signal);
+  });
+
+  it('does not touch abortSignal when no signal is given', async () => {
+    const builder = queryResolving({ data: [], error: null });
+    builder.abortSignal = jest.fn(() => builder);
+    mockFrom.mockReturnValue(builder);
+    await new TradeRepository().getChartTrades('c1', 'EURUSD', FROM, TO);
+    expect(builder.abortSignal).not.toHaveBeenCalled();
+  });
+
   it('throws a query error instead of swallowing it', async () => {
     const error = { message: 'rls denied', code: '42501' };
     mockFrom.mockReturnValue(queryResolving({ data: null, error }));

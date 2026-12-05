@@ -779,12 +779,14 @@ export class TradeRepository extends AbstractBaseRepository<Trade> {
    * missed. Pages past PostgREST's 1000-row cap. Unlike its siblings this throws: the
    * dialog needs to tell "no trades" from "could not load".
    * Rows keep only the selected columns (no invented created_at/updated_at).
+   * `signal` cancels the request on the wire; an aborted query throws like any other error.
    */
   async getChartTrades(
     calendarId: string,
     symbol: string,
     from: Date,
-    to: Date
+    to: Date,
+    signal?: AbortSignal
   ): Promise<Trade[]> {
     const lo = new Date(from.getTime() - DAY_MS).toISOString();
     const hi = new Date(to.getTime() + DAY_MS).toISOString();
@@ -792,7 +794,7 @@ export class TradeRepository extends AbstractBaseRepository<Trade> {
 
     for (let page = 0; page < CHART_TRADES_MAX_PAGES; page++) {
       const start = page * CHART_TRADES_PAGE_SIZE;
-      const { data, error } = await supabase
+      const query = supabase
         .from('trades')
         .select(CHART_TRADE_SELECT)
         .eq('calendar_id', calendarId)
@@ -804,6 +806,7 @@ export class TradeRepository extends AbstractBaseRepository<Trade> {
         .order('trade_date', { ascending: true })
         .order('id', { ascending: true })
         .range(start, start + CHART_TRADES_PAGE_SIZE - 1);
+      const { data, error } = await (signal ? query.abortSignal(signal) : query);
 
       if (error) throw error;
       const rows = (data ?? []) as unknown as Record<string, any>[];
