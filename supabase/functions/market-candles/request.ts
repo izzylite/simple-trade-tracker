@@ -45,7 +45,16 @@ const INTERVAL_MS: Record<ChartInterval, number> = {
   '1day': DAY_MS,
 };
 
-export const MAX_WINDOW_MS = 31 * DAY_MS;
+/** Per-request window cap. Intraday stays at 31 days (the bar cap bites first
+ *  below 1h); daily bars are cheap, so a daily chart may span 2 years. */
+export const MAX_WINDOW_MS_BY_INTERVAL: Record<ChartInterval, number> = {
+  '1min': 31 * DAY_MS,
+  '5min': 31 * DAY_MS,
+  '15min': 31 * DAY_MS,
+  '30min': 31 * DAY_MS,
+  '1h': 31 * DAY_MS,
+  '1day': 730 * DAY_MS,
+};
 /** Client clock-skew slack for `from`; a later `from` has no data and would
  *  dodge the cache (every request a provider call), so it is rejected. */
 export const MAX_FROM_AHEAD_MS = 5 * MINUTE_MS;
@@ -90,7 +99,8 @@ export function parseCandleRequest(body: unknown, nowMs: number = Date.now()): P
   if (fromMs > nowMs + MAX_FROM_AHEAD_MS) return fail('from must not be in the future');
 
   const spanMs = toMs - fromMs;
-  if (spanMs > MAX_WINDOW_MS) return fail('Window too large (max 31 days)');
+  const maxWindowMs = MAX_WINDOW_MS_BY_INTERVAL[interval];
+  if (spanMs > maxWindowMs) return fail(`Window too large (max ${maxWindowMs / DAY_MS} days)`);
   // Upper bound on bars: markets close, so real windows hold fewer.
   if (Math.ceil(spanMs / INTERVAL_MS[interval]) > MAX_BARS) {
     return fail(`Too many bars (max ${MAX_BARS}); use a coarser interval or a shorter window`);

@@ -6,6 +6,8 @@ import { CHART_SYMBOLS, toProviderSymbol } from '../_shared/chartSymbols.ts';
 import {
   type ChartInterval,
   fallbackInterval,
+  MAX_BARS,
+  MAX_WINDOW_MS_BY_INTERVAL,
   parseCandleRequest,
   toChartCandles,
 } from './request.ts';
@@ -144,18 +146,50 @@ Deno.test('parseCandleRequest: accepts offset timestamps and normalizes to UTC m
   assertEquals(r.value.toMs, Date.UTC(2026, 10, 18, 9, 0, 0));
 });
 
-Deno.test('parseCandleRequest: window cap is 31 days inclusive', () => {
-  const ok = parseCandleRequest(body({ interval: '1day' }, 31 * DAY));
-  assert(ok.ok);
-  const over = parseCandleRequest(body({ interval: '1day' }, 31 * DAY + 1));
-  assertEquals(over.ok, false);
-  // 32 days at 1day is only 32 bars, so the window rule (not the bar rule) rejects it.
-  assertEquals(parseCandleRequest(body({ interval: '1day' }, 32 * DAY)).ok, false);
+Deno.test('parseCandleRequest: intraday window cap is 31 days inclusive', () => {
+  // 1h is 744 bars over 31 days, so the window rule (not the bar rule) decides.
+  assert(parseCandleRequest(body({ interval: '1h' }, 31 * DAY)).ok);
+  const over = parseCandleRequest(body({ interval: '1h' }, 31 * DAY + 1));
+  assert(!over.ok);
+  assertEquals(over.error, 'Window too large (max 31 days)');
+  const days32 = parseCandleRequest(body({ interval: '1h' }, 32 * DAY));
+  assert(!days32.ok);
+  assertEquals(days32.error, 'Window too large (max 31 days)');
 });
 
-Deno.test('parseCandleRequest: 5-min over 8 days is > 2000 bars and rejected', () => {
+Deno.test('MAX_WINDOW_MS_BY_INTERVAL: 31 days for every intraday interval', () => {
+  for (const i of ['1min', '5min', '15min', '30min', '1h'] as const) {
+    assertEquals(MAX_WINDOW_MS_BY_INTERVAL[i], 31 * DAY, i);
+  }
+});
+
+Deno.test('parseCandleRequest: 1day window cap is 730 days inclusive', () => {
+  const ok = parseCandleRequest(body({ interval: '1day' }, 700 * DAY));
+  assert(ok.ok);
+  assertEquals(ok.value.toMs - ok.value.fromMs, 700 * DAY);
+  assert(parseCandleRequest(body({ interval: '1day' }, 730 * DAY)).ok);
+  for (const span of [730 * DAY + 1, 731 * DAY]) {
+    const over = parseCandleRequest(body({ interval: '1day' }, span));
+    assert(!over.ok, String(span));
+    assertEquals(over.error, 'Window too large (max 730 days)');
+  }
+  assertEquals(MAX_WINDOW_MS_BY_INTERVAL['1day'], 730 * DAY);
+});
+
+Deno.test('parseCandleRequest: 5-min over 8 days is > 2000 bars, rejected by the bar cap', () => {
   const r = parseCandleRequest(body({ interval: '5min' }, 8 * DAY));
-  assertEquals(r.ok, false);
+  assert(!r.ok);
+  assertEquals(
+    r.error,
+    `Too many bars (max ${MAX_BARS}); use a coarser interval or a shorter window`,
+  );
+});
+
+Deno.test('parseCandleRequest: a long window is still bound by the 2000-bar cap', () => {
+  // 31 days is inside the intraday window cap but 31 * 24 * 4 = 2976 15-min bars.
+  const r = parseCandleRequest(body({ interval: '15min' }, 31 * DAY));
+  assert(!r.ok);
+  assert(r.error.startsWith('Too many bars'));
 });
 
 Deno.test('parseCandleRequest: bar cap is 2000 estimated bars, inclusive', () => {
