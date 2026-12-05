@@ -25,6 +25,7 @@ jest.mock('features/events/services/tradeEconomicEventService', () => ({
   tradeEconomicEventService: {},
 }));
 jest.mock('features/events/services/instrumentCatalog', () => ({
+  ASSET_TAG_GROUP: 'Asset',
   getRelevantCurrenciesFromTags: jest.fn(() => []),
 }));
 
@@ -291,5 +292,155 @@ describe('entry/exit times', () => {
         expect(row).not.toHaveProperty('exit_time');
       }
     });
+  });
+});
+
+describe('getChartTrades', () => {
+  const DAY = 24 * 60 * 60 * 1000;
+  const FROM = new Date('2026-12-02T00:00:00.000Z');
+  const TO = new Date('2026-12-04T12:00:00.000Z');
+  // Only the lean chart columns: no created_at/updated_at/notes/images.
+  const chartRow = (overrides: Record<string, unknown> = {}) => ({
+    id: 't1',
+    calendar_id: 'c1',
+    trade_date: '2026-12-03T00:00:00.000Z',
+    entry_time: '2026-12-03T08:42:00+00:00',
+    exit_time: null,
+    tags: ['Setup:Breakout', 'Asset:EURUSD'],
+    amount: 120,
+    trade_type: 'win',
+    direction: 'bullish',
+    entry_price: 1.0842,
+    exit_price: 1.0871,
+    stop_loss: 1.083,
+    take_profit: 1.0875,
+    ...overrides,
+  });
+
+  it('selects only the chart columns, never *', async () => {
+    const builder = queryResolving({ data: [], error: null });
+    mockFrom.mockReturnValue(builder);
+    await new TradeRepository().getChartTrades('c1', 'EURUSD', FROM, TO);
+
+    expect(mockFrom).toHaveBeenCalledWith('trades');
+    expect(builder.select).toHaveBeenCalledWith(
+      'id,calendar_id,trade_date,entry_time,exit_time,tags,amount,trade_type,direction,' +
+        'entry_price,exit_price,stop_loss,take_profit'
+    );
+  });
+
+  it('filters by calendar, symbol tag and timed trades, widening the range by a day', async () => {
+    const builder = queryResolving({ data: [], error: null });
+    mockFrom.mockReturnValue(builder);
+    await new TradeRepository().getChartTrades('c1', 'EURUSD', FROM, TO);
+
+    expect(builder.eq).toHaveBeenCalledWith('calendar_id', 'c1');
+    expect(builder.gte).toHaveBeenCalledWith(
+      'trade_date',
+      new Date(FROM.getTime() - DAY).toISOString()
+    );
+    expect(builder.lte).toHaveBeenCalledWith(
+      'trade_date',
+      new Date(TO.getTime() + DAY).toISOString()
+    );
+    expect(builder.contains).toHaveBeenCalledWith('tags', ['Asset:EURUSD']);
+    expect(builder.or).toHaveBeenCalledWith('entry_time.not.is.null,exit_time.not.is.null');
+  });
+
+  it('turns lean rows into trades without inventing unselected columns', async () => {
+    mockFrom.mockReturnValue(
+      queryResolving({ data: [chartRow(), chartRow({ id: 't2', direction: null })], error: null })
+    );
+    const [first, second] = await new TradeRepository().getChartTrades('c1', 'EURUSD', FROM, TO);
+
+    expect(first.trade_date).toBeInstanceOf(Date);
+    expect(first.entry_time!.getTime()).toBe(new Date('2026-12-03T08:42:00Z').getTime());
+    expect(first.exit_time).toBeUndefined();
+    expect(first.tags).toEqual(['Setup:Breakout', 'Asset:EURUSD']);
+    expect(first).toMatchObject({ id: 't1', amount: 120, entry_price: 1.0842, stop_loss: 1.083 });
+    expect(second.direction).toBeNull();
+    // transformSupabaseTrade would stamp these with "now".
+    expect(first).not.toHaveProperty('created_at');
+    expect(first).not.toHaveProperty('updated_at');
+  });
+
+  it('pages past the 1000-row PostgREST cap', async () => {
+    const rows = (n: number, from = 0) =>
+      Array.from({ length: n }, (_, i) => chartRow({ id: `t${from + i}` }));
+    const builder = queryResolving({ data: rows(1000), error: null });
+    mockFrom
+      .mockReturnValueOnce(builder)
+      .mockReturnValueOnce(queryResolving({ data: rows(5, 1000), error: null }));
+
+    const trades = await new TradeRepository().getChartTrades('c1', 'EURUSD', FROM, TO);
+
+    expect(trades).toHaveLength(1005);
+    expect(mockFrom).toHaveBeenCalledTimes(2);
+    expect(builder.range).toHaveBeenCalledWith(0, 999);
+    // A stable order is what keeps the pages from skipping or repeating rows.
+    expect(builder.order).toHaveBeenCalledWith('trade_date', { ascending: true });
+    expect(builder.order).toHaveBeenCalledWith('id', { ascending: true });
+  });
+
+  it('throws a query error instead of swallowing it', async () => {
+    const error = { message: 'rls denied', code: '42501' };
+    mockFrom.mockReturnValue(queryResolving({ data: null, error }));
+    await expect(new TradeRepository().getChartTrades('c1', 'EURUSD', FROM, TO)).rejects.toBe(
+      error
+    );
+  });
+
+  it('throws when a later page fails rather than returning a partial list', async () => {
+    const error = { message: 'timeout' };
+    mockFrom
+      .mockReturnValueOnce(
+        queryResolving({ data: Array.from({ length: 1000 }, () => chartRow()), error: null })
+      )
+      .mockReturnValueOnce(queryResolving({ data: null, error }));
+    await expect(new TradeRepository().getChartTrades('c1', 'EURUSD', FROM, TO)).rejects.toBe(
+      error
+    );
+  });
+});
+
+describe('getRecentTradeTags', () => {
+  const SINCE = new Date('2026-09-06T00:00:00.000Z');
+
+  it('selects only tags for the calendar since the date, newest first and bounded', async () => {
+    const builder = queryResolving({ data: [], error: null });
+    mockFrom.mockReturnValue(builder);
+    await new TradeRepository().getRecentTradeTags('c1', SINCE);
+
+    expect(mockFrom).toHaveBeenCalledWith('trades');
+    expect(builder.select).toHaveBeenCalledWith('tags');
+    expect(builder.eq).toHaveBeenCalledWith('calendar_id', 'c1');
+    expect(builder.gte).toHaveBeenCalledWith('trade_date', SINCE.toISOString());
+    expect(builder.order).toHaveBeenCalledWith('trade_date', { ascending: false });
+    expect(builder.limit).toHaveBeenCalledWith(1000);
+  });
+
+  it('returns one tag list per trade, with untagged trades as empty lists', async () => {
+    mockFrom.mockReturnValue(
+      queryResolving({
+        data: [{ tags: ['Asset:EURUSD'] }, { tags: null }, { tags: ['Asset:XAUUSD', 'x'] }],
+        error: null,
+      })
+    );
+    expect(await new TradeRepository().getRecentTradeTags('c1', SINCE)).toEqual([
+      ['Asset:EURUSD'],
+      [],
+      ['Asset:XAUUSD', 'x'],
+    ]);
+  });
+
+  it('returns [] when there are no rows', async () => {
+    mockFrom.mockReturnValue(queryResolving({ data: null, error: null }));
+    expect(await new TradeRepository().getRecentTradeTags('c1', SINCE)).toEqual([]);
+  });
+
+  it('throws a query error instead of swallowing it', async () => {
+    const error = { message: 'boom' };
+    mockFrom.mockReturnValue(queryResolving({ data: null, error }));
+    await expect(new TradeRepository().getRecentTradeTags('c1', SINCE)).rejects.toBe(error);
   });
 });

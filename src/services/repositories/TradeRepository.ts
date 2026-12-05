@@ -21,7 +21,10 @@ import { TradeImage } from 'features/calendar/components/trades/TradeForm';
 
 // Economic events imports
 import { tradeEconomicEventService } from 'features/events/services/tradeEconomicEventService';
-import { getRelevantCurrenciesFromTags } from 'features/events/services/instrumentCatalog';
+import {
+  ASSET_TAG_GROUP,
+  getRelevantCurrenciesFromTags,
+} from 'features/events/services/instrumentCatalog';
 import { tradeTimeToISO } from 'features/calendar/utils/tradeTimes';
 import { TradeEconomicEvent } from 'features/calendar/types/dualWrite';
 
@@ -111,6 +114,17 @@ const transformPartialTrade = <K extends keyof Trade>(
   }
   return partial as Pick<Trade, K>;
 };
+
+/** The columns the chart dialog's trade markers need: no notes, images or events. */
+const CHART_TRADE_FIELDS: (keyof Trade)[] = [
+  'id', 'calendar_id', 'trade_date', 'entry_time', 'exit_time', 'tags', 'amount',
+  'trade_type', 'direction', 'entry_price', 'exit_price', 'stop_loss', 'take_profit',
+];
+const CHART_TRADE_SELECT = CHART_TRADE_FIELDS.join(',');
+const CHART_TRADES_PAGE_SIZE = 1000; // PostgREST's per-response row cap
+const CHART_TRADES_MAX_PAGES = 20; // safety stop: 20k trades of one symbol
+const RECENT_TAGS_LIMIT = 1000;
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 export class TradeRepository extends AbstractBaseRepository<Trade> {
   constructor(config?: Partial<RepositoryConfig>) {
@@ -756,6 +770,65 @@ export class TradeRepository extends AbstractBaseRepository<Trade> {
       logger.error('Error in getTradesByDateRange:', error);
       return [];
     }
+  }
+
+  /**
+   * Trades of one symbol with an entry or exit time, for the chart dialog's markers.
+   * Lean columns only, so a multi-year window stays cheap. The range is widened by a day
+   * on each side so a trade whose times cross midnight (trade_date is its day) is not
+   * missed. Pages past PostgREST's 1000-row cap. Unlike its siblings this throws: the
+   * dialog needs to tell "no trades" from "could not load".
+   * Rows keep only the selected columns (no invented created_at/updated_at).
+   */
+  async getChartTrades(
+    calendarId: string,
+    symbol: string,
+    from: Date,
+    to: Date
+  ): Promise<Trade[]> {
+    const lo = new Date(from.getTime() - DAY_MS).toISOString();
+    const hi = new Date(to.getTime() + DAY_MS).toISOString();
+    const trades: Trade[] = [];
+
+    for (let page = 0; page < CHART_TRADES_MAX_PAGES; page++) {
+      const start = page * CHART_TRADES_PAGE_SIZE;
+      const { data, error } = await supabase
+        .from('trades')
+        .select(CHART_TRADE_SELECT)
+        .eq('calendar_id', calendarId)
+        .gte('trade_date', lo)
+        .lte('trade_date', hi)
+        .contains('tags', [`${ASSET_TAG_GROUP}:${symbol}`])
+        .or('entry_time.not.is.null,exit_time.not.is.null')
+        // Stable order so paging neither skips nor repeats rows.
+        .order('trade_date', { ascending: true })
+        .order('id', { ascending: true })
+        .range(start, start + CHART_TRADES_PAGE_SIZE - 1);
+
+      if (error) throw error;
+      const rows = (data ?? []) as unknown as Record<string, any>[];
+      for (const row of rows) trades.push(transformPartialTrade(row, CHART_TRADE_FIELDS));
+      if (rows.length < CHART_TRADES_PAGE_SIZE) break;
+    }
+    return trades;
+  }
+
+  /**
+   * Tag lists (one per trade) of the calendar's most recent trades since `since`, for
+   * picking the chart's default symbol. Bounded to the newest 1000: "most traded" is
+   * stable under that sample. Throws on error.
+   */
+  async getRecentTradeTags(calendarId: string, since: Date): Promise<string[][]> {
+    const { data, error } = await supabase
+      .from('trades')
+      .select('tags')
+      .eq('calendar_id', calendarId)
+      .gte('trade_date', since.toISOString())
+      .order('trade_date', { ascending: false })
+      .limit(RECENT_TAGS_LIMIT);
+
+    if (error) throw error;
+    return ((data ?? []) as { tags: string[] | null }[]).map((row) => row.tags ?? []);
   }
 
   /**
