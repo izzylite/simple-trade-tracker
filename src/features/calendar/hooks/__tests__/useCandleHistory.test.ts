@@ -12,7 +12,7 @@ import {
   type ChartWindow,
 } from '../../utils/priceChartWindow';
 import { useCandleHistory } from '../useCandleHistory';
-import { clearCandleCache } from '../useCandles';
+import { clearCandleCache } from '../../services/candleCache';
 
 jest.mock('../../services/candleService', () => ({ fetchCandles: jest.fn() }));
 

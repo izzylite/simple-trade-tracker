@@ -35,7 +35,7 @@ import {
   type PagingStop,
 } from '../utils/chartHistory';
 import type { ChartInterval, ChartWindow } from '../utils/priceChartWindow';
-import { errorMessage, loadCandlesCached } from './useCandles';
+import { errorMessage, loadCandlesCached } from '../services/candleCache';
 
 export interface CandleHistory {
   candles: ChartCandle[];

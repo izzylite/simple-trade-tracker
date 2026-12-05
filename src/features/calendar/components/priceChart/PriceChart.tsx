@@ -1,6 +1,6 @@
 /**
  * PriceChart: a TradingView Lightweight Charts candlestick chart with trade markers and
- * price lines. Shared by the trade detail chart and the day view.
+ * price lines. The chart dialog's body (ChartDialogBody) is its one consumer.
  *
  * The chart is created once per mount and removed on unmount; candles, precision,
  * colours, markers and price lines each update in their own effect.
