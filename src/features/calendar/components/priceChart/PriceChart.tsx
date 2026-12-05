@@ -61,6 +61,7 @@ export interface PriceChartProps {
   /**
    * Refit the view only when this changes (and on the first candles). Candles prepended
    * under the same key keep the view where it was. Absent: refit on every candle change.
+   * Change `fitKey` and `candles` together (same render) when a new initial window loads.
    */
   fitKey?: string;
   /** Fired once per approach when the view is within 20 bars of the oldest candle. */

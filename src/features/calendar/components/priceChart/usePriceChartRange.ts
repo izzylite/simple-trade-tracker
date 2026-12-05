@@ -93,7 +93,9 @@ function nextDrawn(
   fit: boolean
 ): DrawnState {
   const keptFit = drawn !== null && drawn.fitKey === fitKey && drawn.fitted;
-  return { target, fitKey, firstTime: candles[0]?.time ?? null, fitted: fit || keptFit };
+  // Emptied candles (a reload under the same key) un-fit, so the next data fits again.
+  const fitted = candles.length > 0 && (fit || keptFit);
+  return { target, fitKey, firstTime: candles[0]?.time ?? null, fitted };
 }
 
 /** Fires once per approach to the start; stays quiet until the view has moved away again. */

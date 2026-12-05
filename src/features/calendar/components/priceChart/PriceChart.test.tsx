@@ -284,6 +284,15 @@ describe('PriceChart fitting and prepending', () => {
     expect(mockTimeScale.fitContent).toHaveBeenCalledTimes(1);
   });
 
+  it('fits again when candles empty out and come back under the same fitKey', () => {
+    const { rerender } = renderChart({ candles: newer, fitKey: 'k' });
+    rerenderWith(rerender, { candles: [], fitKey: 'k' });
+    expect(mockTimeScale.fitContent).toHaveBeenCalledTimes(1);
+    rerenderWith(rerender, { candles: withOlder, fitKey: 'k' });
+    expect(mockTimeScale.fitContent).toHaveBeenCalledTimes(2);
+    expect(mockTimeScale.setVisibleLogicalRange).not.toHaveBeenCalled();
+  });
+
   it('fits a chart that was re-created (StrictMode remount) even with an unchanged fitKey', () => {
     render(
       <React.StrictMode>
