@@ -23,7 +23,6 @@ jest.mock('@luxalgo/vela', () => {
     setMarket = jest.fn(() => Promise.resolve());
     setTheme = jest.fn();
     setLocale = jest.fn();
-    resize = jest.fn();
     destroy = jest.fn();
     getVisibleRange = jest.fn(() => null as { from: number; to: number } | null);
     unsubscribe = jest.fn();
@@ -49,7 +48,6 @@ interface Fake {
   setMarket: jest.Mock;
   setTheme: jest.Mock;
   setLocale: jest.Mock;
-  resize: jest.Mock;
   destroy: jest.Mock;
   getVisibleRange: jest.Mock;
   unsubscribe: jest.Mock;
@@ -75,6 +73,11 @@ const toMs = (list: ReturnType<typeof series>) =>
 
 const candles = series(T0, 50);
 const oldestMs = T0 * 1000;
+/** The whole loaded window of `list`, first to last bar (epoch ms). */
+const windowOf = (list: ReturnType<typeof series>) => ({
+  from: list[0].time * 1000,
+  to: list[list.length - 1].time * 1000,
+});
 const NEAR = oldestMs + 5 * FIVE_MIN * 1000;
 const FAR = oldestMs + 30 * FIVE_MIN * 1000;
 
@@ -92,7 +95,7 @@ beforeEach(() => {
 });
 
 describe('VelaChart lifecycle', () => {
-  it('creates one chart with the converted bars, timeframe and fixed options', () => {
+  it('creates one chart with the bars, timeframe, whole-window framing and fixed options', () => {
     const onChartReady = jest.fn();
     const { rerender } = render(ui({ onChartReady }));
     rerender(ui({ onChartReady }));
@@ -102,6 +105,7 @@ describe('VelaChart lifecycle', () => {
     expect(chart().options).toMatchObject({
       data: toMs(candles),
       timeframe: '5',
+      visibleRange: windowOf(candles),
       live: false,
       volume: false,
       currentPriceLine: false,
@@ -113,6 +117,11 @@ describe('VelaChart lifecycle', () => {
     expect(chart().setMarket).not.toHaveBeenCalled();
     expect(onChartReady).toHaveBeenCalledTimes(1);
     expect(onChartReady).toHaveBeenCalledWith(chart());
+  });
+
+  it('creates without a visible range while there are no candles yet', () => {
+    render(ui({ candles: [] }));
+    expect(chart().options).not.toHaveProperty('visibleRange');
   });
 
   it('destroys the chart once on unmount and tells the caller', () => {
@@ -148,15 +157,15 @@ describe('VelaChart lifecycle', () => {
 });
 
 describe('VelaChart candles', () => {
-  it('loads a new window (new fitKey) without a visible-range override', () => {
+  it('frames the whole new window on a new fitKey', () => {
     const { rerender } = render(ui());
     const next = series(T0 + 100_000, 30);
     rerender(ui({ candles: next, fitKey: 'b', interval: '1h' }));
 
     expect(chart().setMarket).toHaveBeenCalledTimes(1);
     const arg = chart().setMarket.mock.calls[0][0];
-    expect(arg).toEqual({ data: toMs(next), timeframe: '60' });
-    expect(arg).not.toHaveProperty('visibleRange');
+    expect(arg).toEqual({ data: toMs(next), timeframe: '60', visibleRange: windowOf(next) });
+    expect(chart().getVisibleRange).not.toHaveBeenCalled();
   });
 
   it('keeps the view on a prepend: passes the range the chart showed before', () => {
@@ -173,13 +182,14 @@ describe('VelaChart candles', () => {
     expect(readAt).toBeLessThan(chart().setMarket.mock.invocationCallOrder[0]);
   });
 
-  it('does not push empty candles, and refits once candles return', () => {
+  it('does not push empty candles, and frames the whole window once candles return', () => {
     const { rerender } = render(ui());
     rerender(ui({ candles: [] }));
     expect(chart().setMarket).not.toHaveBeenCalled();
 
-    rerender(ui({ candles: series(T0, 40) }));
-    expect(chart().setMarket.mock.calls[0][0]).not.toHaveProperty('visibleRange');
+    const back = series(T0, 40);
+    rerender(ui({ candles: back }));
+    expect(chart().setMarket.mock.calls[0][0].visibleRange).toEqual(windowOf(back));
   });
 });
 
@@ -212,7 +222,7 @@ describe('VelaChart near-start signal', () => {
   });
 });
 
-describe('VelaChart theme, precision and size', () => {
+describe('VelaChart theme and precision', () => {
   it('re-skins on a theme change, keeping the neutral candle colours', () => {
     const { rerender } = render(ui());
     expect(chart().setTheme).not.toHaveBeenCalled();
@@ -240,28 +250,5 @@ describe('VelaChart theme, precision and size', () => {
     rerender(ui({ precision: 4 }));
     const { formatters } = chart().setLocale.mock.calls[0][0] as { formatters: { price: Price } };
     expect(formatters.price(1.23456, { mode: 'price', fallback })).toBe('1.2346');
-  });
-
-  it('resizes the chart when its container changes size', () => {
-    let notify: () => void = () => undefined;
-    const disconnect = jest.fn();
-    const original = window.ResizeObserver;
-    window.ResizeObserver = class {
-      constructor(cb: () => void) {
-        notify = cb;
-      }
-      observe() {}
-      unobserve() {}
-      disconnect = disconnect;
-    } as unknown as typeof ResizeObserver;
-    try {
-      const { unmount } = render(ui());
-      notify();
-      expect(chart().resize).toHaveBeenCalledTimes(1);
-      unmount();
-      expect(disconnect).toHaveBeenCalled();
-    } finally {
-      window.ResizeObserver = original;
-    }
   });
 });

@@ -6,7 +6,9 @@
  * precision update in place.
  *
  * View rules (same contract as the old PriceChart):
- * - a new `fitKey` (or no key) loads the window with Vela's own framing (no range override);
+ * - the first candles, a new `fitKey` (or no key) frame the whole loaded window (Vela's own
+ *   framing would keep the previous zoom and anchor the newest bar, so a trade-centred window
+ *   could open with the trade off-screen);
  * - more candles under the same key keep the view: the range shown before the reload is
  *   handed to `setMarket`, so a prepend never jumps;
  * - `onNearStart` fires once per approach when the view's left edge is within 20 bars of
@@ -16,13 +18,13 @@
 import React, { useEffect, useRef } from 'react';
 import { Box } from '@mui/material';
 import { useTheme, type Theme } from '@mui/material/styles';
-import { Vela, type MarketSwitch, type VelaFormatters } from '@luxalgo/vela';
+import { Vela, type MarketSwitch, type VelaFormatters, type VisibleRange } from '@luxalgo/vela';
 import { logger } from 'utils/logger';
 import type { ChartCandle } from '../../../services/candleService';
 import type { ChartInterval } from '../../../utils/priceChartWindow';
 import { getPriceChartColors } from '../priceChartStyle';
 import { useStableCallback } from '../usePriceChartRange';
-import { isNearOldest, toVelaBars, toVelaTimeframe } from './velaAdapter';
+import { isNearOldest, toVelaBars, toVelaTimeframe, type VelaBar } from './velaAdapter';
 import { velaTheme } from './velaTheme';
 
 export interface VelaChartProps {
@@ -78,11 +80,20 @@ function candleColorOptions(theme: Theme) {
   return { upColor: colors.upCandle, downColor: colors.downCandle };
 }
 
+/** The whole loaded window, first to last bar (epoch ms); undefined without bars. */
+function fullRange(bars: VelaBar[]): VisibleRange | undefined {
+  if (bars.length === 0) return undefined;
+  return { from: bars[0].time, to: bars[bars.length - 1].time };
+}
+
 function createSession(el: HTMLElement, input: CreateInput): Session {
   const { candles, interval, fitKey, precision, theme } = input;
+  const data = toVelaBars(candles);
+  const visibleRange = fullRange(data);
   const chart = new Vela(el, {
-    data: toVelaBars(candles),
+    data,
     timeframe: toVelaTimeframe(interval),
+    ...(visibleRange && { visibleRange }),
     theme: velaTheme(theme),
     live: false,
     volume: false,
@@ -114,15 +125,6 @@ function watchViewport(s: Session, notify: () => void): () => void {
   });
 }
 
-function observeResize(el: HTMLElement, s: Session): () => void {
-  if (typeof ResizeObserver === 'undefined') return () => undefined;
-  const observer = new ResizeObserver(() => {
-    if (s.alive) s.chart.resize();
-  });
-  observer.observe(el);
-  return () => observer.disconnect();
-}
-
 /** A reload landed: once none are left in flight, check the settled view afresh. */
 function settleLoad(s: Session, notify: () => void) {
   s.pending -= 1;
@@ -132,7 +134,7 @@ function settleLoad(s: Session, notify: () => void) {
   if (view) checkNearStart(s, view.from, notify);
 }
 
-/** Push changed candles: keep the view under the same fitted key, else load fresh. */
+/** Push changed candles: keep the view under the same fitted key, else frame them all. */
 function pushCandles(s: Session, next: Omit<Drawn, 'fitted'>, notify: () => void) {
   const prev = s.drawn;
   if (next.candles.length === 0) {
@@ -141,11 +143,10 @@ function pushCandles(s: Session, next: Omit<Drawn, 'fitted'>, notify: () => void
     return;
   }
   const keepView = next.fitKey !== undefined && next.fitKey === prev.fitKey && prev.fitted;
-  const range = keepView ? s.chart.getVisibleRange() : null;
-  const market: MarketSwitch = {
-    data: toVelaBars(next.candles),
-    timeframe: toVelaTimeframe(next.interval),
-  };
+  const data = toVelaBars(next.candles);
+  const market: MarketSwitch = { data, timeframe: toVelaTimeframe(next.interval) };
+  // The kept view is read before the reload: setMarket clears the bars first.
+  const range = keepView ? s.chart.getVisibleRange() : fullRange(data);
   if (range) market.visibleRange = range;
   s.drawn = { ...next, fitted: true };
   s.pending += 1;
@@ -171,12 +172,10 @@ function useVelaSession(
     const s = createSession(el, latest.current);
     session.current = s;
     const stopWatching = watchViewport(s, notifyNearStart);
-    const stopResize = observeResize(el, s);
     notifyReady(s.chart);
     return () => {
       s.alive = false;
       session.current = null;
-      stopResize();
       stopWatching();
       notifyReady(null);
       s.chart.destroy();
