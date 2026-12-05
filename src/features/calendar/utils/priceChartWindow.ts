@@ -42,7 +42,8 @@ export const MINUTE_MS = 60_000;
 export const HOUR_MS = 60 * MINUTE_MS;
 export const DAY_MS = 24 * HOUR_MS;
 
-const TARGET_BARS = 300;
+/** Bars a chart window aims for: the trade chart and each chart-dialog history chunk. */
+export const TARGET_BARS = 300;
 const MIN_PAD_MS = 30 * MINUTE_MS;
 const MAX_PAD_MS = DAY_MS;
 /** Under the server's 31-day cap. */

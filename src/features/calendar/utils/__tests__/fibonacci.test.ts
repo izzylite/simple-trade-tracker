@@ -50,6 +50,12 @@ describe('fibLevels', () => {
     expect(levels[6].price).toBeCloseTo(1.0, 10);
   });
 
+  it('returns exactly the start price at ratio 1, with no float drift', () => {
+    const levels = fibLevels(1.1632, 5.5711, 4);
+    expect(levels[levels.length - 1].price).toBe(1.1632);
+    expect(levels[0].price).toBe(5.5711);
+  });
+
   it('collapses every level to one price when start equals end', () => {
     const levels = fibLevels(1.25, 1.25, 4);
     expect(new Set(levels.map((l) => l.price))).toEqual(new Set([1.25]));

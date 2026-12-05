@@ -4,6 +4,7 @@ import {
   HOUR_MS,
   INTERVAL_SECONDS,
   MINUTE_MS,
+  TARGET_BARS,
   type ChartInterval,
   type ChartWindow,
 } from '../priceChartWindow';
@@ -36,6 +37,13 @@ const chunkWindow = (spanMs: number, interval: ChartInterval = '5min'): ChartWin
   fromMs: NOW - spanMs,
   toMs: NOW,
   interval,
+});
+
+describe('HISTORY_CHUNK_BARS', () => {
+  it('is the shared 300-bar chart target', () => {
+    expect(HISTORY_CHUNK_BARS).toBe(TARGET_BARS);
+    expect(TARGET_BARS).toBe(300);
+  });
 });
 
 describe('maxWindowMs', () => {

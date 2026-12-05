@@ -9,12 +9,13 @@ import {
   DAY_MS,
   HOUR_MS,
   INTERVAL_SECONDS,
+  TARGET_BARS,
   type ChartInterval,
   type ChartWindow,
 } from './priceChartWindow';
 
 /** Bars in the initial window and in each pan-back chunk. */
-export const HISTORY_CHUNK_BARS = 300;
+export const HISTORY_CHUNK_BARS = TARGET_BARS;
 
 /** Empty chunks in a row (market closed) before paging gives up. */
 const MAX_EMPTY_CHUNKS = 3;
@@ -53,7 +54,11 @@ export function centredWindow(
   return { fromMs: toMs - spanMs, toMs, interval };
 }
 
-/** The 300 bars before the oldest bar loaded (`oldestBarSec`, unix seconds), end exclusive. */
+/**
+ * The 300 bars before the oldest bar loaded (`oldestBarSec`, unix seconds). The window
+ * ends AT that bar and the server treats `to` as inclusive, so the response can repeat
+ * the oldest bar: callers drop candles with `time >= oldestBarSec`.
+ */
 export function previousChunkWindow(oldestBarSec: number, interval: ChartInterval): ChartWindow {
   const toMs = oldestBarSec * 1000;
   return { fromMs: toMs - chunkSpanMs(interval), toMs, interval };

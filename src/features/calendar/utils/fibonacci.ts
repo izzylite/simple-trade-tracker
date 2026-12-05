@@ -20,7 +20,8 @@ function percentText(ratio: number): string {
  */
 export function fibLevels(startPrice: number, endPrice: number, precision: number): FibLevel[] {
   return FIB_RATIOS.map((ratio) => {
-    const price = endPrice + (startPrice - endPrice) * ratio;
+    // Ratio 1 is the start price itself; interpolating it can drift in the last digit.
+    const price = ratio === 1 ? startPrice : endPrice + (startPrice - endPrice) * ratio;
     return { ratio, price, label: `${percentText(ratio)}% ${price.toFixed(precision)}` };
   });
 }
