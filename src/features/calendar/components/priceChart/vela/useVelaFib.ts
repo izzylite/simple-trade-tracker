@@ -8,9 +8,16 @@
  * and `clear` read the trade-drawing ids as of the latest render, since `useTradeDrawings`
  * re-places those under new ids after an undo or a delete. Nothing is serialised.
  *
- * Escape (for the dialog): `toggle` acts on the `active` of the render it came from. A dialog
- * whose `onClose(escapeKeyDown)` sees `active` and calls `toggle` therefore only disarms,
- * even when Vela already disarmed on that same keypress: it never re-arms.
+ * `toggle` acts on the `active` of the render it came from, so a stale `toggle` from an armed
+ * render only ever disarms (`setTool(null)`, a no-op when already disarmed): it never re-arms.
+ *
+ * Escape (for the dialog): Vela's canvas keydown cancels an in-progress placement and disarms
+ * (`active` turns false before the Dialog's own Escape handling runs), and never stops the
+ * event, so `onClose(escapeKeyDown)` cannot tell an armed press. Take Escape first, in the
+ * capture phase, before the canvas sees it:
+ *   onKeyDownCapture={(e) => { if (e.key === 'Escape' && fib.active) {
+ *     fib.toggle(); e.stopPropagation(); } }}
+ * `setTool(null)` also cancels an in-progress placement, so that press only disarms.
  */
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { Vela } from '@luxalgo/vela';
