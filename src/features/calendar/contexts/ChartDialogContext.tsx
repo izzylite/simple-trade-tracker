@@ -7,11 +7,14 @@
  *
  * This file imports no chart code: the dialog component is passed in by the app, lazily
  * loaded, so lightweight-charts stays out of the main bundle and is fetched only when a
- * chart is first opened. Signed-out viewers cannot fetch candles, so `openChart` does
- * nothing for them and no dialog renders.
+ * chart is first opened. While that chunk downloads, a light spinner stands in for the
+ * dialog so the click has feedback. Signed-out viewers cannot fetch candles, so
+ * `openChart` does nothing for them and no dialog renders.
  */
 import React, { createContext, Suspense, useCallback, useContext, useMemo, useState } from 'react';
+import { Backdrop, CircularProgress } from '@mui/material';
 import { useAuthState } from 'contexts/AuthStateContext';
+import { Z_INDEX } from 'styles/zIndex';
 import type { Trade } from '../types/dualWrite';
 
 /** Focus one trade, show one day's trades, or (toolbar) browse the calendar's market. */
@@ -38,6 +41,22 @@ interface OpenState {
 }
 
 const ChartDialogContext = createContext<ChartDialogApi | null>(null);
+
+/**
+ * The Suspense fallback while the lazy dialog chunk downloads. Same layer as the dialog
+ * it stands in for; a click dismisses it, so a stalled download never blocks the app.
+ */
+const ChartLoading: React.FC<{ onDismiss(): void }> = ({ onDismiss }) => (
+  <Backdrop
+    open
+    onClick={onDismiss}
+    sx={{ zIndex: Z_INDEX.NESTED_DIALOG }}
+    // MUI hides a backdrop from assistive tech; this one carries the only "loading" cue.
+    slotProps={{ root: { 'aria-hidden': false } }}
+  >
+    <CircularProgress aria-label="Loading chart" />
+  </Backdrop>
+);
 
 export interface ChartDialogProviderProps {
   /** The dialog to render (the app passes a React.lazy component). */
@@ -75,7 +94,7 @@ export const ChartDialogProvider: React.FC<ChartDialogProviderProps> = ({
     <ChartDialogContext.Provider value={api}>
       {children}
       {signedIn && state && (
-        <Suspense fallback={null}>
+        <Suspense fallback={state.open ? <ChartLoading onDismiss={close} /> : null}>
           <Dialog key={state.seq} request={state.request} open={state.open} onClose={close} />
         </Suspense>
       )}

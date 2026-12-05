@@ -242,6 +242,19 @@ describe('ChartDialog states and paging notes', () => {
     expect(screen.getByText('Too many requests, try again in a minute')).toBeInTheDocument();
   });
 
+  it('retries the older load from the Retry button next to the paging error', () => {
+    historyReturns({ olderError: 'Too many requests, try again in a minute' });
+    openWith({ trade });
+    expect(loadOlder).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(loadOlder).toHaveBeenCalledTimes(1);
+  });
+
+  it('offers no Retry without a paging error', () => {
+    openWith({ trade });
+    expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument();
+  });
+
   it('covers the chart with the load error', () => {
     historyReturns({ error: 'Price data is unavailable', candles: [] });
     openWith({ trade });

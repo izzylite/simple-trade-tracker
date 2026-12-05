@@ -80,24 +80,41 @@ const Note: React.FC<{ children: React.ReactNode }> = ({ children }) => (
   </Typography>
 );
 
+/** A note with one action beside it (e.g. "Retry", "Switch to 1h"). */
+const NoteWithAction: React.FC<{
+  note: React.ReactNode;
+  actionLabel: string;
+  onAction(): void;
+}> = ({ note, actionLabel, onAction }) => (
+  <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+    <Note>{note}</Note>
+    <Button
+      size="small"
+      onClick={() => onAction()}
+      sx={{ minHeight: { xs: 44, sm: 28 }, textTransform: 'none', fontWeight: 600 }}
+    >
+      {actionLabel}
+    </Button>
+  </Box>
+);
+
 /** Where paging back stands: loading, paused on an error, or stopped (and why). */
 const PagingNote: React.FC<{ state: ChartDialogState }> = ({ state }) => {
   const { history } = state;
   if (history.loadingOlder) return <Note>{LOADING_OLDER}</Note>;
-  if (history.olderError) return <Note>{history.olderError}</Note>;
+  if (history.olderError) {
+    return (
+      <NoteWithAction note={history.olderError} actionLabel="Retry" onAction={history.loadOlder} />
+    );
+  }
   if (history.olderStop === 'exhausted') return <Note>{NO_OLDER_DATA}</Note>;
   if (history.olderStop !== 'interval-limit') return null;
   return (
-    <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-      <Note>{INTERVAL_LIMIT_NOTE}</Note>
-      <Button
-        size="small"
-        onClick={() => state.changeInterval('1h')}
-        sx={{ minHeight: { xs: 44, sm: 28 }, textTransform: 'none', fontWeight: 600 }}
-      >
-        Switch to 1h
-      </Button>
-    </Box>
+    <NoteWithAction
+      note={INTERVAL_LIMIT_NOTE}
+      actionLabel="Switch to 1h"
+      onAction={() => state.changeInterval('1h')}
+    />
   );
 };
 
