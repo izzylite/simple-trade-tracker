@@ -21,6 +21,12 @@ import ChartDialogHeader from './ChartDialogHeader';
 import { isTradeRequest } from './chartDialogRequest';
 import { useChartDialogState } from './useChartDialogState';
 
+/**
+ * Above every surface that can open a chart (calendar, TradeGalleryDialog at DIALOG_POPUP,
+ * NoteViewerDialog at DIALOG_POPUP + 1, the Orion drawer) and below snackbars and tooltips.
+ */
+export const CHART_DIALOG_Z_INDEX = Z_INDEX.NESTED_DIALOG;
+
 const DESKTOP_PAPER_SX = {
   width: '90vw',
   maxWidth: '90vw',
@@ -70,7 +76,7 @@ const ChartDialog: React.FC<ChartDialogProps> = ({ request, open, onClose }) => 
       onClose={onClose}
       fullScreen={fullScreen}
       maxWidth={false}
-      sx={{ ...dialogProps.sx, zIndex: Z_INDEX.DIALOG }}
+      sx={{ ...dialogProps.sx, zIndex: CHART_DIALOG_Z_INDEX }}
       slotProps={{
         paper: {
           'aria-label': 'Price chart',

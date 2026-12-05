@@ -16,6 +16,7 @@ import { alpha, type Theme } from '@mui/material/styles';
 import { Close as CloseIcon } from '@mui/icons-material';
 import { SAFE_AREA_TOP } from 'components/common/useFullScreenDialog';
 import { getHairline } from 'styles/designTokens';
+import { Z_INDEX } from 'styles/zIndex';
 import { CHARTABLE_SYMBOLS } from '../../../utils/priceChartSymbols';
 import { CHART_INTERVAL_LABELS, type ChartInterval } from '../../../utils/priceChartWindow';
 
@@ -76,6 +77,8 @@ const SymbolPicker: React.FC<Pick<ChartDialogHeaderProps, 'symbol' | 'onSymbolCh
     onChange={(_, next) => next && onSymbolChange(next)}
     autoHighlight
     size="small"
+    // MUI's default popper z-index (modal, 1300) would sit behind this dialog.
+    slotProps={{ popper: { sx: { zIndex: Z_INDEX.NESTED_DIALOG_POPUP } } }}
     sx={{ width: { xs: '100%', sm: 170 } }}
     renderInput={(params) => (
       <TextField {...params} placeholder="Symbol" inputProps={{

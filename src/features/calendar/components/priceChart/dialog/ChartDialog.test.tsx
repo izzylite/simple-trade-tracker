@@ -24,7 +24,8 @@ import { tradeChartWindow, type ChartWindow } from '../../../utils/priceChartWin
 import { useFibTool, type FibTool } from '../fib/useFibTool';
 import type { PriceChartProps } from '../PriceChart';
 import type { ChartApiHandles } from '../usePriceChartRange';
-import ChartDialog from './ChartDialog';
+import { Z_INDEX } from 'styles/zIndex';
+import ChartDialog, { CHART_DIALOG_Z_INDEX } from './ChartDialog';
 import { windowCentreMs } from './chartDialogRequest';
 
 const MOCK_NOW = Date.UTC(2026, 11, 4, 12);
@@ -299,6 +300,37 @@ describe('ChartDialog opened from the toolbar or a day', () => {
   });
 });
 
+describe('ChartDialog stacking', () => {
+  /**
+   * The z-index MUI applies on the styled ancestor (`.MuiDialog-root`, the Autocomplete popper).
+   * Testing Library has no query for it, and jsdom cannot check real stacking.
+   */
+  const zIndexAbove = (el: Element, className: string) => {
+    // eslint-disable-next-line testing-library/no-node-access
+    const styled = el.closest(`.${className}`);
+    expect(styled).not.toBeNull();
+    return Number(window.getComputedStyle(styled!).zIndex);
+  };
+
+  it('stacks above every dialog that can open it, below snackbars and tooltips', () => {
+    expect(CHART_DIALOG_Z_INDEX).toBeGreaterThan(Z_INDEX.DIALOG_POPUP + 10); // gallery zoom
+    expect(CHART_DIALOG_Z_INDEX).toBeLessThan(Z_INDEX.SNACKBAR);
+    expect(CHART_DIALOG_Z_INDEX).toBeLessThan(Z_INDEX.TOOLTIP);
+    openWith({ trade });
+    expect(zIndexAbove(screen.getByRole('dialog'), 'MuiDialog-root')).toBe(CHART_DIALOG_Z_INDEX);
+  });
+
+  it('puts the symbol dropdown above the dialog', () => {
+    openWith({ trade });
+    fireEvent.change(screen.getByRole('combobox', { name: 'Symbol' }), {
+      target: { value: 'GBP' },
+    });
+    const popper = zIndexAbove(screen.getByRole('listbox'), 'MuiAutocomplete-popper');
+    expect(popper).toBeGreaterThan(CHART_DIALOG_Z_INDEX);
+    expect(popper).toBeLessThan(Z_INDEX.SNACKBAR);
+  });
+});
+
 describe('ChartDialog Fib, close and access', () => {
   it('keeps Fib disabled until the chart is ready', () => {
     openWith({ trade });
@@ -351,12 +383,26 @@ describe('ChartDialog Fib, close and access', () => {
     expect(mockHistory).not.toHaveBeenCalled();
   });
 
-  it('drops an open dialog when the user signs out', () => {
+  it.each([
+    ['the same user', 'user-1'],
+    ['another user', 'user-2'],
+  ])('drops an open dialog on sign-out and keeps it closed when %s signs in', (_, nextId) => {
     const { rerenderTree } = openWith({ trade });
     expect(screen.getByRole('dialog')).toBeInTheDocument();
     mockAuth.mockReturnValue({ user: null, isAuthLoading: false });
     rerenderTree();
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    const callsBefore = mockHistory.mock.calls.length;
+    mockAuth.mockReturnValue({
+      user: { id: nextId } as ReturnType<typeof useAuthState>['user'],
+      isAuthLoading: false,
+    });
+    rerenderTree();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(mockHistory.mock.calls.length).toBe(callsBefore);
+    // A fresh request still opens.
+    fireEvent.click(screen.getByText('open chart'));
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
   });
 
   it('useChartDialog throws outside the provider', () => {

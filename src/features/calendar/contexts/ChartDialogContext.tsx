@@ -51,7 +51,15 @@ export const ChartDialogProvider: React.FC<ChartDialogProviderProps> = ({
 }) => {
   const { user } = useAuthState();
   const signedIn = user !== null;
+  const userId = user?.id ?? null;
   const [state, setState] = useState<OpenState | null>(null);
+  // A request belongs to the session it was made in: signing out (or in as anyone) drops it,
+  // during render, so the next user never mounts the last one's dialog or queries.
+  const [stateUserId, setStateUserId] = useState(userId);
+  if (stateUserId !== userId) {
+    setStateUserId(userId);
+    setState(null);
+  }
 
   const openChart = useCallback(
     (request: ChartRequest) => {
