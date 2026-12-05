@@ -23,8 +23,8 @@ import { resolveChartSymbol } from '../../utils/priceChartSymbols';
 import { currentMinuteMs, tradeChartWindow, type ChartWindow } from '../../utils/priceChartWindow';
 import { buildChartOverlays } from '../../utils/priceChartOverlays';
 import CandleChartBody from './CandleChartBody';
+import { NO_SYMBOL_HINT } from './chartCaptions';
 
-const NO_SYMBOL_HINT = 'Add an Asset tag (e.g. EURUSD) to see this trade on the chart';
 const NO_TIMES_HINT = 'Add entry and exit times to mark where you got in and out';
 
 const toDate = (ms: number | null) => (ms === null ? null : new Date(ms));

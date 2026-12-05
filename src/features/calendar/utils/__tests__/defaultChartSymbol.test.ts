@@ -1,4 +1,8 @@
-import { DEFAULT_CHART_SYMBOL, pickDefaultChartSymbol } from '../defaultChartSymbol';
+import {
+  DEFAULT_CHART_SYMBOL,
+  mostTradedChartSymbol,
+  pickDefaultChartSymbol,
+} from '../defaultChartSymbol';
 
 describe('pickDefaultChartSymbol', () => {
   it('returns the most frequent chartable symbol', () => {
@@ -38,5 +42,14 @@ describe('pickDefaultChartSymbol', () => {
     expect(DEFAULT_CHART_SYMBOL).toBe('EURUSD');
     expect(pickDefaultChartSymbol([])).toBe('EURUSD');
     expect(pickDefaultChartSymbol([[], ['Asset:FOO'], ['Setup:Breakout']])).toBe('EURUSD');
+  });
+});
+
+describe('mostTradedChartSymbol', () => {
+  it('is the most frequent chartable symbol, or null when nothing is chartable', () => {
+    expect(mostTradedChartSymbol([['Asset:XAUUSD'], ['Asset:GBPUSD'], ['Asset:GBPUSD']])).toBe(
+      'GBPUSD'
+    );
+    expect(mostTradedChartSymbol([[], ['Setup:Breakout']])).toBeNull();
   });
 });

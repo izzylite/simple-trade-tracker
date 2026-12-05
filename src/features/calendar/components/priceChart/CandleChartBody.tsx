@@ -10,16 +10,12 @@ import { Typography } from '@mui/material';
 import InfoStrip from 'components/common/InfoStrip';
 import Shimmer from 'components/Shimmer';
 import { useIsMobile } from 'hooks/useResponsive';
-import type { CandleResponse } from '../../services/candleService';
 import type { UseCandlesResult } from '../../hooks/useCandles';
 import { pricePrecision } from '../../utils/priceChartSymbols';
-import { CHART_INTERVAL_LABELS, type ChartInterval } from '../../utils/priceChartWindow';
+import type { ChartInterval } from '../../utils/priceChartWindow';
 import type { TradeOverlays } from '../../utils/priceChartOverlays';
 import PriceChart from './PriceChart';
-
-const MARKET_CLOSED = 'No price data for this period: market closed';
-const BROKER_CAVEAT = "Prices may differ slightly from your broker's feed";
-const SOURCE_LABELS: Record<string, string> = { twelvedata: 'Twelve Data', yahoo: 'Yahoo Finance' };
+import { MARKET_CLOSED, chartCaption } from './chartCaptions';
 
 const MOBILE_HEIGHT = 260;
 const DESKTOP_HEIGHT = 320;
@@ -33,14 +29,6 @@ export interface CandleChartBodyProps {
   overlays: TradeOverlays | null;
   /** Rendered under the caption when the chart is drawn. */
   footer?: React.ReactNode;
-}
-
-function captionText(data: CandleResponse, requestedInterval: ChartInterval): string {
-  const source = `Source: ${SOURCE_LABELS[data.source] ?? data.source}`;
-  const fallback =
-    data.interval !== requestedInterval &&
-    `Showing ${CHART_INTERVAL_LABELS[data.interval]} candles`;
-  return [fallback, source, BROKER_CAVEAT].filter(Boolean).join(' · ');
 }
 
 const CandleChartBody: React.FC<CandleChartBodyProps> = ({
@@ -69,7 +57,7 @@ const CandleChartBody: React.FC<CandleChartBodyProps> = ({
         interval={data.interval}
       />
       <Typography variant="caption" sx={{ display: 'block', mt: 0.75, color: 'text.tertiary' }}>
-        {captionText(data, requestedInterval)}
+        {chartCaption(data.source, data.interval, requestedInterval)}
       </Typography>
       {footer}
     </>
