@@ -48,20 +48,24 @@ const ChartButton: React.FC<ChartButtonProps> = ({ request, tooltip, sx }) => {
 
 export interface TradeChartButtonProps {
   trade: Trade;
-  /** The viewer cannot edit the trade (shared views): no chart button, no tag hint. */
+  /** The viewer cannot edit the trade (shared views): they keep the button, not the tag hint. */
   readOnly?: boolean;
 }
 
 /**
- * Chart button for one trade. A trade without a chartable `Asset:` tag would open the
- * dialog on nothing, so its owner gets the hint to add one instead.
+ * Chart button for one trade, for any signed-in viewer (a read-only viewer of a shared
+ * calendar included). A trade without a chartable `Asset:` tag would open the dialog on
+ * nothing, so its owner gets the hint to add one instead; a read-only viewer cannot add
+ * a tag, so they get nothing.
  */
 export const TradeChartButton: React.FC<TradeChartButtonProps> = ({ trade, readOnly = false }) => {
   const { user } = useAuthState();
-  if (!user || readOnly) return null;
+  if (!user) return null;
+  const chartable = resolveChartSymbol(trade.tags) !== null;
+  if (!chartable && readOnly) return null;
   return (
     <Box sx={{ mt: 1.5 }}>
-      {resolveChartSymbol(trade.tags)
+      {chartable
         ? <ChartButton request={{ trade }} />
         : <InfoStrip>{NO_SYMBOL_HINT}</InfoStrip>}
     </Box>

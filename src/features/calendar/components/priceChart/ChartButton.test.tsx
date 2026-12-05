@@ -71,9 +71,10 @@ describe('TradeChartButton', () => {
     expect(screen.getByText(/Add an Asset tag/)).toBeInTheDocument();
   });
 
-  it('shows nothing in a read-only view', () => {
-    const { container } = render(<TradeChartButton trade={eurusd} readOnly />);
-    expect(container).toBeEmptyDOMElement();
+  it('keeps the button for a signed-in viewer of a read-only view', () => {
+    render(<TradeChartButton trade={eurusd} readOnly />);
+    fireEvent.click(screen.getByRole('button', { name: 'Chart' }));
+    expect(openChart).toHaveBeenCalledWith({ trade: eurusd });
   });
 
   it('shows no tag hint in a read-only view either', () => {

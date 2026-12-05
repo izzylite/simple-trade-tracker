@@ -89,9 +89,10 @@ describe('TradeDetailExpanded chart button', () => {
     expect(screen.queryByRole('button', { name: 'Chart' })).not.toBeInTheDocument();
   });
 
-  it('leaves the button out in a read-only view', () => {
-    showTrade(tagged, { readOnly: true });
-    expect(screen.queryByRole('button', { name: 'Chart' })).not.toBeInTheDocument();
+  it('keeps the button for a signed-in viewer of a read-only view', () => {
+    const trade = showTrade(tagged, { readOnly: true });
+    fireEvent.click(screen.getByRole('button', { name: 'Chart' }));
+    expect(openChart).toHaveBeenCalledWith({ trade: expect.objectContaining({ id: trade.id }) });
   });
 
   it('points an owner without an Asset tag at the tag instead of a button', () => {
