@@ -56,7 +56,7 @@ export function pickedBarTime(e: PlotClick): number | null {
  * start's `replay:start` event is ignored and the replay it entered stopped once it settles.
  */
 interface StartTracker {
-  begin(): number;
+  begin(from: number): number;
   /** Settle start `id`; true when it is still the wanted one (it stays wanted). */
   settle(id: number): boolean;
   abandon(): void;
@@ -68,23 +68,32 @@ interface StartTracker {
    * even when a newer (wanted) start is loading meanwhile.
    */
   stale(): boolean;
+  /** A start is still loading. */
+  pending(): boolean;
   /** Settled abandoned start: stop the replay it entered (none wanted since, not closed). */
   shouldStop(): boolean;
+  /** The bar the wanted start asked for, once it has settled; null otherwise. */
+  settledWantedFrom(): number | null;
 }
 
 function startTracker(): StartTracker {
   let seq = 0;
   let wanted = 0;
+  let wantedFrom = 0;
+  let wantedSettled = false;
   const inFlight = new Set<number>();
   let closed = false;
   return {
-    begin: () => {
+    begin: (from) => {
       wanted = ++seq;
+      wantedFrom = from;
+      wantedSettled = false;
       inFlight.add(wanted);
       return wanted;
     },
     settle: (id) => {
       inFlight.delete(id);
+      if (wanted === id) wantedSettled = true;
       return wanted === id;
     },
     abandon: () => {
@@ -95,7 +104,9 @@ function startTracker(): StartTracker {
       closed = true;
     },
     stale: () => inFlight.size > 0,
+    pending: () => inFlight.size > 0,
     shouldStop: () => wanted === 0 && !closed,
+    settledWantedFrom: () => (wanted !== 0 && wantedSettled ? wantedFrom : null),
   };
 }
 
@@ -116,21 +127,41 @@ function listen(
   ];
 }
 
+interface StartContext {
+  replay: ReplayApi;
+  starts: StartTracker;
+  emit: (e: ReplayEvent) => void;
+  /** The cursor the controls show. */
+  shownCursor: () => number | null;
+}
+
+/**
+ * An abandoned start settled: stop the replay it entered when none is wanted, or, when the
+ * wanted start already settled before it, seek back to the wanted bar (the abandoned one
+ * cut the chart at its own bar after the controls had moved on).
+ */
+function settleAbandoned(ctx: StartContext) {
+  const { replay, starts } = ctx;
+  const s = replay.state;
+  if (!s.active) return;
+  if (starts.shouldStop()) {
+    replay.stop();
+    return;
+  }
+  const from = starts.settledWantedFrom();
+  if (from !== null && s.cursorTime !== ctx.shownCursor()) startReplay(ctx, from);
+}
+
 /** Rewind to `time` (paused); the controls learn of it once the history is on screen. */
-function startReplay(
-  replay: ReplayApi,
-  time: number,
-  starts: StartTracker,
-  emit: (e: ReplayEvent) => void,
-) {
-  const id = starts.begin();
+function startReplay(ctx: StartContext, time: number) {
+  const { replay, starts, emit } = ctx;
+  const id = starts.begin(time);
   replay.start({ from: time }).then(
     () => {
       const s = replay.state;
-      if (starts.settle(id)) {
-        if (s.active) emit({ type: 'started', cursorTime: s.cursorTime, remaining: s.remaining });
-      } else if (starts.shouldStop() && s.active) {
-        replay.stop();
+      if (!starts.settle(id)) settleAbandoned(ctx);
+      else if (s.active) {
+        emit({ type: 'started', cursorTime: s.cursorTime, remaining: s.remaining });
       }
     },
     (error: unknown) => {
@@ -168,6 +199,7 @@ export function createReplayController(
   const { emit, view } = replayViews(onView);
   const starts = startTracker();
   const offs = listen(replay, emit, starts);
+  const ctx: StartContext = { replay, starts, emit, shownCursor: () => view().cursorTime };
   let cancelPick: (() => void) | null = null;
   const stopPicking = () => {
     cancelPick?.();
@@ -175,12 +207,14 @@ export function createReplayController(
   };
   const startAt = (time: number) => {
     stopPicking();
-    startReplay(replay, time, starts, emit);
+    startReplay(ctx, time);
   };
   const exit = () => {
     stopPicking();
+    // A start still loading is not `active` yet: stopping abandons its load in Vela too.
+    const loading = starts.pending();
     starts.abandon();
-    if (view().phase === 'on' || replay.state.active) replay.stop();
+    if (view().phase === 'on' || replay.state.active || loading) replay.stop();
     emit({ type: 'cancel' });
   };
   const beginPick = () => {

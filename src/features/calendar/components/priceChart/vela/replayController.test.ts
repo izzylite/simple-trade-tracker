@@ -191,10 +191,11 @@ describe('createReplayController', () => {
 
     ctl.toggle();
     expect(last().phase).toBe('off');
+    // Stopped at once, so Vela abandons the deepening load (a loading start is not active).
+    expect(replay.stop).toHaveBeenCalledTimes(1);
     finish();
     await flush();
     expect(last().phase).toBe('off');
-    expect(replay.stop).toHaveBeenCalledTimes(1);
     expect(replay.state.active).toBe(false);
   });
 
@@ -220,8 +221,42 @@ describe('createReplayController', () => {
 
     finishOld();
     await flush();
-    expect(replay.stop).not.toHaveBeenCalled();
-    expect(last().phase).toBe('on');
+    // Only the exit stopped; the late abandoned start is sought back to the wanted bar.
+    expect(replay.stop).toHaveBeenCalledTimes(1);
+    expect(replay.start).toHaveBeenLastCalledWith({ from: 2 });
+    expect(replay.state.cursorTime).toBe(2);
+    expect(last()).toMatchObject({ phase: 'on', cursorTime: 2 });
+  });
+
+  it('a re-pick that loads first is restored when the abandoned start lands after it', async () => {
+    const { replay, ctl, last } = setup();
+    const finishOld = holdStart(replay);
+    ctl.startAt(1);
+    ctl.exit();
+    const finishNew = holdStart(replay);
+    ctl.startAt(2);
+
+    finishNew();
+    await flush();
+    expect(last()).toMatchObject({ phase: 'on', cursorTime: 2 });
+    finishOld();
+    await flush();
+    expect(replay.start).toHaveBeenCalledTimes(3);
+    expect(replay.start).toHaveBeenLastCalledWith({ from: 2 });
+    expect(replay.state.cursorTime).toBe(2);
+    expect(last().cursorTime).toBe(2);
+  });
+
+  it('an abandoned start landing at the wanted bar needs no re-seek', async () => {
+    const { replay, ctl } = setup();
+    const finishOld = holdStart(replay);
+    ctl.startAt(2);
+    ctl.exit();
+    ctl.startAt(2);
+    await flush();
+    finishOld();
+    await flush();
+    expect(replay.start).toHaveBeenCalledTimes(2);
   });
 
   it('a re-pick while the abandoned start still loads never shows the abandoned bar', async () => {
@@ -235,7 +270,7 @@ describe('createReplayController', () => {
     finishOld();
     await flush();
     expect(views.some((v) => v.phase === 'on' && v.cursorTime === 1)).toBe(false);
-    expect(replay.stop).not.toHaveBeenCalled();
+    expect(replay.stop).toHaveBeenCalledTimes(1); // the exit, abandoning the old load
 
     finishNew();
     await flush();
