@@ -124,6 +124,16 @@ describe('framedRange', () => {
     expect((range.from + range.to) / 2).toBe((focus.fromMs + focus.toMs) / 2);
   });
 
+  it("never starts before the candle size's depth cap", () => {
+    const fromMs = NOW - 6 * DAY_MS;
+    const focus = { fromMs, toMs: fromMs + HOUR_MS, interval: '1h' as const };
+    // 60 one-minute bars around a focus 6 days back fit; a wide one would cross 7 days.
+    const wide = { ...focus, fromMs: NOW - 8 * DAY_MS };
+    expect(framedRange(focus, '1min', NOW).from).toBe(fromMs);
+    const range = framedRange(wide, '1min', NOW);
+    expect(range.from).toBe(NOW - DEPTH_CAP_MS['1min']);
+  });
+
   it('keeps a long focus as it is, and never ends after now', () => {
     const focus = { fromMs: NOW - 5 * HOUR_MS, toMs: NOW, interval: '1min' as const };
     expect(framedRange(focus, '1min', NOW)).toEqual({ from: focus.fromMs, to: NOW });

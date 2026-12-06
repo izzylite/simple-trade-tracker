@@ -245,6 +245,16 @@ describe('ChartWorkspace', () => {
     expect(onMarketChange).toHaveBeenLastCalledWith({ symbol: 'USDJPY', interval: '1h' });
   });
 
+  it('reports a switch as its load starts, before the bars land (not the first load)', () => {
+    const onMarketChange = jest.fn();
+    render(ui({ onMarketChange }));
+    const chart = workspace().chart;
+    act(() => chart.emit('load:start', { symbol: 'EURUSD', timeframe: '60', firstLoad: true }));
+    expect(onMarketChange).not.toHaveBeenCalled();
+    act(() => chart.emit('load:start', { symbol: 'GBPUSD', timeframe: '15', firstLoad: false }));
+    expect(onMarketChange).toHaveBeenLastCalledWith({ symbol: 'GBPUSD', interval: '15min' });
+  });
+
   it('ignores a market change to a timeframe the app does not serve', () => {
     const onMarketChange = jest.fn();
     render(ui({ onMarketChange }));

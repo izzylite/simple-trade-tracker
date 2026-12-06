@@ -48,7 +48,7 @@ export interface ChartWorkspaceProps {
   visibleRange?: { from: number; to: number };
   /** The chart once the workspace is up (again if it changes), and null when destroyed. */
   onChartReady?: (chart: Vela | null) => void;
-  /** Every market switch made inside the chart, once its bars are painted. */
+  /** Every market switch made inside the chart: as it starts, and again once painted. */
   onMarketChange?: (market: ChartMarket) => void;
   /** Who an Escape press belongs to (see workspaceEscape); null once destroyed. */
   onEscapeGuard?: (guard: EscapeGuard | null) => void;
@@ -113,15 +113,21 @@ function followChart(
   if (chart === s.chart) return;
   s.offChart();
   s.chart = chart;
-  const offMarket = chart.on('market:changed', ({ symbol, timeframe }) => {
+  const report = (symbol: string, timeframe: string) => {
     const market = toChartMarket(symbol, timeframe);
     if (market) notifyMarket(market);
-  });
-  const offSelection = s.escape.follow(chart);
-  s.offChart = () => {
-    offMarket();
-    offSelection();
   };
+  // A switch is reported as it starts (the old series is blanked then), so nothing drawn for
+  // the previous market lingers on the new one; `market:changed` confirms it once painted
+  // (and corrects a switch that a later one superseded).
+  const offs = [
+    chart.on('load:start', ({ symbol, timeframe, firstLoad }) => {
+      if (!firstLoad) report(symbol, timeframe);
+    }),
+    chart.on('market:changed', ({ symbol, timeframe }) => report(symbol, timeframe)),
+    s.escape.follow(chart),
+  ];
+  s.offChart = () => offs.forEach((off) => off());
   notifyReady(chart);
 }
 

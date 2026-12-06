@@ -4,8 +4,9 @@
  * (`viewport:changed`). It only grows, in whole UTC days, and never past now, so panning
  * produces a handful of state changes and the trades query fetches only new edges.
  *
- * Starts over on each market (`marketKey`) from the range on screen then (the market switch
- * is reported once its bars are painted). Null until the chart shows something.
+ * Starts over on each market (`marketKey`): from the range on screen then, which is none
+ * while a switch is loading (the chart is blanked), then from `load:end`'s painted range.
+ * Null until the chart shows something.
  */
 import { useEffect, useState } from 'react';
 import type { Vela } from '@luxalgo/vela';
@@ -40,10 +41,18 @@ export function useChartSpan(chart: Vela | null, marketKey: string, nowMs: numbe
       return undefined;
     }
     const grow = (from: number, to: number) => setSpan((prev) => growSpan(prev, from, to, nowMs));
-    const shown = chart.getVisibleRange();
-    setSpan(shown ? growSpan(null, shown.from, shown.to, nowMs) : null);
+    const growToShown = () => {
+      const shown = chart.getVisibleRange();
+      if (shown) grow(shown.from, shown.to);
+    };
+    // A new market blanks the chart (no range): nothing is drawn until its bars land.
+    setSpan(null);
+    growToShown();
     const offs = [
       chart.on('viewport:changed', ({ from, to }) => grow(from, to)),
+      chart.on('load:end', ({ bars }) => {
+        if (bars > 0) growToShown();
+      }),
       chart.on('history:complete', ({ oldestTime, barsLoaded }) => {
         if (barsLoaded > 0) grow(oldestTime, nowMs);
       }),

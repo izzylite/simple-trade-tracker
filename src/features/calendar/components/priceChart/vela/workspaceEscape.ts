@@ -98,6 +98,8 @@ export function createEscapeGuard(host: EscapeGuardHost): WorkspaceEscapeGuard {
   const surfaces = trackSurfaces(root);
   const selections = new WeakMap<Vela, number>();
   const velaHolds = (ev: KeyboardEvent): boolean => {
+    // Vela's `openDialogs > 0` check is covered: its dialogs announce a 'dialog' surface and
+    // focus inside one matches role=dialog below.
     if (ws.fullscreen || isEditable(ev.target) || surfaces.any()) return true;
     const holder = ev.target instanceof Element ? ev.target.closest(HOLDER_SELECTOR) : null;
     return holder !== null && holder !== root && root.contains(holder);
@@ -110,17 +112,26 @@ export function createEscapeGuard(host: EscapeGuardHost): WorkspaceEscapeGuard {
   };
   view?.addEventListener('keydown', onWindowKey, true);
 
+  const judge = (ev: KeyboardEvent): EscapeClaim => {
+    if (host.replayPicking()) {
+      host.exitReplayPick();
+      return 'consumed';
+    }
+    const vela = snapshot?.event === ev ? snapshot.vela : velaHolds(ev);
+    if (vela || ev.defaultPrevented) return 'vela';
+    const chart = ws.chart;
+    return cancelDrawingState(chart, selections.get(chart) ?? 0) ? 'consumed' : 'free';
+  };
+  // What the press that started a held Escape was spent on: its auto-repeats are too, so
+  // holding the key never closes the dialog right after cancelling something.
+  let held: EscapeClaim = 'free';
+
   return {
     claim: (ev) => {
       if (ev.key !== 'Escape') return 'free';
-      if (host.replayPicking()) {
-        host.exitReplayPick();
-        return 'consumed';
-      }
-      const vela = snapshot?.event === ev ? snapshot.vela : velaHolds(ev);
-      if (vela || ev.defaultPrevented) return 'vela';
-      const chart = ws.chart;
-      return cancelDrawingState(chart, selections.get(chart) ?? 0) ? 'consumed' : 'free';
+      if (ev.repeat && held !== 'free') return held;
+      held = judge(ev);
+      return held;
     },
     follow: (chart) =>
       chart.on('drawing:selected', ({ ids }) => selections.set(chart, ids.length)),

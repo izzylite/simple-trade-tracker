@@ -14,6 +14,7 @@ import {
   type ChartWindow,
 } from '../../../utils/priceChartWindow';
 import { pickFocusTimeframe } from '../vela/chartFocus';
+import { DEPTH_CAP_MS } from '../vela/providerWindows';
 
 export interface ResolvedChartRequest {
   /** Null when the request has no chartable symbol (or the toolbar default is not known). */
@@ -83,7 +84,8 @@ export function resolveChartRequest(
 
 /**
  * The focus centred in at least MIN_FRAME_BARS bars of `interval`, ending no later than now
- * (a range cut short by now keeps its width by reaching further back).
+ * (a range cut short by now keeps its width by reaching further back) and starting no
+ * earlier than the interval's depth cap.
  */
 export function framedRange(
   focus: ChartWindow,
@@ -94,7 +96,8 @@ export function framedRange(
   const span = Math.max(focus.toMs - focus.fromMs, minSpan);
   const centre = (focus.fromMs + focus.toMs) / 2;
   const to = Math.min(centre + span / 2, nowMs);
-  return { from: to - span, to };
+  // Never before the history this candle size can reach.
+  return { from: Math.max(to - span, nowMs - DEPTH_CAP_MS[interval]), to };
 }
 
 /**

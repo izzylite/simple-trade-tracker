@@ -97,6 +97,18 @@ describe('createEscapeGuard', () => {
     expect(guard.claim(press(root))).toBe('free');
   });
 
+  it('keeps a held Escape on what its first press cancelled', () => {
+    chart.arm('trendline');
+    const guard = guardFor();
+    expect(guard.claim(press(root))).toBe('consumed');
+    const repeat = new KeyboardEvent('keydown', { key: 'Escape', repeat: true });
+    expect(guard.claim(repeat)).toBe('consumed');
+    // A fresh press is judged again: nothing is armed now.
+    expect(guard.claim(press(root))).toBe('free');
+    expect(guard.claim(new KeyboardEvent('keydown', { key: 'Escape', repeat: true })))
+      .toBe('free');
+  });
+
   it('leaves the measure or eraser mode', () => {
     chart.enterMode('eraser');
     const guard = guardFor();

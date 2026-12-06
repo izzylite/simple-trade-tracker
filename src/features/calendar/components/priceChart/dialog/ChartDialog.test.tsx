@@ -257,6 +257,29 @@ describe('ChartDialog trades follow the market (Review Focus 4)', () => {
   });
 });
 
+describe('ChartDialog during a symbol switch', () => {
+  it('drops the old trades as the switch starts and draws the new ones once bars land', () => {
+    const gbp = tradeAt('GBPUSD', 1.27, 4 * HOUR_MS);
+    mockChartTrades.mockImplementation((_cal, symbol) => ({
+      trades: symbol === 'GBPUSD' ? [gbp] : [],
+      error: null,
+    }));
+    const fake = chartShowing();
+    openWith({ trade });
+    expect(drawnPrices()).toContain(1.1);
+
+    // Vela blanks the chart as the load starts (load:start reported as the market).
+    fake.getVisibleRange.mockReturnValue(null);
+    switchMarket('GBPUSD');
+    expect(lastSpecs()).toEqual([]);
+    expect(mockChartTrades).toHaveBeenLastCalledWith(trade.calendar_id, 'GBPUSD', null, null);
+
+    fake.getVisibleRange.mockReturnValue({ from: ENTRY - DAY_MS, to: ENTRY + DAY_MS });
+    act(() => fake.emit('load:end', { symbol: 'GBPUSD', timeframe: '60', bars: 300 }));
+    expect(drawnPrices()).toEqual([1.27]);
+  });
+});
+
 describe('ChartDialog opened from the toolbar or a day', () => {
   it("opens on the calendar's 90-day most-traded symbol, 1h at the latest bars", async () => {
     openWith({ calendarId: 'cal-7' });
