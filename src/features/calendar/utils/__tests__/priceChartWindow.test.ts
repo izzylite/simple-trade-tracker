@@ -1,12 +1,10 @@
 import { makeTrade } from 'test-utils/makeTrade';
 import { getSessionTimeRange } from 'utils/sessionTimeUtils';
 import {
-  CHART_INTERVAL_LABELS,
   INTERVAL_SECONDS,
   chooseInterval,
   currentMinuteMs,
   dayChartWindow,
-  snapToBar,
   tradeChartWindow,
   type ChartWindow,
 } from '../priceChartWindow';
@@ -45,29 +43,6 @@ describe('chooseInterval', () => {
 
   it('honours a custom bar budget', () => {
     expect(chooseInterval(2 * HOUR, 60)).toBe('5min');
-  });
-});
-
-describe('snapToBar', () => {
-  it('floors a UTC+1 09:42 entry onto the 08:40 UTC 5-minute bar', () => {
-    const entry = new Date('2026-12-01T09:42:00+01:00');
-    expect(snapToBar(entry.getTime(), '5min')).toBe(1796114400);
-    expect(snapToBar(entry.getTime(), '5min')).toBe(Date.UTC(2026, 11, 1, 8, 40) / 1000);
-  });
-
-  it.each([
-    ['1min', Date.UTC(2026, 11, 1, 8, 42)],
-    ['15min', Date.UTC(2026, 11, 1, 8, 30)],
-    ['30min', Date.UTC(2026, 11, 1, 8, 30)],
-    ['1h', Date.UTC(2026, 11, 1, 8, 0)],
-    ['1day', Date.UTC(2026, 11, 1, 0, 0)],
-  ] as const)('floors to a %s boundary in unix seconds', (interval, expectedMs) => {
-    expect(snapToBar(Date.UTC(2026, 11, 1, 8, 42, 59, 999), interval)).toBe(expectedMs / 1000);
-  });
-
-  it('leaves an already-aligned instant unchanged', () => {
-    const aligned = Date.UTC(2026, 11, 1, 8, 40);
-    expect(snapToBar(aligned, '5min')).toBe(aligned / 1000);
   });
 });
 
@@ -243,18 +218,5 @@ describe('currentMinuteMs', () => {
     expect(currentMinuteMs()).toBe(Date.UTC(2026, 11, 4, 12, 7));
     jest.setSystemTime(Date.UTC(2026, 11, 4, 12, 7, 59, 999));
     expect(currentMinuteMs()).toBe(Date.UTC(2026, 11, 4, 12, 7));
-  });
-});
-
-describe('CHART_INTERVAL_LABELS', () => {
-  it('names every interval in words', () => {
-    expect(CHART_INTERVAL_LABELS).toEqual({
-      '1min': '1-minute',
-      '5min': '5-minute',
-      '15min': '15-minute',
-      '30min': '30-minute',
-      '1h': '1-hour',
-      '1day': 'daily',
-    });
   });
 });

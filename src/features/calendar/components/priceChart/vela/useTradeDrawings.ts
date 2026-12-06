@@ -1,8 +1,8 @@
 /**
  * Keeps a chart's trade drawings in step with their specs: each spec is placed with
  * `chart.drawings.add` and locked at once; a change of specs (by content) or of chart removes
- * the previous set first. Returns the ids it placed, so other drawing tools (Fib) can tell the
- * user's drawings from the trades'. Nothing is ever serialised or persisted.
+ * the previous set first. Returns the ids it placed, so callers can tell the user's drawings
+ * from the trades'. Nothing is ever serialised or persisted.
  *
  * The trade drawings survive the user's edits: an undo/redo (`drawing:history`), an eraser or
  * delete (`drawing:removed`), an unlock (`drawing:edited`) or a replaced document
@@ -91,8 +91,8 @@ export function useTradeDrawings(chart: Vela | null, specs: DrawingSpec[]): Read
   const [ids, setIds] = useState<ReadonlySet<string>>(NONE);
   const minted = useRef(new WeakMap<Vela, Set<string>>());
   // The chart as of the latest commit. Layout effects run before passive cleanups, so a
-  // cleanup can tell that its chart was replaced (VelaChart destroys it before handing out
-  // null or a new one) and must not be touched.
+  // cleanup can tell that its chart was replaced (the workspace destroys it before handing
+  // out null or a new one) and must not be touched.
   const current = useRef<Vela | null>(chart);
   useLayoutEffect(() => {
     current.current = chart;

@@ -1,8 +1,7 @@
 import type { ChartCandle } from '../../../services/candleService';
-import { INTERVAL_SECONDS, type ChartInterval } from '../../../utils/priceChartWindow';
+import type { ChartInterval } from '../../../utils/priceChartWindow';
 import {
   fromVelaTimeframe,
-  isNearOldest,
   toVelaBars,
   toVelaTimeframe,
   VELA_TIMEFRAMES,
@@ -54,36 +53,6 @@ describe('toVelaTimeframe', () => {
     ['1day', '1D'],
   ])('maps %s to %s', (interval, expected) => {
     expect(toVelaTimeframe(interval)).toBe(expected);
-  });
-});
-
-describe('isNearOldest', () => {
-  const oldestMs = 1_700_000_000_000;
-  const fiveMinMs = INTERVAL_SECONDS['5min'] * 1000;
-
-  it('is true at exactly 20 bars from the oldest bar on 5min', () => {
-    expect(isNearOldest(oldestMs + 20 * fiveMinMs, oldestMs, '5min')).toBe(true);
-    expect(isNearOldest(oldestMs + 20 * 300_000, oldestMs, '5min')).toBe(true);
-  });
-
-  it('is false at 21 bars from the oldest bar on 5min', () => {
-    expect(isNearOldest(oldestMs + 21 * fiveMinMs, oldestMs, '5min')).toBe(false);
-  });
-
-  it('is true when the view starts before the oldest bar', () => {
-    expect(isNearOldest(oldestMs - 5 * fiveMinMs, oldestMs, '5min')).toBe(true);
-  });
-
-  it('honours a custom margin', () => {
-    expect(isNearOldest(oldestMs + 3 * fiveMinMs, oldestMs, '5min', 3)).toBe(true);
-    expect(isNearOldest(oldestMs + 4 * fiveMinMs, oldestMs, '5min', 3)).toBe(false);
-  });
-
-  it('scales the margin by the interval length', () => {
-    const hourMs = INTERVAL_SECONDS['1h'] * 1000;
-
-    expect(isNearOldest(oldestMs + 20 * hourMs, oldestMs, '1h')).toBe(true);
-    expect(isNearOldest(oldestMs + 21 * hourMs, oldestMs, '1h')).toBe(false);
   });
 });
 

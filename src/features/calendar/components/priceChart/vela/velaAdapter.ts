@@ -4,14 +4,11 @@
  */
 import type { OHLCV } from '@luxalgo/vela';
 import type { ChartCandle } from '../../../services/candleService';
-import { INTERVAL_SECONDS, type ChartInterval } from '../../../utils/priceChartWindow';
+import type { ChartInterval } from '../../../utils/priceChartWindow';
 import { AGGREGATES, type Aggregate } from './barAggregation';
 
 /** Vela's price bar: `time` is the bar open in epoch milliseconds. */
 export type VelaBar = OHLCV;
-
-/** How far from the oldest loaded bar the view may start before older history is requested. */
-const DEFAULT_MARGIN_BARS = 20;
 
 /** Vela timeframes: bare minutes, or an uppercase '1D' for a day (never lowercase). */
 const TIMEFRAME_BY_INTERVAL: Record<ChartInterval, string> = {
@@ -61,14 +58,4 @@ export function fromVelaTimeframe(timeframe: string): ChartInterval | null {
   const canonical = timeframe === 'D' ? '1D' : timeframe;
   const entry = Object.entries(TIMEFRAME_BY_INTERVAL).find(([, tf]) => tf === canonical);
   return entry ? (entry[0] as ChartInterval) : null;
-}
-
-/** True when the view's left edge is within `marginBars` bars of the oldest loaded bar. */
-export function isNearOldest(
-  viewFromMs: number,
-  oldestMs: number,
-  interval: ChartInterval,
-  marginBars: number = DEFAULT_MARGIN_BARS,
-): boolean {
-  return viewFromMs <= oldestMs + marginBars * INTERVAL_SECONDS[interval] * 1000;
 }

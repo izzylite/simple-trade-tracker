@@ -1,8 +1,8 @@
 /**
  * Candles for a chart window, behind a small module-level cache.
  *
- * Every fetch costs the user a rate-limit unit, so the chart dialog's paged history
- * (useCandleHistory) goes through this cache: a window already fetched is not asked for
+ * Every fetch costs the user a rate-limit unit, so the chart's data provider
+ * (marketCandlesProvider) goes through this cache: a window already fetched is not asked for
  * again, and concurrent requests for the same window share one network call.
  *
  * Cache rules:

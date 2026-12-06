@@ -19,16 +19,6 @@ export const INTERVAL_SECONDS: Record<ChartInterval, number> = {
   '1day': 24 * 60 * 60,
 };
 
-/** Interval names for people, e.g. "Showing 1-hour candles". */
-export const CHART_INTERVAL_LABELS: Record<ChartInterval, string> = {
-  '1min': '1-minute',
-  '5min': '5-minute',
-  '15min': '15-minute',
-  '30min': '30-minute',
-  '1h': '1-hour',
-  '1day': 'daily',
-};
-
 /** Finest first: chooseInterval takes the first one that fits the bar budget. */
 const INTERVALS_FINE_TO_COARSE: ChartInterval[] = ['1min', '5min', '15min', '30min', '1h', '1day'];
 
@@ -42,7 +32,7 @@ export const MINUTE_MS = 60_000;
 export const HOUR_MS = 60 * MINUTE_MS;
 export const DAY_MS = 24 * HOUR_MS;
 
-/** Bars a chart window aims for: the trade chart and each chart-dialog history chunk. */
+/** Bars a trade's chart window aims for. */
 export const TARGET_BARS = 300;
 const MIN_PAD_MS = 30 * MINUTE_MS;
 const MAX_PAD_MS = DAY_MS;
@@ -60,12 +50,6 @@ export type TradeTiming = Pick<Trade, 'entry_time' | 'exit_time' | 'session' | '
 export function chooseInterval(spanMs: number, maxBars: number = TARGET_BARS): ChartInterval {
   const fits = (i: ChartInterval) => Math.ceil(spanMs / (INTERVAL_SECONDS[i] * 1000)) <= maxBars;
   return INTERVALS_FINE_TO_COARSE.find(fits) ?? '1day';
-}
-
-/** Unix seconds of the bar that contains `ms` (floored to the interval, UTC-aligned). */
-export function snapToBar(ms: number, interval: ChartInterval): number {
-  const stepSeconds = INTERVAL_SECONDS[interval];
-  return Math.floor(ms / (stepSeconds * 1000)) * stepSeconds;
 }
 
 /** The trade, padded by half its length (30 min to 1 day); no exit assumes a 1 h trade. */
