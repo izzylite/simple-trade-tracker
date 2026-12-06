@@ -23,6 +23,7 @@ import React, {
 } from 'react';
 import { Trade } from '../types/dualWrite';
 import { getTradeRepository } from '../services/calendarService';
+import type { GalleryPageFetcher } from './TradeViewerContext';
 
 export type DateFilterType = 'all' | 'single' | 'range';
 
@@ -68,6 +69,10 @@ interface SearchPanelStateContextValue {
   handleEndDateChange: (date: Date | null) => void;
   handleClearDateFilter: () => void;
   handleClearAllFilters: () => void;
+
+  /** Page source over the full filtered result set (all pages), for the
+   *  gallery. Undefined when no search or filter is active. */
+  fetchResultsPage: GalleryPageFetcher | undefined;
 
   // Constants
   itemsPerPage: number;
@@ -128,17 +133,39 @@ export const SearchPanelStateProvider: React.FC<ProviderProps> = ({
     setCurrentPage(1);
   }, [debouncedSearchQuery, selectedTags, dateFilter, pinnedOnly]);
 
+  // ── Filtered page fetcher (shared by the panel list and the gallery) ────
+  const fetchResultsPage = useMemo<GalleryPageFetcher | undefined>(() => {
+    const hasCriteria =
+      debouncedSearchQuery.trim() !== '' ||
+      selectedTags.length > 0 ||
+      dateFilter.type !== 'all' ||
+      pinnedOnly;
+    if (!calendarId || !hasCriteria) return undefined;
+
+    return (page, pageSize) =>
+      getTradeRepository().searchTrades(calendarId, {
+        searchQuery: debouncedSearchQuery.trim() || undefined,
+        selectedTags: selectedTags.length > 0 ? selectedTags : undefined,
+        dateFilter:
+          dateFilter.type !== 'all'
+            ? {
+                type: dateFilter.type,
+                startDate: dateFilter.startDate || undefined,
+                endDate: dateFilter.endDate || undefined,
+              }
+            : undefined,
+        pinnedOnly: pinnedOnly || undefined,
+        page,
+        pageSize,
+      });
+  }, [calendarId, debouncedSearchQuery, selectedTags, dateFilter, pinnedOnly]);
+
   // ── Server-side search effect ───────────────────────────────────────────
   useEffect(() => {
     if (!calendarId) return;
 
     const performSearch = async () => {
-      if (
-        !debouncedSearchQuery.trim() &&
-        selectedTags.length === 0 &&
-        dateFilter.type === 'all' &&
-        !pinnedOnly
-      ) {
+      if (!fetchResultsPage) {
         setSearchResults([]);
         setTotalCount(0);
         setTotalPages(0);
@@ -147,24 +174,10 @@ export const SearchPanelStateProvider: React.FC<ProviderProps> = ({
 
       setIsSearching(true);
       try {
-        const result = await getTradeRepository().searchTrades(calendarId, {
-          searchQuery: debouncedSearchQuery.trim() || undefined,
-          selectedTags: selectedTags.length > 0 ? selectedTags : undefined,
-          dateFilter:
-            dateFilter.type !== 'all'
-              ? {
-                  type: dateFilter.type,
-                  startDate: dateFilter.startDate || undefined,
-                  endDate: dateFilter.endDate || undefined,
-                }
-              : undefined,
-          pinnedOnly: pinnedOnly || undefined,
-          page: currentPage,
-          pageSize: itemsPerPage,
-        });
+        const result = await fetchResultsPage(currentPage, itemsPerPage);
         setSearchResults(result.trades);
         setTotalCount(result.totalCount);
-        setTotalPages(result.totalPages);
+        setTotalPages(Math.ceil(result.totalCount / itemsPerPage));
       } catch (error) {
         console.error('Search failed:', error);
         setSearchResults([]);
@@ -176,15 +189,7 @@ export const SearchPanelStateProvider: React.FC<ProviderProps> = ({
     };
 
     performSearch();
-  }, [
-    calendarId,
-    debouncedSearchQuery,
-    selectedTags,
-    dateFilter,
-    pinnedOnly,
-    currentPage,
-    itemsPerPage,
-  ]);
+  }, [calendarId, fetchResultsPage, currentPage, itemsPerPage]);
 
   // ── Convenience handlers ────────────────────────────────────────────────
   const handleDateFilterChange = useCallback((type: DateFilterType) => {
@@ -241,6 +246,7 @@ export const SearchPanelStateProvider: React.FC<ProviderProps> = ({
       handleEndDateChange,
       handleClearDateFilter,
       handleClearAllFilters,
+      fetchResultsPage,
       itemsPerPage,
     }),
     [
@@ -261,6 +267,7 @@ export const SearchPanelStateProvider: React.FC<ProviderProps> = ({
       handleEndDateChange,
       handleClearDateFilter,
       handleClearAllFilters,
+      fetchResultsPage,
       itemsPerPage,
     ],
   );

@@ -50,6 +50,7 @@ import {
   getReminderNotesForDate,
 } from 'features/notes/services/notesService';
 import { useTradeSyncContextOptional } from '../contexts/TradeSyncContext';
+import type { GalleryPageFetcher } from '../contexts/TradeViewerContext';
 import { normalizeTradeDates } from '../utils/tradeUtils';
 import { DEFAULT_FILTER_SETTINGS as DEFAULT_ECONOMIC_EVENT_FILTER_SETTINGS } from 'features/events/hooks/useEconomicCalendarFilters';
 import { useIsMobile } from 'hooks/useResponsive';
@@ -73,6 +74,8 @@ interface TradeGalleryDialogProps {
   isReadOnly?: boolean;
   // Fetch mode: if set, dialog will fetch trades for this year when trades array is empty
   fetchYear?: number;
+  // Fetch mode: generic page source (e.g. search results); wins over fetchYear
+  fetchPage?: GalleryPageFetcher;
   // External loading state (e.g. parent is fetching a trade to display)
   loading?: boolean;
 
@@ -95,6 +98,7 @@ const TradeGalleryDialog: React.FC<TradeGalleryDialogProps> = ({
   aiOnlyMode = false,
   isReadOnly = false,
   fetchYear,
+  fetchPage,
   loading: externalLoading = false,
   tradeOperations
 }) => {
@@ -152,8 +156,16 @@ const TradeGalleryDialog: React.FC<TradeGalleryDialogProps> = ({
     : 0;
   const [totalTradeCount, setTotalTradeCount] = useState(initialTotalCount);
 
-  // Determine if we're in fetch mode (no trades provided but fetchYear is set)
-  const isFetchMode = trades.length === 0 && fetchYear !== undefined && calendarId !== undefined;
+  // Page source for fetch mode: an explicit fetcher, else the year's trades
+  const pageFetcher = useMemo<GalleryPageFetcher | undefined>(() => {
+    if (fetchPage) return fetchPage;
+    if (fetchYear === undefined || calendarId === undefined) return undefined;
+    return (page, pageSize) =>
+      getTradeRepository().getTradesForYearPaginated(calendarId, fetchYear, page, pageSize);
+  }, [fetchPage, fetchYear, calendarId]);
+
+  // Determine if we're in fetch mode (no trades provided but a page source is set)
+  const isFetchMode = trades.length === 0 && pageFetcher !== undefined;
 
   // Use either provided trades or internally fetched trades
   const effectiveTrades = isFetchMode ? internalTrades : trades;
@@ -187,19 +199,14 @@ const TradeGalleryDialog: React.FC<TradeGalleryDialogProps> = ({
   // Fetch initial trades when in fetch mode and dialog opens
   useEffect(() => {
     const fetchInitialTrades = async () => {
-      if (!isFetchMode || !open || !calendarId || fetchYear === undefined) return;
+      if (!isFetchMode || !open || !pageFetcher) return;
 
       // Don't re-fetch if we already have trades
       if (internalTrades.length > 0) return;
 
       setIsLoadingTrades(true);
       try {
-        const result = await getTradeRepository().getTradesForYearPaginated(
-          calendarId,
-          fetchYear,
-          1,
-          GALLERY_PAGE_SIZE
-        );
+        const result = await pageFetcher(1, GALLERY_PAGE_SIZE);
 
         setInternalTrades(result.trades);
         setHasMoreTrades(result.hasMore);
@@ -216,23 +223,18 @@ const TradeGalleryDialog: React.FC<TradeGalleryDialogProps> = ({
     };
 
     fetchInitialTrades();
-  }, [isFetchMode, open, calendarId, fetchYear]);
+  }, [isFetchMode, open, pageFetcher]);
 
   // Load more trades when approaching the end (within last 2 trades)
   const loadMoreTrades = useCallback(async () => {
-    if (!isFetchMode || isLoadingTrades || !hasMoreTrades || !calendarId || fetchYear === undefined) {
+    if (!isFetchMode || isLoadingTrades || !hasMoreTrades || !pageFetcher) {
       return;
     }
 
     setIsLoadingTrades(true);
     try {
       const nextPage = currentPage + 1;
-      const result = await getTradeRepository().getTradesForYearPaginated(
-        calendarId,
-        fetchYear,
-        nextPage,
-        GALLERY_PAGE_SIZE
-      );
+      const result = await pageFetcher(nextPage, GALLERY_PAGE_SIZE);
 
       setInternalTrades(prev => [...prev, ...result.trades]);
       setHasMoreTrades(result.hasMore);
@@ -244,7 +246,7 @@ const TradeGalleryDialog: React.FC<TradeGalleryDialogProps> = ({
     } finally {
       setIsLoadingTrades(false);
     }
-  }, [isFetchMode, isLoadingTrades, hasMoreTrades, calendarId, fetchYear, currentPage]);
+  }, [isFetchMode, isLoadingTrades, hasMoreTrades, pageFetcher, currentPage]);
 
   // Trigger load more when user is near the end
   useEffect(() => {
