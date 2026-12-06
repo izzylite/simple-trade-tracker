@@ -32,7 +32,12 @@ import type { ChartCandle } from '../../../services/candleService';
 import { mergeCandles } from '../../../utils/chartHistory';
 import { CHARTABLE_SYMBOLS, pricePrecision } from '../../../utils/priceChartSymbols';
 import type { ChartInterval } from '../../../utils/priceChartWindow';
-import { aggregateCandles, bucketEndMs, type Aggregate } from './barAggregation';
+import {
+  aggregateCandles,
+  bucketEndMs,
+  firstWholeBucketMs,
+  type Aggregate,
+} from './barAggregation';
 import { clipCandles, depthFloorMs, windowEndingAt } from './providerWindows';
 import { aggregateOf, fromVelaTimeframe, toVelaBars, VELA_TIMEFRAMES } from './velaAdapter';
 
@@ -117,7 +122,10 @@ async function getBars(ticker: string, timeframe: string, range: BarRange): Prom
   // A merged bar at `to` needs its whole bucket, not just the base candle at `to`.
   const askedTo = range.to !== undefined && agg ? bucketEndMs(agg, range.to) : range.to;
   const toMs = Math.min(askedTo ?? nowMs, nowMs);
-  const lowerMs = Math.max(range.from ?? -Infinity, depthFloorMs(interval, nowMs));
+  const floorMs = Math.max(range.from ?? -Infinity, depthFloorMs(interval, nowMs));
+  // Vela never repairs its oldest bar (a backfill keeps only bars older than it), so a
+  // merged bar cut by the floor would stay partial: start at the first whole bucket.
+  const lowerMs = agg ? firstWholeBucketMs(agg, floorMs) : floorMs;
   const limit = range.limit ?? (range.from === undefined ? DEFAULT_LIMIT : Infinity);
   const walk = { symbol, interval, toMs, lowerMs, limit };
   if (agg) return mergedBars(walk, timeframe, agg);

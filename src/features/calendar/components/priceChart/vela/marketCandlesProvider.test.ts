@@ -223,15 +223,32 @@ describe('merged timeframes (range chips 6M, 5Y, ALL)', () => {
     });
   });
 
-  it('240 stops at the 1h depth cap', async () => {
+  it('240 stops at the 1h depth cap, on the first whole 4h bar', async () => {
+    const now = Date.UTC(2026, 11, 3, 13, 30);
+    jest.spyOn(Date, 'now').mockReturnValue(now);
     mockLoad.mockImplementation(fakeServer());
     const bars = await createMarketCandlesProvider().getBars('EURUSD', '240', {
       limit: 1_000_000,
     });
 
-    const floor = SUNDAY_NOON - 365 * DAY_MS;
+    // The floor (Wed 2025-12-03 13:30) cuts a 4h bucket: its bar would stay partial, as
+    // Vela never repairs its oldest bar, so history starts at the next whole one (16:00).
+    const floor = now - 365 * DAY_MS;
     windows().forEach((w) => expect(w.fromMs).toBeGreaterThanOrEqual(floor));
-    expect(bars[0].time).toBeGreaterThanOrEqual(floor - 4 * HOUR_MS);
+    expect(bars[0].time).toBe(Date.UTC(2025, 11, 3, 16));
+  });
+
+  it('W stops at the daily depth cap on a whole week, never a partial one', async () => {
+    mockLoad.mockImplementation(fakeServer());
+    const bars = await createMarketCandlesProvider().getBars('EURUSD', 'W', {
+      limit: 1_000_000,
+    });
+
+    const floor = SUNDAY_NOON - 3650 * DAY_MS;
+    expect(bars[0].time).toBeGreaterThanOrEqual(floor);
+    expect(bars[0].time - floor).toBeLessThan(7 * DAY_MS);
+    expect(new Date(bars[0].time).getUTCDay()).toBe(1);
+    expect(bars[0].time % DAY_MS).toBe(0);
   });
 
   it('a 240 backfill reads the whole bucket at `to`', async () => {

@@ -43,6 +43,12 @@ export function bucketEndMs(agg: Aggregate, ms: number): number {
   return (agg.bucketOf(Math.floor(ms / 1000)) + agg.spanSeconds) * 1000 - 1;
 }
 
+/** The start of the first whole bucket at or after `ms` (epoch ms in and out). */
+export function firstWholeBucketMs(agg: Aggregate, ms: number): number {
+  const startMs = agg.bucketOf(Math.floor(ms / 1000)) * 1000;
+  return startMs < ms ? startMs + agg.spanSeconds * 1000 : startMs;
+}
+
 /**
  * Ascending candles merged per bucket: the bucket's start time, first open, highest high,
  * lowest low and last close. Input must be ascending.

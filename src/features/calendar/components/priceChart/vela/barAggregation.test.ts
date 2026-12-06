@@ -1,4 +1,4 @@
-import { aggregateCandles, AGGREGATES, bucketEndMs } from './barAggregation';
+import { aggregateCandles, AGGREGATES, bucketEndMs, firstWholeBucketMs } from './barAggregation';
 
 const HOUR = 3600;
 const DAY = 86_400;
@@ -77,5 +77,28 @@ describe('bucketEndMs', () => {
   it('is the last millisecond of the bucket holding the time', () => {
     const t0 = Date.UTC(2026, 11, 3);
     expect(bucketEndMs(AGGREGATES['240'], t0 + 1000)).toBe(t0 + 4 * HOUR * 1000 - 1);
+  });
+});
+
+describe('firstWholeBucketMs', () => {
+  const MS_HOUR = HOUR * 1000;
+
+  it('keeps a time already on a bucket start', () => {
+    const start = Date.UTC(2026, 11, 3, 8);
+    expect(firstWholeBucketMs(AGGREGATES['240'], start)).toBe(start);
+  });
+
+  it('moves a mid-bucket time up to the next 4h bucket', () => {
+    const at = Date.UTC(2026, 11, 3, 9, 30);
+    expect(firstWholeBucketMs(AGGREGATES['240'], at)).toBe(Date.UTC(2026, 11, 3, 12));
+    expect(firstWholeBucketMs(AGGREGATES['240'], Date.UTC(2026, 11, 3, 8) + 1)).toBe(
+      Date.UTC(2026, 11, 3, 8) + 4 * MS_HOUR,
+    );
+  });
+
+  it('moves a mid-week time up to the next Monday 00:00 UTC', () => {
+    const sundayNoon = Date.UTC(2026, 11, 6, 12);
+    expect(firstWholeBucketMs(AGGREGATES.W, sundayNoon)).toBe(Date.UTC(2026, 11, 7));
+    expect(firstWholeBucketMs(AGGREGATES.W, Date.UTC(2026, 11, 7))).toBe(Date.UTC(2026, 11, 7));
   });
 });

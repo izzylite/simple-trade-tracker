@@ -207,8 +207,6 @@ describe('dayChartWindow', () => {
   });
 });
 
-const formatUsd = (n: number) => `$${n.toFixed(2)}`;
-
 describe('currentMinuteMs', () => {
   afterEach(() => jest.useRealTimers());
 
