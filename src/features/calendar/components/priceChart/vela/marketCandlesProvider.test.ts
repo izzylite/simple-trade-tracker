@@ -87,6 +87,28 @@ describe('getBars over closed-market gaps', () => {
   });
 });
 
+describe('getBars windows repeat (candle cache keys)', () => {
+  it('asks for the same windows again within a minute', async () => {
+    mockLoad.mockImplementation(fakeServer());
+    await createMarketCandlesProvider().getBars('EURUSD', '1', { limit: 5000 });
+    const first = windows();
+    mockLoad.mockClear();
+    jest.spyOn(Date, 'now').mockReturnValue(SUNDAY_NOON + 30_000);
+    await createMarketCandlesProvider().getBars('EURUSD', '1', { limit: 5000 });
+    expect(windows()).toEqual(first);
+  });
+
+  it('a backfill asks for the grid window it already fetched, not a shifted one', async () => {
+    mockLoad.mockImplementation(fakeServer());
+    await createMarketCandlesProvider().getBars('EURUSD', '60', { limit: 3000 });
+    const fetched = windows();
+    mockLoad.mockClear();
+    const to = fetched[1].fromMs + 5 * DAY_MS;
+    await createMarketCandlesProvider().getBars('EURUSD', '60', { to, limit: 10 });
+    expect(windows()[0]).toEqual(fetched[1]);
+  });
+});
+
 describe('getBars credit bounds', () => {
   it('limit 50 000 on 1m stays within 7 days in at most 6 requests', async () => {
     mockLoad.mockImplementation(fakeServer());
@@ -257,7 +279,21 @@ describe('merged timeframes (range chips 6M, 5Y, ALL)', () => {
     const bars = await createMarketCandlesProvider().getBars('EURUSD', '240', { to, limit: 3 });
 
     expect(bars.map((b) => b.time)).toEqual([to - 8 * HOUR_MS, to - 4 * HOUR_MS, to]);
-    windows().forEach((w) => expect(w.toMs).toBe(to + 4 * HOUR_MS - 1));
+    expect(windows()[0].toMs).toBeGreaterThanOrEqual(to + 4 * HOUR_MS - 1);
+    expect(bars[2]).toMatchObject({ open: 1, high: 2, low: 0, close: 1.5 });
+  });
+
+  it('drops a W bucket cut by a walk that stopped short (429 on the next window)', async () => {
+    const server = fakeServer();
+    mockLoad
+      .mockImplementationOnce(server)
+      .mockRejectedValueOnce(new Error('429 Too Many Requests'));
+    const bars = await createMarketCandlesProvider().getBars('EURUSD', 'W', { limit: 300 });
+
+    expect(mockLoad).toHaveBeenCalledTimes(2);
+    expect(bars.length).toBeGreaterThan(0);
+    // The oldest week starts inside what was fetched: no week is missing its first days.
+    expect(bars[0].time).toBeGreaterThanOrEqual(windows()[0].fromMs);
   });
 
   it('serves W from daily candles in weeks starting Monday 00:00 UTC', async () => {

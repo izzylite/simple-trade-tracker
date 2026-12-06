@@ -1,5 +1,5 @@
 import type { ChartCandle } from '../../../services/candleService';
-import { maxWindowMs, SERVER_MAX_BARS } from '../../../utils/chartHistory';
+import { chunkSpanMs, maxWindowMs, SERVER_MAX_BARS } from '../../../utils/chartHistory';
 import { DAY_MS, INTERVAL_SECONDS, type ChartInterval } from '../../../utils/priceChartWindow';
 import { clipCandles, DEPTH_CAP_MS, depthFloorMs, windowEndingAt } from './providerWindows';
 
@@ -27,27 +27,41 @@ describe('DEPTH_CAP_MS', () => {
 
 describe('windowEndingAt', () => {
   it.each(INTERVALS)('stays inside the server caps for %s', (interval) => {
-    const w = windowEndingAt(NOW, interval, NOW - 4000 * DAY_MS);
+    const w = windowEndingAt(NOW, interval, NOW - 4000 * DAY_MS, NOW);
     const span = w!.toMs - w!.fromMs;
     expect(w!.interval).toBe(interval);
     expect(w!.toMs).toBe(NOW);
+    expect(w!.fromMs).toBeLessThan(NOW);
     expect(span).toBeLessThanOrEqual(maxWindowMs(interval));
     expect(Math.ceil(span / (INTERVAL_SECONDS[interval] * 1000))).toBeLessThanOrEqual(
       SERVER_MAX_BARS,
     );
   });
 
-  it('never starts before the lower bound', () => {
+  it('sits on a fixed grid: any moment inside a window asks for that same window', () => {
+    const span = chunkSpanMs('1h', SERVER_MAX_BARS);
+    const older = windowEndingAt(NOW - 100 * DAY_MS, '1h', 0, NOW)!;
+    expect(older.fromMs % span).toBe(0);
+    expect(older.toMs - older.fromMs).toBe(span);
+    expect(windowEndingAt(older.fromMs + 1, '1h', 0, NOW)).toEqual(older);
+    expect(windowEndingAt(older.toMs, '1h', 0, NOW)).toEqual(older);
+  });
+
+  it('chains: the next older window ends where this one starts', () => {
+    const w = windowEndingAt(NOW, '5min', 0, NOW)!;
+    const next = windowEndingAt(w.fromMs, '5min', 0, NOW)!;
+    expect(next.toMs).toBe(w.fromMs);
+  });
+
+  it('never starts before the lower bound nor ends after now', () => {
     const lower = NOW - 60 * 60_000;
-    expect(windowEndingAt(NOW, '1min', lower)).toEqual({
-      fromMs: lower,
-      toMs: NOW,
-      interval: '1min',
-    });
+    const w = windowEndingAt(NOW, '1min', lower, NOW)!;
+    expect(w.fromMs).toBeGreaterThanOrEqual(lower);
+    expect(w.toMs).toBe(NOW);
   });
 
   it('is null once the cursor reaches the lower bound', () => {
-    expect(windowEndingAt(NOW, '1min', NOW)).toBeNull();
+    expect(windowEndingAt(NOW, '1min', NOW, NOW)).toBeNull();
   });
 });
 

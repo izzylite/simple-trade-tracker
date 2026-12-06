@@ -26,17 +26,27 @@ export function depthFloorMs(interval: ChartInterval, nowMs: number): number {
 }
 
 /**
- * The widest window the server accepts that ends at `toMs` and starts no earlier than
- * `lowerMs`; null once `toMs` has reached `lowerMs` (nothing left to ask for).
+ * The server-sized window that holds `toMs` (a moment exactly on a boundary belongs to the
+ * window before it), on a fixed grid of `chunkSpanMs` from the epoch, so the same stretch of
+ * history is always asked for with the same window and the candle cache can answer it. It
+ * starts no earlier than `lowerMs` and ends no later than `nowMs`; null once `toMs` has
+ * reached `lowerMs` (nothing left to ask for). The next older window is the one ending at
+ * this one's `fromMs`. Its candles may run past `toMs`: callers clip.
  */
 export function windowEndingAt(
   toMs: number,
   interval: ChartInterval,
   lowerMs: number,
+  nowMs: number,
 ): ChartWindow | null {
   if (toMs <= lowerMs) return null;
-  const fromMs = Math.max(toMs - chunkSpanMs(interval, SERVER_MAX_BARS), lowerMs);
-  return { fromMs, toMs, interval };
+  const span = chunkSpanMs(interval, SERVER_MAX_BARS);
+  const startMs = Math.floor((toMs - 1) / span) * span;
+  return {
+    fromMs: Math.max(startMs, lowerMs),
+    toMs: Math.min(startMs + span, Math.max(nowMs, toMs)),
+    interval,
+  };
 }
 
 /**

@@ -13,8 +13,9 @@
  * under those intervals' server and depth caps, so every bottom-bar range chip loads.
  *
  * Each call walks backward in server-sized windows (≤ 31 days intraday, ≤ 730 days daily,
- * ≤ 2000 bars) until it has `limit` bars, reaches `from`, or reaches the timeframe's depth
- * cap. No `subscribe`: the chart is not live (the workspace must keep `live` off, or Vela
+ * ≤ 2000 bars) on a fixed grid, so a window already fetched is answered by the candle cache,
+ * until it has `limit` bars, reaches `from`, or reaches the timeframe's depth cap. No
+ * `subscribe`: the chart is not live (the workspace must keep `live` off, or Vela
  * polls getBars every 3 s).
  */
 import {
@@ -31,7 +32,7 @@ import { loadCandlesCached } from '../../../services/candleCache';
 import type { ChartCandle } from '../../../services/candleService';
 import { mergeCandles } from '../../../utils/chartHistory';
 import { CHARTABLE_SYMBOLS, pricePrecision } from '../../../utils/priceChartSymbols';
-import type { ChartInterval } from '../../../utils/priceChartWindow';
+import { currentMinuteMs, type ChartInterval } from '../../../utils/priceChartWindow';
 import {
   aggregateCandles,
   bucketEndMs,
@@ -56,7 +57,15 @@ interface Walk {
   interval: ChartInterval;
   toMs: number;
   lowerMs: number;
+  nowMs: number;
   limit: number;
+}
+
+interface Walked {
+  /** Ascending, none after the walk's `toMs`. */
+  candles: ChartCandle[];
+  /** The walk went all the way down to `lowerMs` (it did not stop on the limit or a failure). */
+  reachedLower: boolean;
 }
 
 function refuse(symbol: string, timeframe: string, finest: string, fallback: string) {
@@ -75,38 +84,54 @@ function chartableSymbol(ticker: string): string | null {
 }
 
 /**
- * Consecutive windows back from `toMs`, merged (deduped at the seams). A failure after
- * some bars landed keeps them: Vela would read the error as an empty answer and end the
- * history, while a partial answer lets its backfill ask again from the oldest bar. An older
- * window served at another interval (the server fell back to 1h there) also keeps them:
- * history ends at that point, but the timeframe is served, so it is refused only when the
- * first window already falls back.
+ * Consecutive grid windows back from `toMs` (see `windowEndingAt`), merged (deduped at the
+ * seams) and clipped to `toMs`. A failure after some bars landed keeps them: Vela would read
+ * the error as an empty answer and end the history, while a partial answer lets its backfill
+ * ask again from the oldest bar. An older window served at another interval (the server fell
+ * back to 1h there) also keeps them: history ends at that point, but the timeframe is served,
+ * so it is refused only when the first window already falls back.
  */
-async function walkBack(walk: Walk, timeframe: string): Promise<ChartCandle[]> {
+async function walkBack(walk: Walk, timeframe: string): Promise<Walked> {
+  const { symbol, interval, toMs, lowerMs, nowMs } = walk;
   let merged: ChartCandle[] = [];
-  let w = windowEndingAt(walk.toMs, walk.interval, walk.lowerMs);
+  let w = windowEndingAt(toMs, interval, lowerMs, nowMs);
   while (w && merged.length < walk.limit) {
     let response;
     try {
-      response = await loadCandlesCached(walk.symbol, w);
+      response = await loadCandlesCached(symbol, w);
     } catch (err) {
-      if (merged.length > 0) return merged;
+      if (merged.length > 0) return { candles: merged, reachedLower: false };
       throw err;
     }
-    if (response.interval !== walk.interval) {
-      if (merged.length > 0) return merged;
-      throw refuse(walk.symbol, timeframe, FALLBACK_TIMEFRAME, FALLBACK_TIMEFRAME);
+    if (response.interval !== interval) {
+      if (merged.length > 0) return { candles: merged, reachedLower: false };
+      throw refuse(symbol, timeframe, FALLBACK_TIMEFRAME, FALLBACK_TIMEFRAME);
     }
-    merged = mergeCandles(response.candles, merged);
-    w = windowEndingAt(w.fromMs, walk.interval, walk.lowerMs);
+    merged = mergeCandles(clipCandles(response.candles, undefined, toMs, Infinity), merged);
+    w = windowEndingAt(w.fromMs, interval, lowerMs, nowMs);
   }
-  return merged;
+  return { candles: merged, reachedLower: w === null };
+}
+
+/**
+ * Where the whole buckets start: `lowerMs` when the walk got there, else the first bucket
+ * boundary at or after the oldest candle, since a walk that stopped short (limit, failure)
+ * may have cut its oldest bucket. Vela never repairs its oldest bar, so a cut bucket is
+ * dropped and the backfill asks for it whole; when nothing would be left, it is kept.
+ */
+function wholeBucketsFromMs(walk: Walk, agg: Aggregate, walked: Walked): number {
+  const { candles, reachedLower } = walked;
+  if (reachedLower || candles.length === 0) return walk.lowerMs;
+  const wholeMs = firstWholeBucketMs(agg, candles[0].time * 1000);
+  const newestMs = candles[candles.length - 1].time * 1000;
+  return wholeMs <= newestMs ? Math.max(walk.lowerMs, wholeMs) : walk.lowerMs;
 }
 
 /** Base candles up to `toMs`, merged into the timeframe's buckets; the newest `limit`. */
 async function mergedBars(walk: Walk, timeframe: string, agg: Aggregate): Promise<OHLCV[]> {
-  const base = await walkBack({ ...walk, limit: walk.limit * agg.factor }, timeframe);
-  const inRange = clipCandles(base, walk.lowerMs, walk.toMs, Infinity);
+  const walked = await walkBack({ ...walk, limit: walk.limit * agg.factor }, timeframe);
+  const fromMs = wholeBucketsFromMs(walk, agg, walked);
+  const inRange = clipCandles(walked.candles, fromMs, walk.toMs, Infinity);
   const merged = aggregateCandles(inRange, agg.bucketOf);
   return toVelaBars(clipCandles(merged, undefined, walk.toMs, walk.limit));
 }
@@ -118,7 +143,8 @@ async function getBars(ticker: string, timeframe: string, range: BarRange): Prom
   if (!interval) throw refuse(symbol, timeframe, FINEST_TIMEFRAME, DEFAULT_TIMEFRAME);
   const agg = aggregateOf(timeframe);
 
-  const nowMs = Date.now();
+  // Whole minutes, so the windows (and the candle cache keys) repeat within a minute.
+  const nowMs = currentMinuteMs();
   // A merged bar at `to` needs its whole bucket, not just the base candle at `to`.
   const askedTo = range.to !== undefined && agg ? bucketEndMs(agg, range.to) : range.to;
   const toMs = Math.min(askedTo ?? nowMs, nowMs);
@@ -127,9 +153,9 @@ async function getBars(ticker: string, timeframe: string, range: BarRange): Prom
   // merged bar cut by the floor would stay partial: start at the first whole bucket.
   const lowerMs = agg ? firstWholeBucketMs(agg, floorMs) : floorMs;
   const limit = range.limit ?? (range.from === undefined ? DEFAULT_LIMIT : Infinity);
-  const walk = { symbol, interval, toMs, lowerMs, limit };
+  const walk = { symbol, interval, toMs, lowerMs, nowMs, limit };
   if (agg) return mergedBars(walk, timeframe, agg);
-  const candles = await walkBack(walk, timeframe);
+  const { candles } = await walkBack(walk, timeframe);
   return toVelaBars(clipCandles(candles, lowerMs, toMs, limit));
 }
 
