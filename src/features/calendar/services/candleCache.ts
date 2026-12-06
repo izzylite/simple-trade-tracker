@@ -90,5 +90,3 @@ export function clearCandleCache(): void {
   cache.clear();
   inFlight.clear();
 }
-
-export const errorMessage = (err: unknown) => (err instanceof Error ? err.message : String(err));

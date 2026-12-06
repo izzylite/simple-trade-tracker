@@ -28,10 +28,7 @@ jest.mock('@luxalgo/vela', () => {
   return { DataUnavailableError, isDataUnavailableError };
 });
 
-jest.mock('../../../services/candleCache', () => ({
-  loadCandlesCached: jest.fn(),
-  errorMessage: (e: unknown) => (e instanceof Error ? e.message : String(e)),
-}));
+jest.mock('../../../services/candleCache', () => ({ loadCandlesCached: jest.fn() }));
 
 const mockLoad = loadCandlesCached as jest.MockedFunction<typeof loadCandlesCached>;
 

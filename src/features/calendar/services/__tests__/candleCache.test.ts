@@ -1,6 +1,6 @@
 import type { ChartWindow } from '../../utils/priceChartWindow';
 import { fetchCandles, type CandleResponse } from '../candleService';
-import { clearCandleCache, errorMessage, loadCandlesCached } from '../candleCache';
+import { clearCandleCache, loadCandlesCached } from '../candleCache';
 
 jest.mock('../candleService', () => ({ fetchCandles: jest.fn() }));
 
@@ -176,12 +176,5 @@ describe('loadCandlesCached: cache', () => {
       await loadCandlesCached('EURUSD', makeWindow(DAY * 2, 1));
       expect(mockFetch).toHaveBeenCalledTimes(52); // evicted, so refetched
     });
-  });
-});
-
-describe('errorMessage', () => {
-  it('reads an Error message and stringifies anything else', () => {
-    expect(errorMessage(new Error('boom'))).toBe('boom');
-    expect(errorMessage('plain')).toBe('plain');
   });
 });
