@@ -1,4 +1,9 @@
-import { createReplayController, type ReplayHost } from './replayController';
+import {
+  createReplayController,
+  pickedBarTime,
+  type PlotClick,
+  type ReplayHost,
+} from './replayController';
 import type { ReplayView } from './replayState';
 
 jest.mock('utils/logger', () => ({ logger: { error: () => undefined } }));
@@ -30,51 +35,76 @@ function fakeReplay() {
   return replay;
 }
 
-function setup(crossTime: number | null = 5_000) {
+/** A plot that reports clicks the way Vela's `chart.onClick` does. */
+function fakePlot() {
+  const subs = new Set<(e: PlotClick) => void>();
+  return {
+    onPlotClick: (cb: (e: PlotClick) => void) => {
+      subs.add(cb);
+      return () => subs.delete(cb);
+    },
+    click: (time: number | null, paneKind: PlotClick['paneKind'] = 'price') =>
+      Array.from(subs).forEach((cb) => cb({ time, paneKind })),
+  };
+}
+
+function setup() {
   const replay = fakeReplay();
-  const surface = document.createElement('div');
-  const host = {
-    replay,
-    pickSurface: () => surface,
-    crossTime: () => crossTime,
-  } as unknown as ReplayHost;
+  const plot = fakePlot();
+  const host = { replay, onPlotClick: plot.onPlotClick } as unknown as ReplayHost;
   const views: ReplayView[] = [];
   const ctl = createReplayController(host, (v) => views.push(v));
   const last = () => views[views.length - 1];
-  return { replay, surface, ctl, views, last };
+  return { replay, plot, ctl, views, last };
+}
+
+/** A start that stays pending until the test resolves it, as while history loads. */
+function holdStart(replay: ReturnType<typeof fakeReplay>) {
+  let finish: () => void = () => undefined;
+  replay.start.mockImplementationOnce(
+    ({ from }: { from: number }) =>
+      new Promise<void>((resolve) => {
+        finish = () => {
+          Object.assign(replay.state, { active: true, cursorTime: from, remaining: 10 });
+          replay.emit('replay:start', { cursorTime: from, remaining: 10 });
+          resolve();
+        };
+      }),
+  );
+  return () => finish();
 }
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 describe('createReplayController', () => {
-  it('Replay → click a bar → paused replay from the bar under the crosshair', async () => {
-    const { replay, surface, ctl, last } = setup(5_000);
+  it('Replay → click a bar → paused replay from the clicked bar', async () => {
+    const { replay, plot, ctl, last } = setup();
     ctl.toggle();
     expect(last().phase).toBe('picking');
 
-    surface.click();
+    plot.click(5_000);
     await flush();
     expect(replay.start).toHaveBeenCalledWith({ from: 5_000 });
     expect(last()).toMatchObject({ phase: 'on', playing: false, cursorTime: 5_000 });
 
-    surface.click();
+    plot.click(6_000);
     expect(replay.start).toHaveBeenCalledTimes(1);
   });
 
   it('ignores a click off the bars while picking', () => {
-    const { replay, surface, ctl, last } = setup(null);
+    const { replay, plot, ctl, last } = setup();
     ctl.toggle();
-    surface.click();
+    plot.click(null);
     expect(replay.start).not.toHaveBeenCalled();
     expect(last().phase).toBe('picking');
   });
 
   it('a second Replay press cancels the pick', () => {
-    const { replay, surface, ctl, last } = setup();
+    const { replay, plot, ctl, last } = setup();
     ctl.toggle();
     ctl.toggle();
     expect(last().phase).toBe('off');
-    surface.click();
+    plot.click(5_000);
     expect(replay.start).not.toHaveBeenCalled();
   });
 
@@ -128,7 +158,7 @@ describe('createReplayController', () => {
   });
 
   it('destroy stops the replay, drops the pick and unsubscribes', async () => {
-    const { replay, surface, ctl } = setup();
+    const { replay, ctl } = setup();
     ctl.startAt(1);
     await flush();
     ctl.destroy();
@@ -138,10 +168,9 @@ describe('createReplayController', () => {
     const picking = setup();
     picking.ctl.toggle();
     picking.ctl.destroy();
-    picking.surface.click();
+    picking.plot.click(5_000);
     expect(picking.replay.start).not.toHaveBeenCalled();
     expect(picking.replay.stop).not.toHaveBeenCalled();
-    expect(surface).toBeTruthy();
   });
 
   it('a failed start leaves replay off', async () => {
@@ -151,5 +180,70 @@ describe('createReplayController', () => {
     ctl.startAt(1);
     await flush();
     expect(last().phase).toBe('off');
+  });
+
+  it('cancelling while the start still loads abandons it: no replay once it lands', async () => {
+    const { replay, plot, ctl, last } = setup();
+    const finish = holdStart(replay);
+    ctl.toggle();
+    plot.click(5_000);
+    expect(last().phase).toBe('picking');
+
+    ctl.toggle();
+    expect(last().phase).toBe('off');
+    finish();
+    await flush();
+    expect(last().phase).toBe('off');
+    expect(replay.stop).toHaveBeenCalledTimes(1);
+    expect(replay.state.active).toBe(false);
+  });
+
+  it('exit during a right-click start abandons it too', async () => {
+    const { replay, ctl, views } = setup();
+    const finish = holdStart(replay);
+    ctl.startAt(42);
+    ctl.exit();
+    finish();
+    await flush();
+    expect(views.some((v) => v.phase === 'on')).toBe(false);
+    expect(replay.state.active).toBe(false);
+  });
+
+  it('a newer start survives an abandoned one settling after it', async () => {
+    const { replay, ctl, last } = setup();
+    const finishOld = holdStart(replay);
+    ctl.startAt(1);
+    ctl.exit();
+    ctl.startAt(2);
+    await flush();
+    expect(last()).toMatchObject({ phase: 'on', cursorTime: 2 });
+
+    finishOld();
+    await flush();
+    expect(replay.stop).not.toHaveBeenCalled();
+    expect(last().phase).toBe('on');
+  });
+
+  it('destroy abandons a pending start without touching the closed chart', async () => {
+    const { replay, ctl } = setup();
+    const finish = holdStart(replay);
+    ctl.startAt(1);
+    ctl.destroy();
+    finish();
+    await flush();
+    expect(replay.stop).not.toHaveBeenCalled();
+  });
+});
+
+describe('pickedBarTime', () => {
+  it('picks the bar under the click itself, on any pane of the plot', () => {
+    expect(pickedBarTime({ time: 9_000, paneKind: 'price' })).toBe(9_000);
+    expect(pickedBarTime({ time: 9_000, paneKind: 'study' })).toBe(9_000);
+    expect(pickedBarTime({ time: 9_000 })).toBe(9_000);
+  });
+
+  it('picks nothing off the bars or off the plot', () => {
+    expect(pickedBarTime({ time: null, paneKind: 'price' })).toBeNull();
+    expect(pickedBarTime({ time: 9_000, paneKind: null })).toBeNull();
   });
 });

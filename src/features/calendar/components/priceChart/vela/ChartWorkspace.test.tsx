@@ -63,7 +63,19 @@ jest.mock(
         play: () => undefined,
         pause: () => undefined,
       };
-      active = { host: null as unknown as HTMLElement, lastCrossTime: 7_000 as number | null };
+      plotClick: ((e: { time: number | null; paneKind: string | null }) => void) | null = null;
+      active = {
+        chart: {
+          renderer: {
+            onClick: (cb: (e: { time: number | null; paneKind: string | null }) => void) => {
+              this.plotClick = cb;
+              return () => {
+                this.plotClick = null;
+              };
+            },
+          },
+        },
+      };
       destroy = jest.fn(() => this.root.remove());
       cells = jest.fn(() => [{ chart: this.chart }]);
       on = jest.fn((event: string, handler: (mockPayload: unknown) => void) => {
@@ -74,13 +86,14 @@ jest.mock(
         this.container = container;
         this.options = options;
         this.root = container.ownerDocument.createElement('div');
-        this.active.host = container.ownerDocument.createElement('div');
-        this.root.appendChild(this.active.host);
         container.appendChild(this.root);
         instances.push(this);
       }
       emit(event: string, payload: unknown) {
         this.handlers.get(event)?.(payload);
+      }
+      clickPlot(time: number) {
+        this.plotClick?.({ time, paneKind: 'price' });
       }
       swapChart() {
         this.chart = new FakeChart();
@@ -125,7 +138,7 @@ interface FakeWorkspace {
   refreshActions: jest.Mock;
   docked: HTMLElement[];
   replay: { state: { active: boolean }; stop: jest.Mock };
-  active: { host: HTMLElement };
+  clickPlot: (time: number) => void;
   destroy: jest.Mock;
   handlers: Map<string, unknown>;
   emit: (event: string, payload: unknown) => void;
@@ -348,7 +361,7 @@ describe('ChartWorkspace', () => {
       expect(workspace().docked).toHaveLength(1);
       expect(screen.getByText(/click a bar on the chart/i)).toBeInTheDocument();
 
-      await act(async () => workspace().active.host.click());
+      await act(async () => workspace().clickPlot(7_000));
       expect(screen.getByRole('button', { name: 'Play' })).toBeInTheDocument();
       expect(screen.getByText(/5 bars left/)).toBeInTheDocument();
 

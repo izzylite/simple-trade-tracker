@@ -22,8 +22,7 @@ export function attachReplay(
   const controller = createReplayController(
     {
       replay: ws.replay,
-      pickSurface: () => ws.active?.host ?? null,
-      crossTime: () => ws.active?.lastCrossTime ?? null,
+      onPlotClick: (cb) => ws.active?.chart.renderer.onClick(cb) ?? null,
     },
     onView,
   );

@@ -3,9 +3,10 @@
  * row and the replay control strip, and reports a ReplayView for the controls to render.
  *
  * Picking a start bar follows the TradingView / vela.luxalgo.com flow: press Replay, then
- * click a bar on the chart (the bar under the crosshair). The replay starts paused there.
+ * click (or tap) a bar on the chart's plot. The replay starts paused there.
  * Vela types only: the workspace is handed in, so this stays testable without the chart.
  */
+import type { ClickEvent } from '@luxalgo/vela';
 import type { WorkspaceReplay } from '@luxalgo/vela/workspace';
 import { logger } from 'utils/logger';
 import type { ReplayHandle } from './replayAction';
@@ -22,12 +23,15 @@ type ReplayApi = Pick<
   'start' | 'step' | 'play' | 'pause' | 'stop' | 'on' | 'state'
 >;
 
+export type PlotClick = Pick<ClickEvent, 'time' | 'paneKind'>;
+
 export interface ReplayHost {
   replay: ReplayApi;
-  /** The active chart's surface: a click there picks the start bar. */
-  pickSurface(): HTMLElement | null;
-  /** Open time of the bar under the active chart's crosshair (epoch ms). */
-  crossTime(): number | null;
+  /**
+   * Subscribe to clicks and taps on the active chart's plot (Vela's `chart.onClick`: never
+   * the legend, axes, a drawing or the end of a pan); null when there is no chart.
+   */
+  onPlotClick(cb: (e: PlotClick) => void): (() => void) | null;
 }
 
 export interface ReplayController extends ReplayHandle {
@@ -35,16 +39,71 @@ export interface ReplayController extends ReplayHandle {
   pause(): void;
   step(): void;
   setSpeed(intervalMs: number): void;
-  /** Leave replay, or stop picking. */
+  /** Leave replay, or stop picking (a start still loading is abandoned). */
   exit(): void;
   /** Stop everything and unsubscribe (the chart is closing). */
   destroy(): void;
 }
 
-function listen(replay: ReplayApi, emit: (e: ReplayEvent) => void): Array<() => void> {
+/** The start bar a plot click picks: the bar under the click itself; null off the bars. */
+export function pickedBarTime(e: PlotClick): number | null {
+  return e.paneKind === null ? null : e.time;
+}
+
+/**
+ * Which `ws.replay.start` the user still wants. A start resolves only once the rewound
+ * history is on screen, so the user can cancel in between: that start is abandoned, its
+ * `replay:start` event ignored and the replay it entered stopped once it settles.
+ */
+interface StartTracker {
+  begin(): number;
+  /** Settle start `id`; true when it is still the wanted one (it stays wanted). */
+  settle(id: number): boolean;
+  abandon(): void;
+  /** Abandon for good: the chart is closing, so nothing is to be stopped later either. */
+  close(): void;
+  /** A started event now comes from a start the user abandoned. */
+  stale(): boolean;
+  /** Settled abandoned start: stop the replay it entered (none wanted since, not closed). */
+  shouldStop(): boolean;
+}
+
+function startTracker(): StartTracker {
+  let seq = 0;
+  let wanted = 0;
+  let inFlight = 0;
+  let closed = false;
+  return {
+    begin: () => {
+      inFlight += 1;
+      wanted = ++seq;
+      return wanted;
+    },
+    settle: (id) => {
+      inFlight -= 1;
+      return wanted === id;
+    },
+    abandon: () => {
+      wanted = 0;
+    },
+    close: () => {
+      wanted = 0;
+      closed = true;
+    },
+    stale: () => inFlight > 0 && wanted === 0,
+    shouldStop: () => wanted === 0 && !closed,
+  };
+}
+
+function listen(
+  replay: ReplayApi,
+  emit: (e: ReplayEvent) => void,
+  starts: StartTracker,
+): Array<() => void> {
   return [
-    replay.on('replay:start', ({ cursorTime, remaining }) =>
-      emit({ type: 'started', cursorTime, remaining })),
+    replay.on('replay:start', ({ cursorTime, remaining }) => {
+      if (!starts.stale()) emit({ type: 'started', cursorTime, remaining });
+    }),
     replay.on('replay:step', ({ cursorTime, remaining }) =>
       emit({ type: 'step', cursorTime, remaining })),
     replay.on('replay:play', ({ intervalMs }) => emit({ type: 'play', intervalMs })),
@@ -54,29 +113,47 @@ function listen(replay: ReplayApi, emit: (e: ReplayEvent) => void): Array<() => 
 }
 
 /** Rewind to `time` (paused); the controls learn of it once the history is on screen. */
-function startReplay(replay: ReplayApi, time: number, emit: (e: ReplayEvent) => void) {
+function startReplay(
+  replay: ReplayApi,
+  time: number,
+  starts: StartTracker,
+  emit: (e: ReplayEvent) => void,
+) {
+  const id = starts.begin();
   replay.start({ from: time }).then(
     () => {
       const s = replay.state;
-      if (s.active) emit({ type: 'started', cursorTime: s.cursorTime, remaining: s.remaining });
+      if (starts.settle(id)) {
+        if (s.active) emit({ type: 'started', cursorTime: s.cursorTime, remaining: s.remaining });
+      } else if (starts.shouldStop() && s.active) {
+        replay.stop();
+      }
     },
     (error: unknown) => {
       logger.error('Replay: start failed', error);
-      emit({ type: 'cancel' });
+      if (starts.settle(id)) emit({ type: 'cancel' });
     },
   );
 }
 
-/** Wait for a click on the chart and pick the bar under the crosshair; returns the cancel. */
+/** Wait for a click on the chart's plot and pick the bar under it; returns the cancel. */
 function pickStartBar(host: ReplayHost, onPick: (time: number) => void): (() => void) | null {
-  const surface = host.pickSurface();
-  if (!surface) return null;
-  const onClick = () => {
-    const time = host.crossTime();
+  return host.onPlotClick((e) => {
+    const time = pickedBarTime(e);
     if (time !== null) onPick(time);
+  });
+}
+
+/** The current ReplayView, reported to `onView` whenever an event changes it. */
+function replayViews(onView: (view: ReplayView) => void) {
+  let current = REPLAY_OFF;
+  const emit = (event: ReplayEvent) => {
+    const next = reduceReplay(current, event);
+    if (next === current) return;
+    current = next;
+    onView(current);
   };
-  surface.addEventListener('click', onClick, true);
-  return () => surface.removeEventListener('click', onClick, true);
+  return { emit, view: () => current };
 }
 
 export function createReplayController(
@@ -84,14 +161,9 @@ export function createReplayController(
   onView: (view: ReplayView) => void,
 ): ReplayController {
   const { replay } = host;
-  let view = REPLAY_OFF;
-  const emit = (event: ReplayEvent) => {
-    const next = reduceReplay(view, event);
-    if (next === view) return;
-    view = next;
-    onView(view);
-  };
-  const offs = listen(replay, emit);
+  const { emit, view } = replayViews(onView);
+  const starts = startTracker();
+  const offs = listen(replay, emit, starts);
   let cancelPick: (() => void) | null = null;
   const stopPicking = () => {
     cancelPick?.();
@@ -99,11 +171,12 @@ export function createReplayController(
   };
   const startAt = (time: number) => {
     stopPicking();
-    startReplay(replay, time, emit);
+    startReplay(replay, time, starts, emit);
   };
   const exit = () => {
     stopPicking();
-    if (view.phase === 'on' || replay.state.active) replay.stop();
+    starts.abandon();
+    if (view().phase === 'on' || replay.state.active) replay.stop();
     emit({ type: 'cancel' });
   };
   const beginPick = () => {
@@ -112,18 +185,19 @@ export function createReplayController(
   };
 
   return {
-    toggle: () => (toggleIntent(view.phase) === 'pick' ? beginPick() : exit()),
+    toggle: () => (toggleIntent(view().phase) === 'pick' ? beginPick() : exit()),
     startAt,
-    play: () => void replay.play(view.intervalMs),
+    play: () => void replay.play(view().intervalMs),
     pause: () => void replay.pause(),
     step: () => void replay.step(),
     setSpeed: (intervalMs) => {
       emit({ type: 'speed', intervalMs });
-      if (view.playing) replay.play(intervalMs);
+      if (view().playing) replay.play(intervalMs);
     },
     exit,
     destroy: () => {
       stopPicking();
+      starts.close();
       offs.forEach((off) => off());
       if (replay.state.active) replay.stop();
     },
