@@ -13,7 +13,7 @@ export type VelaBar = OHLCV;
 const DEFAULT_MARGIN_BARS = 20;
 
 /** Vela timeframes: bare minutes, or an uppercase '1D' for a day (never lowercase). */
-const VELA_TIMEFRAMES: Record<ChartInterval, string> = {
+const TIMEFRAME_BY_INTERVAL: Record<ChartInterval, string> = {
   '1min': '1',
   '5min': '5',
   '15min': '15',
@@ -33,8 +33,18 @@ export function toVelaBars(candles: ChartCandle[]): VelaBar[] {
   }));
 }
 
+/** The timeframes the market-candles server serves, finest first, in Vela's notation. */
+export const VELA_TIMEFRAMES: readonly string[] = Object.values(TIMEFRAME_BY_INTERVAL);
+
 export function toVelaTimeframe(interval: ChartInterval): string {
-  return VELA_TIMEFRAMES[interval];
+  return TIMEFRAME_BY_INTERVAL[interval];
+}
+
+/** Inverse of toVelaTimeframe (also reads Vela's 'D' for a day); null when not served. */
+export function fromVelaTimeframe(timeframe: string): ChartInterval | null {
+  const canonical = timeframe === 'D' ? '1D' : timeframe;
+  const entry = Object.entries(TIMEFRAME_BY_INTERVAL).find(([, tf]) => tf === canonical);
+  return entry ? (entry[0] as ChartInterval) : null;
 }
 
 /** True when the view's left edge is within `marginBars` bars of the oldest loaded bar. */

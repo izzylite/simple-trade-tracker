@@ -35,7 +35,7 @@ export function maxWindowMs(interval: ChartInterval): number {
 }
 
 /** `bars` of `interval` (≤ 2000), clamped to the server span cap and to at least one hour. */
-function chunkSpanMs(interval: ChartInterval, bars: number = HISTORY_CHUNK_BARS): number {
+export function chunkSpanMs(interval: ChartInterval, bars: number = HISTORY_CHUNK_BARS): number {
   const barsMs = Math.min(bars, SERVER_MAX_BARS) * INTERVAL_SECONDS[interval] * 1000;
   return Math.min(Math.max(barsMs, HOUR_MS), maxWindowMs(interval));
 }

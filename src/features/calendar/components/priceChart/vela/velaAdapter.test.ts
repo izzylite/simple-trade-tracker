@@ -1,6 +1,12 @@
 import type { ChartCandle } from '../../../services/candleService';
 import { INTERVAL_SECONDS, type ChartInterval } from '../../../utils/priceChartWindow';
-import { isNearOldest, toVelaBars, toVelaTimeframe } from './velaAdapter';
+import {
+  fromVelaTimeframe,
+  isNearOldest,
+  toVelaBars,
+  toVelaTimeframe,
+  VELA_TIMEFRAMES,
+} from './velaAdapter';
 
 describe('toVelaBars', () => {
   it('converts Unix-second times to epoch milliseconds and keeps OHLC', () => {
@@ -78,5 +84,26 @@ describe('isNearOldest', () => {
 
     expect(isNearOldest(oldestMs + 20 * hourMs, oldestMs, '1h')).toBe(true);
     expect(isNearOldest(oldestMs + 21 * hourMs, oldestMs, '1h')).toBe(false);
+  });
+});
+
+describe('fromVelaTimeframe', () => {
+  it('lists the timeframes the server serves, finest first', () => {
+    expect(VELA_TIMEFRAMES).toEqual(['1', '5', '15', '30', '60', '1D']);
+  });
+
+  it.each(['1min', '5min', '15min', '30min', '1h', '1day'] as ChartInterval[])(
+    'inverts toVelaTimeframe for %s',
+    (interval) => {
+      expect(fromVelaTimeframe(toVelaTimeframe(interval))).toBe(interval);
+    },
+  );
+
+  it("accepts Vela's 'D' spelling of a day", () => {
+    expect(fromVelaTimeframe('D')).toBe('1day');
+  });
+
+  it.each(['240', 'W', '1M', '1m', ''])('is null for %p, a timeframe the server lacks', (tf) => {
+    expect(fromVelaTimeframe(tf)).toBeNull();
   });
 });
