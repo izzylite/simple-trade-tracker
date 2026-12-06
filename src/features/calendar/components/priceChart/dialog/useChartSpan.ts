@@ -6,7 +6,8 @@
  *
  * The span holds while the screen stays inside it (panning within the margin and zooming in a
  * little change nothing), and is re-centred once the screen leaves it or shrinks well below
- * it. Its centre is where the trade drawings are counted from (see `nearestTrades`).
+ * it. Its `centerMs` (the screen's centre) is where the trade drawings are counted from (see
+ * `nearestTrades`).
  *
  * Starts over on each market (`marketKey`): from the range on screen then, which is none
  * while a switch is loading (the chart is blanked), then from `load:end`'s painted range.
@@ -20,6 +21,8 @@ export interface ChartSpan {
   /** Epoch ms. */
   from: number;
   to: number;
+  /** The centre of the screen the span was framed on (≤ now), where trades are counted from. */
+  centerMs: number;
 }
 
 /** A span wider than this many times a fresh one for the same screen is re-centred. */
@@ -29,7 +32,8 @@ function freshSpan(from: number, to: number, nowMs: number): ChartSpan {
   const margin = Math.max(to - from, 0);
   const end = Math.min(Math.ceil((to + margin) / DAY_MS) * DAY_MS, nowMs);
   const start = Math.min(Math.floor((from - margin) / DAY_MS) * DAY_MS, end);
-  return { from: start, to: end };
+  // Not the span's own middle: a screen ending at now clips only the span's right side.
+  return { from: start, to: end, centerMs: (from + Math.min(to, nowMs)) / 2 };
 }
 
 /**
@@ -48,7 +52,8 @@ export function frameSpan(
   const covers = prev.from <= from && prev.to >= Math.min(to, nowMs);
   const tight = prev.to - prev.from <= MAX_SPAN_RATIO * (next.to - next.from);
   if (covers && tight) return prev;
-  return prev.from === next.from && prev.to === next.to ? prev : next;
+  const same = prev.from === next.from && prev.to === next.to && prev.centerMs === next.centerMs;
+  return same ? prev : next;
 }
 
 export function useChartSpan(chart: Vela | null, marketKey: string, nowMs: number) {

@@ -9,6 +9,7 @@ import {
 import { DEPTH_CAP_MS } from '../vela/providerWindows';
 import { MAX_DRAWN_TRADES } from '../vela/tradeDrawings';
 import { chartDialogDrawings, chartDialogTrades } from './chartDialogData';
+import { frameSpan } from './useChartSpan';
 import {
   framedRange,
   initialView,
@@ -168,7 +169,7 @@ describe('chartDialogTrades', () => {
 
 describe('chartDialogDrawings', () => {
   const COLORS = { win: 'green', loss: 'red', flat: 'grey', neutral: 'violet' };
-  const SPAN = { from: 0, to: Date.UTC(2030, 0, 1) };
+  const SPAN = { from: 0, to: Date.UTC(2030, 0, 1), centerMs: Date.UTC(2026, 11, 1) };
   const focus = timed(['Asset:EURUSD'], { entry_price: 1.1, stop_loss: 1.09, take_profit: 1.12 });
   const other = timed(['Asset:EURUSD'], { entry_price: 1.2, stop_loss: 1.19 });
   const types = (trades: typeof focus[], focusId: string | null) =>
@@ -196,11 +197,25 @@ describe('chartDialogDrawings', () => {
         entry_time: new Date(centre + (i - 100) * 3_600_000),
       })
     );
-    const span = { from: centre - 86_400_000, to: centre + 86_400_000 };
+    const span = { from: centre - 86_400_000, to: centre + 86_400_000, centerMs: centre };
     const specs = chartDialogDrawings(many, null, span, '5min', COLORS);
     const drawn = new Set(specs.map((d) => d.tradeId));
     expect(drawn.size).toBe(MAX_DRAWN_TRADES);
     expect(drawn.has(many[100].id)).toBe(true);
     expect(drawn.has(many[0].id)).toBe(false);
+  });
+
+  it('keeps every on-screen trade first when the screen ends at now (span clipped by now)', () => {
+    const now = Date.UTC(2026, 11, 4, 12);
+    const span = frameSpan(null, now - 20 * DAY_MS, now, now)!;
+    // 100 trades on screen (the newest 20 days), 200 older ones off screen to the left.
+    const at = (ms: number) =>
+      timed(['Asset:EURUSD'], { entry_price: 1.1, entry_time: new Date(ms) });
+    const onScreen = Array.from({ length: 100 }, (_, i) => at(now - (i + 1) * 4 * HOUR_MS));
+    const older = Array.from({ length: 200 }, (_, i) => at(now - 21 * DAY_MS - i * HOUR_MS));
+    const specs = chartDialogDrawings([...older, ...onScreen], null, span, '5min', COLORS);
+    const drawn = new Set(specs.map((d) => d.tradeId));
+    expect(drawn.size).toBe(MAX_DRAWN_TRADES);
+    onScreen.forEach((t) => expect(drawn.has(t.id)).toBe(true));
   });
 });

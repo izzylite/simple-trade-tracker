@@ -8,20 +8,29 @@ const DAY = Date.UTC(2026, 10, 20);
 
 describe('frameSpan', () => {
   it('is the screen plus one screen each side, in whole UTC days', () => {
-    expect(frameSpan(null, DAY + 3 * HOUR_MS, DAY + 5 * HOUR_MS, NOW)).toEqual({
+    expect(frameSpan(null, DAY + 3 * HOUR_MS, DAY + 5 * HOUR_MS, NOW)).toMatchObject({
       from: DAY,
       to: DAY + DAY_MS,
     });
-    expect(frameSpan(null, DAY, DAY + 3 * DAY_MS, NOW)).toEqual({
+    expect(frameSpan(null, DAY, DAY + 3 * DAY_MS, NOW)).toMatchObject({
       from: DAY - 3 * DAY_MS,
       to: DAY + 6 * DAY_MS,
     });
   });
 
   it('never runs past now', () => {
-    expect(frameSpan(null, NOW - HOUR_MS, NOW + DAY_MS, NOW)).toEqual({
+    expect(frameSpan(null, NOW - HOUR_MS, NOW + DAY_MS, NOW)).toMatchObject({
       from: Date.UTC(2026, 11, 3),
       to: NOW,
+    });
+  });
+
+  it("carries the screen's centre, not the span's middle, when now clips the span", () => {
+    const span = frameSpan(null, NOW - 14 * DAY_MS, NOW, NOW)!;
+    expect(span).toEqual({
+      from: NOW - 28 * DAY_MS - 12 * HOUR_MS,
+      to: NOW,
+      centerMs: NOW - 7 * DAY_MS,
     });
   });
 
@@ -33,7 +42,7 @@ describe('frameSpan', () => {
 
   it('re-centres on the screen once it leaves the span', () => {
     const span = frameSpan(null, DAY, DAY + 3 * DAY_MS, NOW);
-    expect(frameSpan(span, DAY + 5 * DAY_MS, DAY + 8 * DAY_MS, NOW)).toEqual({
+    expect(frameSpan(span, DAY + 5 * DAY_MS, DAY + 8 * DAY_MS, NOW)).toMatchObject({
       from: DAY + 2 * DAY_MS,
       to: DAY + 11 * DAY_MS,
     });
@@ -41,7 +50,7 @@ describe('frameSpan', () => {
 
   it('re-centres after a deep zoom-in, so a zoomed-out span does not linger', () => {
     const span = frameSpan(null, DAY - 300 * DAY_MS, DAY + 300 * DAY_MS, NOW);
-    expect(frameSpan(span, DAY + DAY_MS, DAY + DAY_MS + HOUR_MS, NOW)).toEqual({
+    expect(frameSpan(span, DAY + DAY_MS, DAY + DAY_MS + HOUR_MS, NOW)).toMatchObject({
       from: DAY,
       to: DAY + 2 * DAY_MS,
     });
@@ -61,11 +70,11 @@ describe('useChartSpan', () => {
     fake.getVisibleRange.mockReturnValue({ from: DAY, to: DAY + 3 * DAY_MS });
     const { result } = render(fake.chart);
     const first = result.current;
-    expect(first).toEqual({ from: DAY - 3 * DAY_MS, to: DAY + 6 * DAY_MS });
+    expect(first).toMatchObject({ from: DAY - 3 * DAY_MS, to: DAY + 6 * DAY_MS });
     act(() => fake.emit('history:complete', { oldestTime: DAY - 3000 * DAY_MS, barsLoaded: 9 }));
     expect(result.current).toBe(first);
     act(() => fake.emit('viewport:changed', { from: DAY - 9 * DAY_MS, to: DAY - 6 * DAY_MS }));
-    expect(result.current).toEqual({ from: DAY - 12 * DAY_MS, to: DAY - 3 * DAY_MS });
+    expect(result.current).toMatchObject({ from: DAY - 12 * DAY_MS, to: DAY - 3 * DAY_MS });
   });
 
   it('starts over on a new market, from nothing while the chart is blank', () => {

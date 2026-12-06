@@ -28,10 +28,10 @@ export function chartDialogTrades(seeds: Trade[], lean: Trade[], symbol: string 
 }
 
 /**
- * The trades' drawings, once the chart shows bars (a `span`): the ones nearest the span's
- * centre, capped (see `nearestTrades`), so a multi-year journal never floods the chart. The
- * interval sizes an open position. Levels (position or SL/TP rays) go to the focused trade,
- * else a lone one.
+ * The trades' drawings, once the chart shows bars (a `span`): the ones nearest the screen's
+ * centre (`span.centerMs`), capped (see `nearestTrades`), so a multi-year journal never
+ * floods the chart. The interval sizes an open position. Levels (position or SL/TP rays) go
+ * to the focused trade, else a lone one.
  */
 export function chartDialogDrawings(
   trades: Trade[],
@@ -41,6 +41,6 @@ export function chartDialogDrawings(
   colors: TradeDrawingColors
 ): DrawingSpec[] {
   if (span === null || trades.length === 0) return NO_DRAWINGS;
-  const shown = nearestTrades(trades, (span.from + span.to) / 2, focusTradeId);
+  const shown = nearestTrades(trades, span.centerMs, focusTradeId);
   return buildTradeDrawings(shown, focusTradeId, colors, formatCurrency, interval);
 }
