@@ -56,7 +56,7 @@ function fakeServer(opts: { served?: ChartInterval; closedBefore?: number } = {}
   };
 }
 
-const ALL_TIMEFRAMES = ['1', '5', '15', '30', '60', '240', '1D', 'W'];
+const ALL_TIMEFRAMES = ['1', '5', '15', '30', '60', '240', 'D', 'W'];
 const HOUR_MS = 3_600_000;
 
 const windows = () => mockLoad.mock.calls.map(([, w]) => w);
@@ -105,7 +105,7 @@ describe('getBars credit bounds', () => {
     ['15', '15min'],
     ['30', '30min'],
     ['60', '1h'],
-    ['1D', '1day'],
+    ['D', '1day'],
   ] as const)('every %s window respects the server caps', async (tf, interval) => {
     mockLoad.mockImplementation(fakeServer());
     await createMarketCandlesProvider().getBars('EURUSD', tf, { limit: 1_000_000 });

@@ -50,7 +50,7 @@ describe('toVelaTimeframe', () => {
     ['15min', '15'],
     ['30min', '30'],
     ['1h', '60'],
-    ['1day', '1D'],
+    ['1day', 'D'],
   ])('maps %s to %s', (interval, expected) => {
     expect(toVelaTimeframe(interval)).toBe(expected);
   });
@@ -58,7 +58,7 @@ describe('toVelaTimeframe', () => {
 
 describe('fromVelaTimeframe', () => {
   it('lists the served and merged timeframes, finest first', () => {
-    expect(VELA_TIMEFRAMES).toEqual(['1', '5', '15', '30', '60', '240', '1D', 'W']);
+    expect(VELA_TIMEFRAMES).toEqual(['1', '5', '15', '30', '60', '240', 'D', 'W']);
   });
 
   it('maps a merged timeframe onto the interval it is built from', () => {
@@ -73,7 +73,8 @@ describe('fromVelaTimeframe', () => {
     },
   );
 
-  it("accepts Vela's 'D' spelling of a day", () => {
+  it("accepts the '1D' spelling of a day as well as Vela's canonical 'D'", () => {
+    expect(fromVelaTimeframe('1D')).toBe('1day');
     expect(fromVelaTimeframe('D')).toBe('1day');
   });
 
