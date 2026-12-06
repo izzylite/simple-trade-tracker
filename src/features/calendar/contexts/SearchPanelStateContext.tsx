@@ -177,7 +177,7 @@ export const SearchPanelStateProvider: React.FC<ProviderProps> = ({
         const result = await fetchResultsPage(currentPage, itemsPerPage);
         setSearchResults(result.trades);
         setTotalCount(result.totalCount);
-        setTotalPages(result.totalPages);
+        setTotalPages(Math.ceil(result.totalCount / itemsPerPage));
       } catch (error) {
         console.error('Search failed:', error);
         setSearchResults([]);
