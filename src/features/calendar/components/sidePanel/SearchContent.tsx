@@ -29,6 +29,7 @@ import {
   KeyboardArrowDown as ArrowDownIcon,
   ChevronLeft as ChevronLeftIcon,
   ChevronRight as ChevronRightIcon,
+  ViewCarousel as GalleryIcon,
 } from '@mui/icons-material';
 import { DatePicker } from '@mui/x-date-pickers';
 import { Trade } from '../../types/dualWrite';
@@ -109,8 +110,20 @@ const SearchContent: React.FC<SearchContentProps> = ({
     handleEndDateChange,
     handleClearDateFilter,
     handleClearAllFilters,
+    fetchResultsPage,
     itemsPerPage,
   } = useSearchPanelState();
+
+  // Opens the gallery over every matching trade (not just this page); the
+  // gallery pages through the same filtered query as the user navigates.
+  const handleOpenGallery = () => {
+    if (!fetchResultsPage) return;
+    tradeViewer.openGallery({
+      trades: [],
+      fetchPage: fetchResultsPage,
+      title: searchQuery.trim() ? 'Search Results' : 'Filtered Trades',
+    });
+  };
 
   // Merge the app-level ops with viewer-driven handlers so per-row actions
   // inside the expanded TradeDetailExpanded (gallery, image zoom) work
@@ -391,6 +404,43 @@ const SearchContent: React.FC<SearchContentProps> = ({
               >
                 {totalCount} {totalCount === 1 ? 'trade' : 'trades'}
               </Typography>
+              {!isSearching && totalCount > 0 && fetchResultsPage && (
+                <Tooltip title="View all results in gallery mode" placement="bottom">
+                  <Box
+                    component="button"
+                    onClick={handleOpenGallery}
+                    sx={{
+                      ml: 'auto',
+                      alignSelf: 'center',
+                      height: { xs: 36, sm: 26 },
+                      px: 1,
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 0.5,
+                      bgcolor: subtleBg,
+                      border: `1px solid ${theme.palette.divider}`,
+                      borderRadius: '8px',
+                      color: 'text.secondary',
+                      font: 'inherit',
+                      fontSize: '0.72rem',
+                      fontWeight: 600,
+                      cursor: 'pointer',
+                      transition: 'all 120ms',
+                      '&:hover': {
+                        borderColor: alpha(theme.palette.primary.main, 0.4),
+                        color: 'primary.main',
+                      },
+                      '&:focus-visible': {
+                        outline: `2px solid ${alpha(theme.palette.primary.main, 0.5)}`,
+                        outlineOffset: 2,
+                      },
+                    }}
+                  >
+                    <GalleryIcon sx={{ fontSize: '0.9rem' }} />
+                    Gallery
+                  </Box>
+                </Tooltip>
+              )}
             </Box>
 
             {/* Loading / Empty / List */}

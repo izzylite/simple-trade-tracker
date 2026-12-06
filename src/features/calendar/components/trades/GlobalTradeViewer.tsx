@@ -62,6 +62,7 @@ const GlobalTradeViewer: React.FC = () => {
         aiOnlyMode={gallery.aiOnlyMode}
         isReadOnly={isReadOnly}
         fetchYear={gallery.fetchYear}
+        fetchPage={gallery.fetchPage}
         tradeOperations={tradeOperations}
       />
       {zoomedImages && (

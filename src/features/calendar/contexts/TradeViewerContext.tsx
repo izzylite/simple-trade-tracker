@@ -29,7 +29,15 @@ export interface OpenGalleryArgs {
   aiOnlyMode?: boolean;
   /** When trades is empty, lazy-fetch the entire year on open. */
   fetchYear?: number;
+  /** When trades is empty, lazy-fetch pages from this source (e.g. search
+   *  results). Takes precedence over fetchYear. */
+  fetchPage?: GalleryPageFetcher;
 }
+
+export type GalleryPageFetcher = (
+  page: number,
+  pageSize: number,
+) => Promise<{ trades: Trade[]; hasMore: boolean; totalCount: number }>;
 
 interface GalleryState extends OpenGalleryArgs {
   open: boolean;
@@ -42,6 +50,7 @@ const EMPTY_GALLERY: GalleryState = {
   title: undefined,
   aiOnlyMode: false,
   fetchYear: undefined,
+  fetchPage: undefined,
 };
 
 interface TradeViewerContextValue {
@@ -69,6 +78,7 @@ export const TradeViewerProvider: React.FC<{ children: React.ReactNode }> = ({
       title: args.title,
       aiOnlyMode: args.aiOnlyMode ?? false,
       fetchYear: args.fetchYear,
+      fetchPage: args.fetchPage,
     });
   }, []);
 
