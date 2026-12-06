@@ -1,0 +1,166 @@
+/**
+ * ChartWorkspace: Vela's full single-chart app (`VelaWorkspace`, `layout: false`) over the
+ * market-candles provider — topbar (symbol search, compare, timeframes, chart style,
+ * indicators, undo/redo, panels, screenshot, full screen), the drawing toolbar, and the
+ * bottom bar's range chips, clock and time zone.
+ *
+ * Read-only preview of past trades, so nothing is kept: `persist` is off (the workspace
+ * then never touches storage), the chart is not live, and closing discards every drawing,
+ * indicator and setting. The topbar is Vela's default minus the alerts bell (alerts come
+ * from script indicators, and there is no scripting engine); the layout picker is already
+ * gone with `layout: false`.
+ *
+ * `symbol`, `interval` and `visibleRange` only seed the chart: the workspace is created
+ * once per mount and the user drives it from there (remount with a `key` to start over).
+ * The chart and every market switch are reported back; the theme follows the app's.
+ */
+import React, { useEffect, useRef } from 'react';
+import { Box } from '@mui/material';
+import { useTheme, type Theme } from '@mui/material/styles';
+import type { Vela } from '@luxalgo/vela';
+import { VelaWorkspace, type VelaWorkspaceOptions } from '@luxalgo/vela/workspace';
+import type { ChartInterval } from '../../../utils/priceChartWindow';
+import { getPriceChartColors } from '../priceChartStyle';
+import { createMarketCandlesProvider, PROVIDER_NAME } from './marketCandlesProvider';
+import { useStableCallback } from './useStableCallback';
+import { fromVelaTimeframe, toVelaTimeframe, VELA_TIMEFRAMES } from './velaAdapter';
+import { velaTheme } from './velaTheme';
+
+/** The market the chart shows, in the app's terms. */
+export interface ChartMarket {
+  symbol: string;
+  interval: ChartInterval;
+}
+
+export interface ChartWorkspaceProps {
+  /** Initial symbol (a chartable ticker). */
+  symbol: string;
+  /** Initial candle size. */
+  interval: ChartInterval;
+  /** Initial window to frame (epoch ms); Vela loads the depth it needs in one pass. */
+  visibleRange?: { from: number; to: number };
+  /** The chart once the workspace is up (again if it changes), and null when destroyed. */
+  onChartReady?: (chart: Vela | null) => void;
+  /** Every market switch made inside the chart, once its bars are painted. */
+  onMarketChange?: (market: ChartMarket) => void;
+}
+
+/** Vela's default right cluster without 'alerts' (script alerts only; no engine here). */
+const TOPBAR_RIGHT = ['actions', 'panels', 'screenshot', 'fullscreen'];
+
+type Seed = Pick<ChartWorkspaceProps, 'symbol' | 'interval' | 'visibleRange'> & { theme: Theme };
+
+interface Session {
+  ws: VelaWorkspace;
+  chart: Vela | null;
+  /** Unsubscribes the current chart's listeners. */
+  offChart: () => void;
+  theme: Theme;
+}
+
+function candleColorOptions(theme: Theme) {
+  const colors = getPriceChartColors(theme);
+  return { upColor: colors.upCandle, downColor: colors.downCandle };
+}
+
+function workspaceOptions({ symbol, interval, visibleRange, theme }: Seed): VelaWorkspaceOptions {
+  return {
+    layout: false,
+    symbol,
+    timeframe: toVelaTimeframe(interval),
+    ...(visibleRange && { visibleRange }),
+    providers: { [PROVIDER_NAME]: () => createMarketCandlesProvider() },
+    timeframes: [...VELA_TIMEFRAMES],
+    // The provider has no subscribe: a live chart would poll getBars every few seconds.
+    live: false,
+    volume: false,
+    currentPriceLine: false,
+    theme: velaTheme(theme),
+    ...candleColorOptions(theme),
+    autofocus: false,
+    symbolMenuFromKey: false,
+    persist: false,
+    topbar: { right: TOPBAR_RIGHT },
+  };
+}
+
+/** A Vela market in app terms; null for a timeframe the server does not serve. */
+export function toChartMarket(symbol: string, timeframe: string): ChartMarket | null {
+  const interval = fromVelaTimeframe(timeframe);
+  if (!interval) return null;
+  const ticker = symbol.slice(symbol.lastIndexOf(':') + 1).trim().toUpperCase();
+  return { symbol: ticker, interval };
+}
+
+/** Listen to the workspace's current chart, if it is not the one already followed. */
+function followChart(
+  s: Session,
+  notifyReady: (chart: Vela | null) => void,
+  notifyMarket: (market: ChartMarket) => void,
+) {
+  const chart = s.ws.chart;
+  if (chart === s.chart) return;
+  s.offChart();
+  s.chart = chart;
+  s.offChart = chart.on('market:changed', ({ symbol, timeframe }) => {
+    const market = toChartMarket(symbol, timeframe);
+    if (market) notifyMarket(market);
+  });
+  notifyReady(chart);
+}
+
+function useWorkspaceSession(
+  container: React.RefObject<HTMLDivElement | null>,
+  seed: React.RefObject<Seed>,
+  notifyReady: (chart: Vela | null) => void,
+  notifyMarket: (market: ChartMarket) => void,
+) {
+  const session = useRef<Session | null>(null);
+  useEffect(() => {
+    const el = container.current;
+    if (!el) return;
+    const ws = new VelaWorkspace(el, workspaceOptions(seed.current));
+    const s: Session = { ws, chart: null, offChart: () => {}, theme: seed.current.theme };
+    session.current = s;
+    const follow = () => followChart(s, notifyReady, notifyMarket);
+    const offs = [ws.on('cell:created', follow), ws.on('cell:active', follow)];
+    follow();
+    return () => {
+      session.current = null;
+      offs.forEach((off) => off());
+      s.offChart();
+      notifyReady(null);
+      ws.destroy();
+    };
+  }, [container, seed, notifyReady, notifyMarket]);
+  return session;
+}
+
+const ChartWorkspace: React.FC<ChartWorkspaceProps> = ({
+  symbol,
+  interval,
+  visibleRange,
+  onChartReady,
+  onMarketChange,
+}) => {
+  const theme = useTheme();
+  const container = useRef<HTMLDivElement>(null);
+  const seed = useRef<Seed>({ symbol, interval, visibleRange, theme });
+  seed.current = { symbol, interval, visibleRange, theme };
+  const notifyReady = useStableCallback(onChartReady);
+  const notifyMarket = useStableCallback(onMarketChange);
+  const session = useWorkspaceSession(container, seed, notifyReady, notifyMarket);
+
+  useEffect(() => {
+    const s = session.current;
+    if (!s || s.theme === theme) return;
+    s.theme = theme;
+    s.ws.setTheme(velaTheme(theme));
+    const colors = candleColorOptions(theme);
+    for (const cell of s.ws.cells()) cell.chart.renderer.set(colors);
+  }, [session, theme]);
+
+  return <Box ref={container} sx={{ width: '100%', height: '100%', minWidth: 0, minHeight: 0 }} />;
+};
+
+export default ChartWorkspace;

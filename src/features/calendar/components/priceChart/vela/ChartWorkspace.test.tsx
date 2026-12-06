@@ -1,0 +1,261 @@
+import React, { StrictMode } from 'react';
+import { act, render } from '@testing-library/react';
+import { ThemeProvider } from '@mui/material/styles';
+import { createAppTheme } from 'theme';
+import { getPriceChartColors } from '../priceChartStyle';
+import ChartWorkspace, { type ChartWorkspaceProps } from './ChartWorkspace';
+import { VELA_TIMEFRAMES } from './velaAdapter';
+
+// Jest cannot run Vela (ESM subpath + WebGL): a fake workspace records what ChartWorkspace
+// asks of it. Each fake chart records its own subscriptions so a rebind can be checked.
+jest.mock(
+  '@luxalgo/vela/workspace',
+  () => {
+    const instances: unknown[] = [];
+    class FakeChart {
+      handlers = new Map<string, (mockPayload: unknown) => void>();
+      offs: jest.Mock[] = [];
+      renderer = { set: jest.fn() };
+      on = jest.fn((event: string, handler: (mockPayload: unknown) => void) => {
+        this.handlers.set(event, handler);
+        const off = jest.fn(() => this.handlers.delete(event));
+        this.offs.push(off);
+        return off;
+      });
+      emit(event: string, payload: unknown) {
+        this.handlers.get(event)?.(payload);
+      }
+    }
+    class FakeWorkspace {
+      container: HTMLElement;
+      options: Record<string, unknown>;
+      root: HTMLElement;
+      chart = new FakeChart();
+      handlers = new Map<string, (mockPayload: unknown) => void>();
+      setTheme = jest.fn();
+      destroy = jest.fn(() => this.root.remove());
+      cells = jest.fn(() => [{ chart: this.chart }]);
+      on = jest.fn((event: string, handler: (mockPayload: unknown) => void) => {
+        this.handlers.set(event, handler);
+        return jest.fn(() => this.handlers.delete(event));
+      });
+      constructor(container: HTMLElement, options: Record<string, unknown>) {
+        this.container = container;
+        this.options = options;
+        this.root = container.ownerDocument.createElement('div');
+        container.appendChild(this.root);
+        instances.push(this);
+      }
+      emit(event: string, payload: unknown) {
+        this.handlers.get(event)?.(payload);
+      }
+      swapChart() {
+        this.chart = new FakeChart();
+      }
+    }
+    return { VelaWorkspace: FakeWorkspace, __instances: instances, __FakeChart: FakeChart };
+  },
+  { virtual: true },
+);
+
+jest.mock('@luxalgo/vela', () => ({ createTheme: (input: unknown) => ({ input }) }));
+
+// CRA resets jest.fn implementations before each test: plain functions survive.
+jest.mock('./marketCandlesProvider', () => ({
+  PROVIDER_NAME: 'journotrades',
+  createMarketCandlesProvider: () => ({ fake: 'provider' }),
+}));
+
+interface FakeChart {
+  handlers: Map<string, unknown>;
+  offs: jest.Mock[];
+  renderer: { set: jest.Mock };
+  emit: (event: string, payload: unknown) => void;
+}
+
+interface FakeWorkspace {
+  container: HTMLElement;
+  root: HTMLElement;
+  options: Record<string, unknown>;
+  chart: FakeChart;
+  setTheme: jest.Mock;
+  destroy: jest.Mock;
+  handlers: Map<string, unknown>;
+  emit: (event: string, payload: unknown) => void;
+  swapChart: () => void;
+}
+
+const instances: FakeWorkspace[] = jest.requireMock('@luxalgo/vela/workspace').__instances;
+const workspace = (): FakeWorkspace => instances[instances.length - 1];
+
+const dark = createAppTheme('dark');
+const light = createAppTheme('light');
+
+const defaults: ChartWorkspaceProps = { symbol: 'EURUSD', interval: '1h' };
+
+const ui = (props: Partial<ChartWorkspaceProps> = {}, theme = dark) => (
+  <ThemeProvider theme={theme}>
+    <ChartWorkspace {...defaults} {...props} />
+  </ThemeProvider>
+);
+
+beforeEach(() => {
+  instances.length = 0;
+});
+
+describe('ChartWorkspace', () => {
+  it('mounts one single-chart workspace with the read-only options', () => {
+    const range = { from: 1_000, to: 2_000 };
+    render(ui({ symbol: 'GBPUSD', interval: '15min', visibleRange: range }));
+
+    expect(instances).toHaveLength(1);
+    const o = workspace().options;
+    expect(o).toMatchObject({
+      layout: false,
+      symbol: 'GBPUSD',
+      timeframe: '15',
+      visibleRange: range,
+      timeframes: [...VELA_TIMEFRAMES],
+      live: false,
+      autofocus: false,
+      symbolMenuFromKey: false,
+      persist: false,
+    });
+    expect(o.storage).toBeUndefined();
+    expect(o.theme).toEqual({ input: expect.objectContaining({ base: 'dark' }) });
+    const colors = getPriceChartColors(dark);
+    expect(o.upColor).toBe(colors.upCandle);
+    expect(o.downColor).toBe(colors.downCandle);
+  });
+
+  it('registers the market-candles provider as a factory', () => {
+    render(ui());
+    const providers = workspace().options.providers as Record<string, () => unknown>;
+    expect(Object.keys(providers)).toEqual(['journotrades']);
+    expect(providers.journotrades()).toEqual({ fake: 'provider' });
+  });
+
+  it('leaves out the alerts bell and keeps the rest of the topbar', () => {
+    render(ui());
+    const topbar = workspace().options.topbar as { left?: string[]; right: string[] };
+    expect(topbar.left).toBeUndefined();
+    expect(topbar.right).toEqual(['actions', 'panels', 'screenshot', 'fullscreen']);
+  });
+
+  it('omits visibleRange when none is given', () => {
+    render(ui());
+    expect('visibleRange' in workspace().options).toBe(false);
+  });
+
+  it('reports the chart once ready and null after unmount, destroying the workspace', () => {
+    const onChartReady = jest.fn();
+    const { unmount } = render(ui({ onChartReady }));
+    const ws = workspace();
+    expect(onChartReady).toHaveBeenLastCalledWith(ws.chart);
+
+    unmount();
+    expect(ws.destroy).toHaveBeenCalledTimes(1);
+    expect(onChartReady).toHaveBeenLastCalledWith(null);
+    expect(ws.chart.offs.every((off) => off.mock.calls.length === 1)).toBe(true);
+  });
+
+  it('keeps exactly one live workspace under StrictMode and leaves no DOM behind', () => {
+    const onChartReady = jest.fn();
+    const { container, unmount } = render(<StrictMode>{ui({ onChartReady })}</StrictMode>);
+
+    // StrictMode mounts, cleans up and mounts again: the first workspace must be gone.
+    expect(instances).toHaveLength(2);
+    const live = instances.filter((ws) => ws.destroy.mock.calls.length === 0);
+    expect(live).toHaveLength(1);
+    expect(live[0]).toBe(workspace());
+    expect(instances[0].container).toBe(workspace().container);
+    expect(instances[0].root.isConnected).toBe(false);
+    expect(workspace().root.isConnected).toBe(true);
+    expect(onChartReady).toHaveBeenLastCalledWith(workspace().chart);
+
+    unmount();
+    expect(instances.every((ws) => ws.destroy.mock.calls.length === 1)).toBe(true);
+    expect(container.innerHTML).toBe('');
+  });
+
+  it('reports market changes with the app interval', () => {
+    const onMarketChange = jest.fn();
+    render(ui({ onMarketChange }));
+    const prev = { symbol: 'EURUSD', timeframe: '60' };
+
+    act(() => workspace().chart.emit('market:changed', { symbol: 'XAUUSD', timeframe: '5', prev }));
+    expect(onMarketChange).toHaveBeenLastCalledWith({ symbol: 'XAUUSD', interval: '5min' });
+
+    act(() => workspace().chart.emit('market:changed', { symbol: 'gbpusd', timeframe: 'D', prev }));
+    expect(onMarketChange).toHaveBeenLastCalledWith({ symbol: 'GBPUSD', interval: '1day' });
+  });
+
+  it('strips a provider prefix from the symbol', () => {
+    const onMarketChange = jest.fn();
+    render(ui({ onMarketChange }));
+    const payload = { symbol: 'journotrades:USDJPY', timeframe: '60', prev: defaults };
+    act(() => workspace().chart.emit('market:changed', payload));
+    expect(onMarketChange).toHaveBeenLastCalledWith({ symbol: 'USDJPY', interval: '1h' });
+  });
+
+  it('ignores a market change to a timeframe the app does not serve', () => {
+    const onMarketChange = jest.fn();
+    render(ui({ onMarketChange }));
+    const payload = { symbol: 'EURUSD', timeframe: '240', prev: defaults };
+    act(() => workspace().chart.emit('market:changed', payload));
+    expect(onMarketChange).not.toHaveBeenCalled();
+  });
+
+  it('follows a new chart when a cell is created or activated', () => {
+    const onChartReady = jest.fn();
+    const onMarketChange = jest.fn();
+    render(ui({ onChartReady, onMarketChange }));
+    const ws = workspace();
+    const first = ws.chart;
+
+    ws.swapChart();
+    act(() => ws.emit('cell:created', { id: 'c1' }));
+    expect(onChartReady).toHaveBeenLastCalledWith(ws.chart);
+    expect(first.offs.every((off) => off.mock.calls.length === 1)).toBe(true);
+
+    const payload = { symbol: 'EURUSD', timeframe: '30', prev: defaults };
+    act(() => ws.chart.emit('market:changed', payload));
+    expect(onMarketChange).toHaveBeenLastCalledWith({ symbol: 'EURUSD', interval: '30min' });
+
+    const calls = onChartReady.mock.calls.length;
+    act(() => ws.emit('cell:active', { id: 'c1', prev: null }));
+    expect(onChartReady).toHaveBeenCalledTimes(calls);
+  });
+
+  it('re-skins the workspace and candles on a theme switch, without remounting', () => {
+    const { rerender } = render(ui({}, dark));
+    const ws = workspace();
+    rerender(ui({}, light));
+
+    expect(instances).toHaveLength(1);
+    expect(ws.setTheme).toHaveBeenCalledWith({ input: expect.objectContaining({ base: 'light' }) });
+    const colors = getPriceChartColors(light);
+    expect(ws.chart.renderer.set).toHaveBeenCalledWith({
+      upColor: colors.upCandle,
+      downColor: colors.downCandle,
+    });
+  });
+
+  it('does not remount when the seed props change', () => {
+    const { rerender } = render(ui());
+    rerender(ui({ symbol: 'XAUUSD', interval: '5min' }));
+    expect(instances).toHaveLength(1);
+  });
+
+  it('calls the newest callbacks without remounting', () => {
+    const first = jest.fn();
+    const second = jest.fn();
+    const { rerender } = render(ui({ onMarketChange: first }));
+    rerender(ui({ onMarketChange: second }));
+    const payload = { symbol: 'EURUSD', timeframe: '1', prev: defaults };
+    act(() => workspace().chart.emit('market:changed', payload));
+    expect(first).not.toHaveBeenCalled();
+    expect(second).toHaveBeenCalledWith({ symbol: 'EURUSD', interval: '1min' });
+    expect(instances).toHaveLength(1);
+  });
+});
