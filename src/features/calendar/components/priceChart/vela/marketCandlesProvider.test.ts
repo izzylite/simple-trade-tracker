@@ -240,10 +240,31 @@ describe('getBars refusals and failures', () => {
     expect(bars.length).toBeLessThan(5000);
   });
 
-  it('rejects a symbol outside the chartable set', async () => {
-    await expect(
-      createMarketCandlesProvider().getBars('NOPE', '60', { limit: 10 }),
-    ).rejects.toThrow('NOPE');
+  it('a later window served as 1h keeps the bars already loaded', async () => {
+    const server = fakeServer();
+    mockLoad
+      .mockImplementationOnce(server)
+      .mockImplementationOnce(fakeServer({ served: '1h' }));
+    const to = Date.UTC(2026, 11, 3, 12, 0);
+    const bars = await createMarketCandlesProvider().getBars('EURUSD', '5', {
+      to,
+      limit: 5000,
+    });
+
+    expect(mockLoad).toHaveBeenCalledTimes(2);
+    expect(bars.length).toBeGreaterThan(0);
+    expect(bars[bars.length - 1].time).toBe(to);
+    const firstWindow = mockLoad.mock.calls[0][1];
+    bars.forEach((b) => expect(b.time).toBeGreaterThanOrEqual(firstWindow.fromMs));
+  });
+
+  it('refuses a symbol outside the chartable set without a request', async () => {
+    const error = await createMarketCandlesProvider()
+      .getBars('NOPE', '60', { limit: 10 })
+      .catch((e: unknown) => e);
+
+    expect(isDataUnavailableError(error)).toBe(true);
+    expect(error).toMatchObject({ reason: 'symbol', symbol: 'NOPE' });
     expect(mockLoad).not.toHaveBeenCalled();
   });
 });

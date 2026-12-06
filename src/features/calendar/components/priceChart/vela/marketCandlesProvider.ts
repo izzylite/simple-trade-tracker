@@ -68,7 +68,10 @@ function chartableSymbol(ticker: string): string | null {
 /**
  * Consecutive windows back from `toMs`, merged (deduped at the seams). A failure after
  * some bars landed keeps them: Vela would read the error as an empty answer and end the
- * history, while a partial answer lets its backfill ask again from the oldest bar.
+ * history, while a partial answer lets its backfill ask again from the oldest bar. An older
+ * window served at another interval (the server fell back to 1h there) also keeps them:
+ * history ends at that point, but the timeframe is served, so it is refused only when the
+ * first window already falls back.
  */
 async function walkBack(walk: Walk, timeframe: string): Promise<ChartCandle[]> {
   let merged: ChartCandle[] = [];
@@ -82,6 +85,7 @@ async function walkBack(walk: Walk, timeframe: string): Promise<ChartCandle[]> {
       throw err;
     }
     if (response.interval !== walk.interval) {
+      if (merged.length > 0) return merged;
       throw refuse(walk.symbol, timeframe, FALLBACK_TIMEFRAME, FALLBACK_TIMEFRAME);
     }
     merged = mergeCandles(response.candles, merged);
@@ -92,7 +96,7 @@ async function walkBack(walk: Walk, timeframe: string): Promise<ChartCandle[]> {
 
 async function getBars(ticker: string, timeframe: string, range: BarRange): Promise<OHLCV[]> {
   const symbol = chartableSymbol(ticker);
-  if (!symbol) throw new Error(`Unsupported chart symbol: ${ticker}`);
+  if (!symbol) throw new DataUnavailableError({ reason: 'symbol', symbol: ticker, timeframe });
   const interval = fromVelaTimeframe(timeframe);
   if (!interval) throw refuse(symbol, timeframe, FINEST_TIMEFRAME, DEFAULT_TIMEFRAME);
 
