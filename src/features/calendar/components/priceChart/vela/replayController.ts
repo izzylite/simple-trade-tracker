@@ -52,8 +52,8 @@ export function pickedBarTime(e: PlotClick): number | null {
 
 /**
  * Which `ws.replay.start` the user still wants. A start resolves only once the rewound
- * history is on screen, so the user can cancel in between: that start is abandoned, its
- * `replay:start` event ignored and the replay it entered stopped once it settles.
+ * history is on screen, so the user can cancel (and pick again) in between: an abandoned
+ * start's `replay:start` event is ignored and the replay it entered stopped once it settles.
  */
 interface StartTracker {
   begin(): number;
@@ -62,7 +62,11 @@ interface StartTracker {
   abandon(): void;
   /** Abandon for good: the chart is closing, so nothing is to be stopped later either. */
   close(): void;
-  /** A started event now comes from a start the user abandoned. */
+  /**
+   * A `replay:start` event now comes from one of these starts, which is settling: ignore it.
+   * Its settle reports the wanted one from the replay's state, and drops an abandoned one,
+   * even when a newer (wanted) start is loading meanwhile.
+   */
   stale(): boolean;
   /** Settled abandoned start: stop the replay it entered (none wanted since, not closed). */
   shouldStop(): boolean;
@@ -71,16 +75,16 @@ interface StartTracker {
 function startTracker(): StartTracker {
   let seq = 0;
   let wanted = 0;
-  let inFlight = 0;
+  const inFlight = new Set<number>();
   let closed = false;
   return {
     begin: () => {
-      inFlight += 1;
       wanted = ++seq;
+      inFlight.add(wanted);
       return wanted;
     },
     settle: (id) => {
-      inFlight -= 1;
+      inFlight.delete(id);
       return wanted === id;
     },
     abandon: () => {
@@ -90,7 +94,7 @@ function startTracker(): StartTracker {
       wanted = 0;
       closed = true;
     },
-    stale: () => inFlight > 0 && wanted === 0,
+    stale: () => inFlight.size > 0,
     shouldStop: () => wanted === 0 && !closed,
   };
 }

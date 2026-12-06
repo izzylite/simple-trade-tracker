@@ -224,6 +224,24 @@ describe('createReplayController', () => {
     expect(last().phase).toBe('on');
   });
 
+  it('a re-pick while the abandoned start still loads never shows the abandoned bar', async () => {
+    const { replay, ctl, views, last } = setup();
+    const finishOld = holdStart(replay);
+    ctl.startAt(1);
+    ctl.exit();
+    const finishNew = holdStart(replay);
+    ctl.startAt(2);
+
+    finishOld();
+    await flush();
+    expect(views.some((v) => v.phase === 'on' && v.cursorTime === 1)).toBe(false);
+    expect(replay.stop).not.toHaveBeenCalled();
+
+    finishNew();
+    await flush();
+    expect(last()).toMatchObject({ phase: 'on', cursorTime: 2 });
+  });
+
   it('destroy abandons a pending start without touching the closed chart', async () => {
     const { replay, ctl } = setup();
     const finish = holdStart(replay);
