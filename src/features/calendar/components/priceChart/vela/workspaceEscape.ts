@@ -11,9 +11,9 @@
  * - `'vela'`: the workspace's own handlers use it (an open menu, popover, dialog or drawer,
  *   a text field, full screen); the caller lets it through but must not close.
  *
- * What is open is judged as the key goes down: a window capture-phase listener, added before
- * any of Vela's, snapshots it, because Vela's popovers and its full screen act on Escape at
- * the window or document, ahead of the dialog's handlers.
+ * What is open is judged as the key goes down: a window capture-phase listener, which runs
+ * ahead of Vela's document-level handlers, snapshots it, because Vela's popovers and its full
+ * screen act on Escape at the document, ahead of the dialog's handlers.
  */
 import type { Vela } from '@luxalgo/vela';
 import type { VelaWorkspace } from '@luxalgo/vela/workspace';
