@@ -9,6 +9,9 @@
  *  - a thrown error reads as an EMPTY answer, and an empty backfill answer ends the
  *    history for good ("genesis") — so closed-market spans are stepped over here.
  *
+ * '240' and 'W' are not served: they are merged from 1h and daily candles (see barAggregation),
+ * under those intervals' server and depth caps, so every bottom-bar range chip loads.
+ *
  * Each call walks backward in server-sized windows (≤ 31 days intraday, ≤ 730 days daily,
  * ≤ 2000 bars) until it has `limit` bars, reaches `from`, or reaches the timeframe's depth
  * cap. No `subscribe`: the chart is not live (the workspace must keep `live` off, or Vela
@@ -29,8 +32,9 @@ import type { ChartCandle } from '../../../services/candleService';
 import { mergeCandles } from '../../../utils/chartHistory';
 import { CHARTABLE_SYMBOLS, pricePrecision } from '../../../utils/priceChartSymbols';
 import type { ChartInterval } from '../../../utils/priceChartWindow';
+import { aggregateCandles, bucketEndMs, type Aggregate } from './barAggregation';
 import { clipCandles, depthFloorMs, windowEndingAt } from './providerWindows';
-import { fromVelaTimeframe, toVelaBars, VELA_TIMEFRAMES } from './velaAdapter';
+import { aggregateOf, fromVelaTimeframe, toVelaBars, VELA_TIMEFRAMES } from './velaAdapter';
 
 /** The name the provider is registered under. */
 export const PROVIDER_NAME = 'journotrades';
@@ -94,17 +98,30 @@ async function walkBack(walk: Walk, timeframe: string): Promise<ChartCandle[]> {
   return merged;
 }
 
+/** Base candles up to `toMs`, merged into the timeframe's buckets; the newest `limit`. */
+async function mergedBars(walk: Walk, timeframe: string, agg: Aggregate): Promise<OHLCV[]> {
+  const base = await walkBack({ ...walk, limit: walk.limit * agg.factor }, timeframe);
+  const inRange = clipCandles(base, walk.lowerMs, walk.toMs, Infinity);
+  return toVelaBars(clipCandles(aggregateCandles(inRange, agg.bucketOf), undefined, walk.toMs,
+    walk.limit));
+}
+
 async function getBars(ticker: string, timeframe: string, range: BarRange): Promise<OHLCV[]> {
   const symbol = chartableSymbol(ticker);
   if (!symbol) throw new DataUnavailableError({ reason: 'symbol', symbol: ticker, timeframe });
   const interval = fromVelaTimeframe(timeframe);
   if (!interval) throw refuse(symbol, timeframe, FINEST_TIMEFRAME, DEFAULT_TIMEFRAME);
+  const agg = aggregateOf(timeframe);
 
   const nowMs = Date.now();
-  const toMs = Math.min(range.to ?? nowMs, nowMs);
+  // A merged bar at `to` needs its whole bucket, not just the base candle at `to`.
+  const askedTo = range.to !== undefined && agg ? bucketEndMs(agg, range.to) : range.to;
+  const toMs = Math.min(askedTo ?? nowMs, nowMs);
   const lowerMs = Math.max(range.from ?? -Infinity, depthFloorMs(interval, nowMs));
   const limit = range.limit ?? (range.from === undefined ? DEFAULT_LIMIT : Infinity);
-  const candles = await walkBack({ symbol, interval, toMs, lowerMs, limit }, timeframe);
+  const walk = { symbol, interval, toMs, lowerMs, limit };
+  if (agg) return mergedBars(walk, timeframe, agg);
+  const candles = await walkBack(walk, timeframe);
   return toVelaBars(clipCandles(candles, lowerMs, toMs, limit));
 }
 

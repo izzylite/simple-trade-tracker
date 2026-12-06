@@ -56,6 +56,9 @@ function fakeServer(opts: { served?: ChartInterval; closedBefore?: number } = {}
   };
 }
 
+const ALL_TIMEFRAMES = ['1', '5', '15', '30', '60', '240', '1D', 'W'];
+const HOUR_MS = 3_600_000;
+
 const windows = () => mockLoad.mock.calls.map(([, w]) => w);
 
 beforeEach(() => {
@@ -197,6 +200,67 @@ describe('getBars range shaping', () => {
   });
 });
 
+describe('merged timeframes (range chips 6M, 5Y, ALL)', () => {
+  it('serves 240 from 1h candles in UTC-aligned 4h bars', async () => {
+    mockLoad.mockImplementation(fakeServer());
+    const bars = await createMarketCandlesProvider().getBars('EURUSD', '240', { limit: 30 });
+
+    expect(bars).toHaveLength(30);
+    windows().forEach((w) => expect(w.interval).toBe('1h'));
+    bars.forEach((b) => expect(b.time % (4 * HOUR_MS)).toBe(0));
+    expect(bars[bars.length - 1].time).toBe(Date.UTC(2026, 11, 4, 20));
+    expect(bars[0]).toMatchObject({ open: 1, high: 2, low: 0, close: 1.5 });
+  });
+
+  it('a 6M chip request (1150 bars at 240) is served, not refused', async () => {
+    mockLoad.mockImplementation(fakeServer());
+    const bars = await createMarketCandlesProvider().getBars('EURUSD', '240', { limit: 1150 });
+
+    expect(bars.length).toBeGreaterThan(1000);
+    windows().forEach((w) => {
+      expect(w.toMs - w.fromMs).toBeLessThanOrEqual(maxWindowMs('1h'));
+      expect(w.fromMs).toBeGreaterThanOrEqual(SUNDAY_NOON - 365 * DAY_MS);
+    });
+  });
+
+  it('240 stops at the 1h depth cap', async () => {
+    mockLoad.mockImplementation(fakeServer());
+    const bars = await createMarketCandlesProvider().getBars('EURUSD', '240', {
+      limit: 1_000_000,
+    });
+
+    const floor = SUNDAY_NOON - 365 * DAY_MS;
+    windows().forEach((w) => expect(w.fromMs).toBeGreaterThanOrEqual(floor));
+    expect(bars[0].time).toBeGreaterThanOrEqual(floor - 4 * HOUR_MS);
+  });
+
+  it('a 240 backfill reads the whole bucket at `to`', async () => {
+    mockLoad.mockImplementation(fakeServer());
+    const to = Date.UTC(2026, 11, 3, 8);
+    const bars = await createMarketCandlesProvider().getBars('EURUSD', '240', { to, limit: 3 });
+
+    expect(bars.map((b) => b.time)).toEqual([to - 8 * HOUR_MS, to - 4 * HOUR_MS, to]);
+    windows().forEach((w) => expect(w.toMs).toBe(to + 4 * HOUR_MS - 1));
+  });
+
+  it('serves W from daily candles in weeks starting Monday 00:00 UTC', async () => {
+    mockLoad.mockImplementation(fakeServer());
+    const bars = await createMarketCandlesProvider().getBars('EURUSD', 'W', { limit: 300 });
+
+    windows().forEach((w) => {
+      expect(w.interval).toBe('1day');
+      expect(w.fromMs).toBeGreaterThanOrEqual(SUNDAY_NOON - 3650 * DAY_MS);
+      expect(w.toMs - w.fromMs).toBeLessThanOrEqual(maxWindowMs('1day'));
+    });
+    expect(bars).toHaveLength(300);
+    bars.forEach((b) => {
+      expect(new Date(b.time).getUTCDay()).toBe(1);
+      expect(b.time % DAY_MS).toBe(0);
+    });
+    expect(bars[bars.length - 1].time).toBe(Date.UTC(2026, 10, 30));
+  });
+});
+
 describe('getBars refusals and failures', () => {
   it('a sub-hour request served as 1h is DataUnavailableError with finest 60', async () => {
     mockLoad.mockImplementation(fakeServer({ served: '1h' }));
@@ -210,7 +274,7 @@ describe('getBars refusals and failures', () => {
 
   it('an unknown timeframe is DataUnavailableError without a request', async () => {
     const error = await createMarketCandlesProvider()
-      .getBars('EURUSD', '240', { limit: 100 })
+      .getBars('EURUSD', '120', { limit: 100 })
       .catch((e: unknown) => e);
 
     expect(isDataUnavailableError(error)).toBe(true);
@@ -286,7 +350,7 @@ describe('symbol metadata', () => {
       ticker: 'USDJPY',
       type: 'forex',
       timezone: 'Etc/UTC',
-      timeframes: { finest: '1', default: '60', list: ['1', '5', '15', '30', '60', '1D'] },
+      timeframes: { finest: '1', default: '60', list: ALL_TIMEFRAMES },
       volume: false,
       mintick: 0.001,
       pricescale: 1000,
@@ -301,7 +365,7 @@ describe('symbol metadata', () => {
     const provider = createMarketCandlesProvider();
     expect(provider.subscribe).toBeUndefined();
     expect(provider.info!()).toMatchObject({
-      supportedTimeframes: ['1', '5', '15', '30', '60', '1D'],
+      supportedTimeframes: ALL_TIMEFRAMES,
       capabilities: { enumerate: true, stream: false, symbolInfo: true },
     });
   });

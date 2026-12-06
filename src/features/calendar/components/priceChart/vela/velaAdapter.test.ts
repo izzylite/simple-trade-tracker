@@ -88,8 +88,13 @@ describe('isNearOldest', () => {
 });
 
 describe('fromVelaTimeframe', () => {
-  it('lists the timeframes the server serves, finest first', () => {
-    expect(VELA_TIMEFRAMES).toEqual(['1', '5', '15', '30', '60', '1D']);
+  it('lists the served and merged timeframes, finest first', () => {
+    expect(VELA_TIMEFRAMES).toEqual(['1', '5', '15', '30', '60', '240', '1D', 'W']);
+  });
+
+  it('maps a merged timeframe onto the interval it is built from', () => {
+    expect(fromVelaTimeframe('240')).toBe('1h');
+    expect(fromVelaTimeframe('W')).toBe('1day');
   });
 
   it.each(['1min', '5min', '15min', '30min', '1h', '1day'] as ChartInterval[])(
@@ -103,7 +108,7 @@ describe('fromVelaTimeframe', () => {
     expect(fromVelaTimeframe('D')).toBe('1day');
   });
 
-  it.each(['240', 'W', '1M', '1m', ''])('is null for %p, a timeframe the server lacks', (tf) => {
+  it.each(['120', 'M', '1M', '1m', ''])('is null for %p, a timeframe the server lacks', (tf) => {
     expect(fromVelaTimeframe(tf)).toBeNull();
   });
 });

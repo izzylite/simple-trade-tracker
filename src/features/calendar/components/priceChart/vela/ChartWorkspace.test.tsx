@@ -201,9 +201,18 @@ describe('ChartWorkspace', () => {
   it('ignores a market change to a timeframe the app does not serve', () => {
     const onMarketChange = jest.fn();
     render(ui({ onMarketChange }));
-    const payload = { symbol: 'EURUSD', timeframe: '240', prev: defaults };
+    const payload = { symbol: 'EURUSD', timeframe: '120', prev: defaults };
     act(() => workspace().chart.emit('market:changed', payload));
     expect(onMarketChange).not.toHaveBeenCalled();
+  });
+
+  it('reports a merged timeframe as the interval it is built from', () => {
+    const onMarketChange = jest.fn();
+    render(ui({ onMarketChange }));
+    act(() => workspace().chart.emit('market:changed', { symbol: 'EURUSD', timeframe: '240' }));
+    expect(onMarketChange).toHaveBeenLastCalledWith({ symbol: 'EURUSD', interval: '1h' });
+    act(() => workspace().chart.emit('market:changed', { symbol: 'EURUSD', timeframe: 'W' }));
+    expect(onMarketChange).toHaveBeenLastCalledWith({ symbol: 'EURUSD', interval: '1day' });
   });
 
   it('follows a new chart when a cell is created or activated', () => {

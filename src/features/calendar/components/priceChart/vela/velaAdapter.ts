@@ -5,6 +5,7 @@
 import type { OHLCV } from '@luxalgo/vela';
 import type { ChartCandle } from '../../../services/candleService';
 import { INTERVAL_SECONDS, type ChartInterval } from '../../../utils/priceChartWindow';
+import { AGGREGATES, type Aggregate } from './barAggregation';
 
 /** Vela's price bar: `time` is the bar open in epoch milliseconds. */
 export type VelaBar = OHLCV;
@@ -33,15 +34,30 @@ export function toVelaBars(candles: ChartCandle[]): VelaBar[] {
   }));
 }
 
-/** The timeframes the market-candles server serves, finest first, in Vela's notation. */
-export const VELA_TIMEFRAMES: readonly string[] = Object.values(TIMEFRAME_BY_INTERVAL);
+/**
+ * The timeframes the chart offers, finest first, in Vela's notation: what the
+ * market-candles server serves, plus 4h and 1W merged from its 1h and daily candles.
+ */
+export const VELA_TIMEFRAMES: readonly string[] = ['1', '5', '15', '30', '60', '240', '1D', 'W'];
 
 export function toVelaTimeframe(interval: ChartInterval): string {
   return TIMEFRAME_BY_INTERVAL[interval];
 }
 
-/** Inverse of toVelaTimeframe (also reads Vela's 'D' for a day); null when not served. */
+/** How a merged timeframe ('240', 'W') is built; undefined for a served one. */
+export function aggregateOf(timeframe: string): Aggregate | undefined {
+  return Object.prototype.hasOwnProperty.call(AGGREGATES, timeframe)
+    ? AGGREGATES[timeframe]
+    : undefined;
+}
+
+/**
+ * Inverse of toVelaTimeframe (also reads Vela's 'D' for a day). A merged timeframe maps
+ * onto the interval it is built from ('240' → '1h', 'W' → '1day'); null when not offered.
+ */
 export function fromVelaTimeframe(timeframe: string): ChartInterval | null {
+  const merged = aggregateOf(timeframe);
+  if (merged) return merged.base;
   const canonical = timeframe === 'D' ? '1D' : timeframe;
   const entry = Object.entries(TIMEFRAME_BY_INTERVAL).find(([, tf]) => tf === canonical);
   return entry ? (entry[0] as ChartInterval) : null;
