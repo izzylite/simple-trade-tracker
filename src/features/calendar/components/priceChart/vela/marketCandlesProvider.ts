@@ -102,8 +102,8 @@ async function walkBack(walk: Walk, timeframe: string): Promise<ChartCandle[]> {
 async function mergedBars(walk: Walk, timeframe: string, agg: Aggregate): Promise<OHLCV[]> {
   const base = await walkBack({ ...walk, limit: walk.limit * agg.factor }, timeframe);
   const inRange = clipCandles(base, walk.lowerMs, walk.toMs, Infinity);
-  return toVelaBars(clipCandles(aggregateCandles(inRange, agg.bucketOf), undefined, walk.toMs,
-    walk.limit));
+  const merged = aggregateCandles(inRange, agg.bucketOf);
+  return toVelaBars(clipCandles(merged, undefined, walk.toMs, walk.limit));
 }
 
 async function getBars(ticker: string, timeframe: string, range: BarRange): Promise<OHLCV[]> {

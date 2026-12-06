@@ -1,5 +1,5 @@
 import React, { StrictMode } from 'react';
-import { act, render } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
 import { ThemeProvider } from '@mui/material/styles';
 import { createAppTheme } from 'theme';
 import { getPriceChartColors } from '../priceChartStyle';
@@ -33,6 +33,37 @@ jest.mock(
       chart = new FakeChart();
       handlers = new Map<string, (mockPayload: unknown) => void>();
       setTheme = jest.fn();
+      refreshActions = jest.fn();
+      docked: HTMLElement[] = [];
+      context = () => ({
+        dockStrip: (el: HTMLElement) => {
+          this.docked.push(el);
+          this.root.appendChild(el);
+          return () => {
+            this.docked = this.docked.filter((d) => d !== el);
+            el.remove();
+          };
+        },
+      });
+      replayHandlers = new Map<string, (mockPayload?: unknown) => void>();
+      replay = {
+        state: { active: false, cursorTime: null as number | null, remaining: 0 },
+        on: (event: string, handler: (mockPayload?: unknown) => void) => {
+          this.replayHandlers.set(event, handler);
+          return () => this.replayHandlers.delete(event);
+        },
+        start: async ({ from }: { from: number }) => {
+          Object.assign(this.replay.state, { active: true, cursorTime: from, remaining: 5 });
+        },
+        stop: jest.fn(() => {
+          this.replay.state.active = false;
+          this.replayHandlers.get('replay:end')?.({ reason: 'stopped' });
+        }),
+        step: () => true,
+        play: () => undefined,
+        pause: () => undefined,
+      };
+      active = { host: null as unknown as HTMLElement, lastCrossTime: 7_000 as number | null };
       destroy = jest.fn(() => this.root.remove());
       cells = jest.fn(() => [{ chart: this.chart }]);
       on = jest.fn((event: string, handler: (mockPayload: unknown) => void) => {
@@ -43,6 +74,8 @@ jest.mock(
         this.container = container;
         this.options = options;
         this.root = container.ownerDocument.createElement('div');
+        this.active.host = container.ownerDocument.createElement('div');
+        this.root.appendChild(this.active.host);
         container.appendChild(this.root);
         instances.push(this);
       }
@@ -59,6 +92,16 @@ jest.mock(
 );
 
 jest.mock('@luxalgo/vela', () => ({ createTheme: (input: unknown) => ({ input }) }));
+
+// Vela's action registry: keep what was registered so a test can press the Replay button.
+jest.mock(
+  '@luxalgo/vela/plugin',
+  () => {
+    const actions: unknown[] = [];
+    return { registerWidgetAction: (a: unknown) => actions.push(a), __actions: actions };
+  },
+  { virtual: true },
+);
 
 // CRA resets jest.fn implementations before each test: plain functions survive.
 jest.mock('./marketCandlesProvider', () => ({
@@ -79,6 +122,10 @@ interface FakeWorkspace {
   options: Record<string, unknown>;
   chart: FakeChart;
   setTheme: jest.Mock;
+  refreshActions: jest.Mock;
+  docked: HTMLElement[];
+  replay: { state: { active: boolean }; stop: jest.Mock };
+  active: { host: HTMLElement };
   destroy: jest.Mock;
   handlers: Map<string, unknown>;
   emit: (event: string, payload: unknown) => void;
@@ -266,5 +313,57 @@ describe('ChartWorkspace', () => {
     expect(first).not.toHaveBeenCalled();
     expect(second).toHaveBeenCalledWith({ symbol: 'EURUSD', interval: '1min' });
     expect(instances).toHaveLength(1);
+  });
+
+  describe('replay', () => {
+    const actions: Array<{ id: string; run: (ctx: unknown) => void }> =
+      jest.requireMock('@luxalgo/vela/plugin').__actions;
+    const press = (id: string, ctx: Record<string, unknown> = {}) =>
+      act(() => actions.find((a) => a.id === id)!.run({ host: workspace().root, ...ctx }));
+
+    it('offers Replay on the workspace once it is up', () => {
+      render(ui());
+      expect(actions.map((a) => a.id)).toEqual([
+        'journotrades.replay',
+        'journotrades.replay-here',
+      ]);
+      expect(workspace().refreshActions).toHaveBeenCalled();
+    });
+
+    it('Replay docks the strip, a click on a bar starts it, exit removes the strip', async () => {
+      render(ui());
+      expect(workspace().docked).toHaveLength(0);
+
+      press('journotrades.replay');
+      expect(workspace().docked).toHaveLength(1);
+      expect(screen.getByText(/click a bar on the chart/i)).toBeInTheDocument();
+
+      await act(async () => workspace().active.host.click());
+      expect(screen.getByRole('button', { name: 'Play' })).toBeInTheDocument();
+      expect(screen.getByText(/5 bars left/)).toBeInTheDocument();
+
+      act(() => screen.getByRole('button', { name: /exit replay/i }).click());
+      expect(workspace().replay.stop).toHaveBeenCalled();
+      expect(workspace().docked).toHaveLength(0);
+    });
+
+    it('stops a running replay when the chart closes', async () => {
+      const { unmount } = render(ui());
+      const ws = workspace();
+      await act(async () => press('journotrades.replay-here', { pointer: { time: 9_000 } }));
+      expect(ws.replay.state.active).toBe(true);
+
+      unmount();
+      expect(ws.replay.stop).toHaveBeenCalled();
+      expect(ws.destroy).toHaveBeenCalled();
+    });
+
+    it('a closed chart no longer answers the Replay action', () => {
+      const { unmount } = render(ui());
+      const ws = workspace();
+      unmount();
+      press('journotrades.replay', { host: ws.root });
+      expect(ws.docked).toHaveLength(0);
+    });
   });
 });

@@ -1,8 +1,9 @@
 /**
  * ChartWorkspace: Vela's full single-chart app (`VelaWorkspace`, `layout: false`) over the
  * market-candles provider — topbar (symbol search, compare, timeframes, chart style,
- * indicators, undo/redo, panels, screenshot, full screen), the drawing toolbar, and the
- * bottom bar's range chips, clock and time zone.
+ * indicators, Replay, undo/redo, panels, screenshot, full screen), the drawing toolbar, and
+ * the bottom bar's range chips, clock and time zone. Replay is ours (see workspaceReplay):
+ * the open-source shell has the replay API but no button for it.
  *
  * Read-only preview of past trades, so nothing is kept: `persist` is off (the workspace
  * then never touches storage), the chart is not live, and closing discards every drawing,
@@ -12,9 +13,10 @@
  *
  * `symbol`, `interval` and `visibleRange` only seed the chart: the workspace is created
  * once per mount and the user drives it from there (remount with a `key` to start over).
- * The chart and every market switch are reported back; the theme follows the app's.
+ * The chart and every market switch are reported back; the theme follows the app's. A
+ * replay stops when the component unmounts (the dialog closes).
  */
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Box } from '@mui/material';
 import { useTheme, type Theme } from '@mui/material/styles';
 import type { Vela } from '@luxalgo/vela';
@@ -22,9 +24,12 @@ import { VelaWorkspace, type VelaWorkspaceOptions } from '@luxalgo/vela/workspac
 import type { ChartInterval } from '../../../utils/priceChartWindow';
 import { getPriceChartColors } from '../priceChartStyle';
 import { createMarketCandlesProvider, PROVIDER_NAME } from './marketCandlesProvider';
+import type { ReplayController } from './replayController';
+import { REPLAY_OFF, type ReplayView } from './replayState';
 import { useStableCallback } from './useStableCallback';
 import { fromVelaTimeframe, toVelaTimeframe, VELA_TIMEFRAMES } from './velaAdapter';
 import { velaTheme } from './velaTheme';
+import { attachReplay, prepareReplay, ReplayStrip } from './workspaceReplay';
 
 /** The market the chart shows, in the app's terms. */
 export interface ChartMarket {
@@ -52,6 +57,7 @@ type Seed = Pick<ChartWorkspaceProps, 'symbol' | 'interval' | 'visibleRange'> & 
 
 interface Session {
   ws: VelaWorkspace;
+  replay: ReplayController;
   chart: Vela | null;
   /** Unsubscribes the current chart's listeners. */
   offChart: () => void;
@@ -109,31 +115,44 @@ function followChart(
   notifyReady(chart);
 }
 
+interface Notify {
+  ready: (chart: Vela | null) => void;
+  market: (market: ChartMarket) => void;
+  replayView: (view: ReplayView) => void;
+}
+
 function useWorkspaceSession(
   container: React.RefObject<HTMLDivElement | null>,
   seed: React.RefObject<Seed>,
-  notifyReady: (chart: Vela | null) => void,
-  notifyMarket: (market: ChartMarket) => void,
+  notify: Notify,
 ) {
   const session = useRef<Session | null>(null);
+  const [live, setLive] = useState<Session | null>(null);
+  const { ready, market, replayView } = notify;
   useEffect(() => {
     const el = container.current;
     if (!el) return;
+    prepareReplay();
     const ws = new VelaWorkspace(el, workspaceOptions(seed.current));
-    const s: Session = { ws, chart: null, offChart: () => {}, theme: seed.current.theme };
+    const replay = attachReplay(ws, replayView);
+    const s: Session = { ws, replay, chart: null, offChart: () => {}, theme: seed.current.theme };
     session.current = s;
-    const follow = () => followChart(s, notifyReady, notifyMarket);
+    setLive(s);
+    const follow = () => followChart(s, ready, market);
     const offs = [ws.on('cell:created', follow), ws.on('cell:active', follow)];
     follow();
     return () => {
       session.current = null;
+      setLive(null);
       offs.forEach((off) => off());
       s.offChart();
-      notifyReady(null);
+      ready(null);
+      replay.destroy();
+      replayView(REPLAY_OFF);
       ws.destroy();
     };
-  }, [container, seed, notifyReady, notifyMarket]);
-  return session;
+  }, [container, seed, ready, market, replayView]);
+  return { session, live };
 }
 
 const ChartWorkspace: React.FC<ChartWorkspaceProps> = ({
@@ -149,7 +168,12 @@ const ChartWorkspace: React.FC<ChartWorkspaceProps> = ({
   seed.current = { symbol, interval, visibleRange, theme };
   const notifyReady = useStableCallback(onChartReady);
   const notifyMarket = useStableCallback(onMarketChange);
-  const session = useWorkspaceSession(container, seed, notifyReady, notifyMarket);
+  const [replayView, setReplayView] = useState<ReplayView>(REPLAY_OFF);
+  const { session, live } = useWorkspaceSession(container, seed, {
+    ready: notifyReady,
+    market: notifyMarket,
+    replayView: setReplayView,
+  });
 
   useEffect(() => {
     const s = session.current;
@@ -160,7 +184,12 @@ const ChartWorkspace: React.FC<ChartWorkspaceProps> = ({
     for (const cell of s.ws.cells()) cell.chart.renderer.set(colors);
   }, [session, theme]);
 
-  return <Box ref={container} sx={{ width: '100%', height: '100%', minWidth: 0, minHeight: 0 }} />;
+  return (
+    <>
+      <Box ref={container} sx={{ width: '100%', height: '100%', minWidth: 0, minHeight: 0 }} />
+      <ReplayStrip ws={live?.ws ?? null} controller={live?.replay ?? null} view={replayView} />
+    </>
+  );
 };
 
 export default ChartWorkspace;
