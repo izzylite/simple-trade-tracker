@@ -4,7 +4,7 @@
 import { formatCurrency } from 'utils/formatters';
 import type { Trade } from '../../../types/dualWrite';
 import { resolveChartSymbol } from '../../../utils/priceChartSymbols';
-import type { ChartInterval, ChartWindow } from '../../../utils/priceChartWindow';
+import type { ChartInterval } from '../../../utils/priceChartWindow';
 import {
   buildTradeDrawings,
   type DrawingSpec,
@@ -26,20 +26,16 @@ export function chartDialogTrades(seeds: Trade[], lean: Trade[], symbol: string 
 }
 
 /**
- * The trades' drawings, once candles are on the chart (the served interval sizes an open
- * position). Levels (position or SL/TP rays) go to the focused trade, else a lone one.
+ * The trades' drawings, once the chart shows bars (`loaded`); the interval sizes an open
+ * position. Levels (position or SL/TP rays) go to the focused trade, else a lone one.
  */
 export function chartDialogDrawings(
   trades: Trade[],
   focusTradeId: string | null,
-  hasCandles: boolean,
-  interval: ChartInterval | null,
+  loaded: boolean,
+  interval: ChartInterval,
   colors: TradeDrawingColors
 ): DrawingSpec[] {
-  if (interval === null || !hasCandles) return NO_DRAWINGS;
+  if (!loaded || trades.length === 0) return NO_DRAWINGS;
   return buildTradeDrawings(trades, focusTradeId, colors, formatCurrency, interval);
 }
-
-/** One key per initial window: the chart fits once per key and holds still on prepends. */
-export const chartFitKey = (symbol: string, w: ChartWindow): string =>
-  `${symbol}|${w.interval}|${w.fromMs}|${w.toMs}`;

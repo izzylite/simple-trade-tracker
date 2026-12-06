@@ -6,7 +6,6 @@ import {
   renderHook,
   screen,
   waitFor,
-  within,
 } from '@testing-library/react';
 import { ThemeProvider } from '@mui/material/styles';
 import { createAppTheme } from 'theme';
@@ -17,103 +16,79 @@ import {
   useChartDialog,
   type ChartRequest,
 } from '../../../contexts/ChartDialogContext';
-import { useCandleHistory, type CandleHistory } from '../../../hooks/useCandleHistory';
 import { useChartTrades } from '../../../hooks/useChartTrades';
 import { getTradeRepository } from '../../../services/calendarService';
-import { anchoredWindow, centredWindow } from '../../../utils/chartHistory';
-import { tradeChartWindow, type ChartWindow } from '../../../utils/priceChartWindow';
+import type { Trade } from '../../../types/dualWrite';
+import { DAY_MS, HOUR_MS } from '../../../utils/priceChartWindow';
 import type { Vela } from '@luxalgo/vela';
 import { fakeVelaChart } from '../vela/testing/fakeVelaChart';
+import type { ChartWorkspaceProps } from '../vela/ChartWorkspace';
 import type { DrawingSpec } from '../vela/tradeDrawings';
 import { useTradeDrawings } from '../vela/useTradeDrawings';
-import { useVelaFib, type FibTool } from '../vela/useVelaFib';
-import type { VelaChartProps } from '../vela/VelaChart';
+import type { EscapeClaim, EscapeGuard } from '../vela/workspaceEscape';
 import { Z_INDEX } from 'styles/zIndex';
 import ChartDialog, { CHART_DIALOG_Z_INDEX } from './ChartDialog';
-import { windowCentreMs } from './chartDialogRequest';
+import { initialView, resolveChartRequest } from './chartDialogRequest';
 
 const MOCK_NOW = Date.UTC(2026, 11, 4, 12);
 const NOW = MOCK_NOW;
 
-// jsdom has no canvas, and the hooks would call Supabase: mock the chart and the data.
+// jsdom cannot run Vela, and the hooks would call Supabase: mock the workspace and the data.
 jest.mock('contexts/AuthStateContext', () => ({ useAuthState: jest.fn() }));
-jest.mock('../../../hooks/useCandleHistory', () => ({ useCandleHistory: jest.fn() }));
 jest.mock('../../../hooks/useChartTrades', () => ({ useChartTrades: jest.fn() }));
 jest.mock('../../../services/calendarService', () => ({ getTradeRepository: jest.fn() }));
-jest.mock('../vela/useVelaFib', () => ({ useVelaFib: jest.fn() }));
 jest.mock('../vela/useTradeDrawings', () => ({ useTradeDrawings: jest.fn() }));
 jest.mock('../../../utils/priceChartWindow', () => ({
   ...jest.requireActual('../../../utils/priceChartWindow'),
   currentMinuteMs: () => MOCK_NOW,
 }));
-/** When set, the stand-in chart hands this over through onChartReady. */
+/** When set, the stand-in workspace hands this chart over through onChartReady. */
 let mockChartApi: Vela | null = null;
-/** The props of the stand-in chart's last render (functions included). */
-let mockChartProps: VelaChartProps | null = null;
-jest.mock('../vela/VelaChart', () => {
+/** When set, the stand-in workspace hands this guard over through onEscapeGuard. */
+let mockGuard: EscapeGuard | null = null;
+/** The props of the stand-in workspace's last render (functions included). */
+let mockWorkspaceProps: ChartWorkspaceProps | null = null;
+jest.mock('../vela/ChartWorkspace', () => {
   const { useEffect } = jest.requireActual('react');
-  const StandInChart = (props: VelaChartProps) => {
-    mockChartProps = props;
+  const StandInWorkspace = (props: ChartWorkspaceProps) => {
+    mockWorkspaceProps = props;
     useEffect(() => {
-      if (!mockChartApi) return undefined;
-      props.onChartReady?.(mockChartApi);
-      return () => props.onChartReady?.(null);
+      if (mockChartApi) props.onChartReady?.(mockChartApi);
+      if (mockGuard) props.onEscapeGuard?.(mockGuard);
+      return () => {
+        props.onChartReady?.(null);
+        props.onEscapeGuard?.(null);
+      };
     }, []); // eslint-disable-line react-hooks/exhaustive-deps
-    return <div data-testid="price-chart" data-props={JSON.stringify(props)} />;
+    return <div data-testid="chart-workspace" />;
   };
-  return { __esModule: true, default: StandInChart };
+  return { __esModule: true, default: StandInWorkspace };
 });
 
 const mockAuth = useAuthState as jest.MockedFunction<typeof useAuthState>;
-const mockHistory = useCandleHistory as jest.MockedFunction<typeof useCandleHistory>;
 const mockChartTrades = useChartTrades as jest.MockedFunction<typeof useChartTrades>;
 const mockRepo = getTradeRepository as jest.MockedFunction<typeof getTradeRepository>;
-const mockFibTool = useVelaFib as jest.MockedFunction<typeof useVelaFib>;
 const mockTradeDrawings = useTradeDrawings as jest.MockedFunction<typeof useTradeDrawings>;
 
 const theme = createAppTheme('dark');
-const start = Date.UTC(2026, 11, 1, 9) / 1000;
-const BARS = Array.from({ length: 60 }, (_, i) => ({
-  time: start + i * 60, open: 1.1, high: 1.2, low: 1, close: 1.15,
-}));
+const ENTRY = Date.UTC(2026, 11, 1, 9);
 
-let fib: FibTool;
-let loadOlder: jest.Mock;
 let getRecentTradeTags: jest.Mock;
-
-/** The hook's result for any requested window; `servedInterval` defaults to the requested. */
-function historyReturns(over: Partial<CandleHistory> = {}) {
-  mockHistory.mockImplementation((_symbol, w) => ({
-    candles: w ? BARS : [],
-    servedInterval: w?.interval ?? null,
-    source: w ? 'twelvedata' : null,
-    loading: false,
-    error: null,
-    loadingOlder: false,
-    olderStop: 'none',
-    olderError: null,
-    loadOlder,
-    ...(w ? over : {}),
-  }));
-}
 
 beforeEach(() => {
   mockChartApi = null;
-  mockChartProps = null;
+  mockGuard = null;
+  mockWorkspaceProps = null;
   mockAuth.mockReturnValue({
     user: { id: 'user-1' } as ReturnType<typeof useAuthState>['user'],
     isAuthLoading: false,
   });
-  loadOlder = jest.fn();
-  fib = { active: false, hasFib: false, toggle: jest.fn(), clear: jest.fn() };
-  mockFibTool.mockImplementation(() => fib);
   mockTradeDrawings.mockReturnValue(new Set());
   mockChartTrades.mockReturnValue({ trades: [], error: null });
   getRecentTradeTags = jest.fn().mockResolvedValue([['Asset:GBPUSD'], ['Asset:GBPUSD']]);
   mockRepo.mockReturnValue({ getRecentTradeTags } as unknown as ReturnType<
     typeof getTradeRepository
   >);
-  historyReturns();
 });
 
 const Opener: React.FC<{ request: ChartRequest }> = ({ request }) => {
@@ -134,18 +109,23 @@ function openWith(request: ChartRequest) {
   return { rerenderTree: () => rerender(tree()) };
 }
 
-const lastWindow = (): [string | null, ChartWindow | null] => {
-  const [symbol, w] = mockHistory.mock.calls.at(-1)!;
-  return [symbol, w];
-};
-const chartProps = (): VelaChartProps =>
-  JSON.parse(screen.getByTestId('price-chart').getAttribute('data-props')!);
-const intervalButton = (name: string) => screen.getByRole('button', { name: `${name} candles` });
+/** A stand-in chart that already shows `range` (epoch ms). */
+function chartShowing(range = { from: ENTRY - DAY_MS, to: ENTRY + DAY_MS }) {
+  const fake = fakeVelaChart();
+  fake.getVisibleRange.mockReturnValue(range);
+  mockChartApi = fake.chart;
+  return fake;
+}
+
 /** The trade drawing specs of the latest render. */
 const lastSpecs = (): DrawingSpec[] => mockTradeDrawings.mock.calls.at(-1)![1];
 const specTypes = () => lastSpecs().map((d) => d.type).sort();
 const anchorPrices = (d: DrawingSpec) =>
   (d.init.anchors as Array<{ price: number }>).map((a) => a.price).sort();
+/** Every price any drawing is anchored at. */
+const drawnPrices = () => lastSpecs().flatMap(anchorPrices);
+const switchMarket = (symbol: string, interval: ChartWorkspaceProps['interval'] = '1h') =>
+  act(() => mockWorkspaceProps!.onMarketChange!({ symbol, interval }));
 
 const trade = makeTrade({
   tags: ['Asset:EURUSD'],
@@ -154,270 +134,210 @@ const trade = makeTrade({
   entry_price: 1.1,
   stop_loss: 1.09,
   take_profit: 1.12,
-  entry_time: new Date(BARS[10].time * 1000),
-  exit_time: new Date(BARS[40].time * 1000),
+  entry_time: new Date(ENTRY),
+  exit_time: new Date(ENTRY + 30 * 60_000),
 });
-const tradeWindow = tradeChartWindow(trade, NOW);
+const tradeAt = (symbol: string, price: number, offsetMs: number): Trade =>
+  makeTrade({
+    tags: [`Asset:${symbol}`],
+    entry_price: price,
+    entry_time: new Date(ENTRY + offsetMs),
+    exit_time: new Date(ENTRY + offsetMs + HOUR_MS),
+  });
 
 describe('ChartDialog opened on a trade', () => {
-  it("shows the trade's symbol and window", () => {
+  it("opens the workspace on the trade's symbol, a candle size that reaches it, framed", () => {
     openWith({ trade });
-    expect(screen.getByRole('combobox', { name: 'Symbol' })).toHaveValue('EURUSD');
-    expect(lastWindow()).toEqual(['EURUSD', tradeWindow]);
-    expect(chartProps().fitKey).toBe(
-      `EURUSD|${tradeWindow.interval}|${tradeWindow.fromMs}|${tradeWindow.toMs}`
-    );
-    expect(chartProps().interval).toBe(tradeWindow.interval);
+    const expected = initialView(resolveChartRequest({ trade }, NOW, null), NOW);
+    expect(mockWorkspaceProps).toMatchObject({
+      symbol: 'EURUSD',
+      interval: expected.interval,
+      visibleRange: expected.visibleRange,
+    });
+    expect(expected.visibleRange!.from).toBeLessThan(ENTRY);
+    expect(expected.visibleRange!.to).toBeGreaterThan(ENTRY + 30 * 60_000);
   });
 
-  it('re-requests a 1h window centred on the trade and clears the Fib on a new size', () => {
+  it('has only a title and close in the header (the chart has its own controls)', () => {
     openWith({ trade });
-    fireEvent.click(intervalButton('1-hour'));
-    expect(lastWindow()).toEqual([
-      'EURUSD',
-      centredWindow(windowCentreMs(tradeWindow), '1h', NOW),
-    ]);
-    expect(fib.clear).toHaveBeenCalledTimes(1);
-  });
-
-  it('highlights the served interval and says so when the server fell back', () => {
-    historyReturns({ servedInterval: '1h' });
-    openWith({ trade });
-    expect(tradeWindow.interval).not.toBe('1h');
-    expect(intervalButton('1-hour')).toHaveAttribute('aria-pressed', 'true');
-    expect(screen.getByText(/Showing 1-hour candles/)).toBeInTheDocument();
-    expect(screen.getByText(/Prices may differ slightly from your broker's feed/))
-      .toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Price chart' })).toBeInTheDocument();
+    expect(screen.queryByRole('combobox', { name: 'Symbol' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Fibonacci retracement' }))
+      .not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Close chart' })).toBeInTheDocument();
   });
 
   it("marks every trade on the symbol but draws only the focused trade's levels", () => {
+    chartShowing();
     const other = makeTrade({
       tags: ['Asset:EURUSD'],
       entry_price: 1.3,
       stop_loss: 1.29,
-      entry_time: new Date(BARS[20].time * 1000),
-      exit_time: new Date(BARS[30].time * 1000),
+      entry_time: new Date(ENTRY + 2 * HOUR_MS),
+      exit_time: new Date(ENTRY + 3 * HOUR_MS),
     });
     mockChartTrades.mockReturnValue({ trades: [other], error: null });
     openWith({ trade });
-    // Both entries are marked; only the focused trade gets its levels (one position).
     expect(specTypes()).toEqual(['iconstamp', 'iconstamp', 'position']);
     const position = lastSpecs().find((d) => d.type === 'position')!;
     expect(anchorPrices(position)).toEqual([1.09, 1.1, 1.12]);
+    // The query covers the range on screen, in whole days.
     expect(mockChartTrades).toHaveBeenLastCalledWith(
-      trade.calendar_id, 'EURUSD', BARS[0].time * 1000, tradeWindow.toMs
+      trade.calendar_id, 'EURUSD', Date.UTC(2026, 10, 30), Date.UTC(2026, 11, 3)
+    );
+  });
+
+  it('draws nothing until the chart shows bars', () => {
+    openWith({ trade });
+    expect(lastSpecs()).toEqual([]);
+    expect(mockChartTrades).toHaveBeenLastCalledWith(trade.calendar_id, 'EURUSD', null, null);
+  });
+
+  it('widens the trades query to the history Vela loaded and the views the user pans to', () => {
+    const fake = chartShowing();
+    openWith({ trade });
+    act(() => fake.emit('history:complete', {
+      reason: 'depth', oldestTime: ENTRY - 30 * DAY_MS, barsLoaded: 500,
+    }));
+    expect(mockChartTrades).toHaveBeenLastCalledWith(
+      trade.calendar_id, 'EURUSD', Date.UTC(2026, 10, 1), NOW
+    );
+    act(() => fake.emit('viewport:changed', { from: ENTRY - 40 * DAY_MS, to: ENTRY }));
+    expect(mockChartTrades).toHaveBeenLastCalledWith(
+      trade.calendar_id, 'EURUSD', Date.UTC(2026, 9, 22), NOW
     );
   });
 
   it('asks for an Asset tag when the trade has no chartable symbol', () => {
     openWith({ trade: makeTrade({ tags: ['Setup:Breakout'] }) });
     expect(screen.getByText(/Add an Asset tag/)).toBeInTheDocument();
-    expect(lastWindow()).toEqual([null, null]);
+    expect(screen.queryByTestId('chart-workspace')).not.toBeInTheDocument();
   });
 
-  it('switches symbol on a centred window and clears the Fib', () => {
+  it("keeps the broker caveat and says when the trades can't be marked", () => {
+    mockChartTrades.mockReturnValue({ trades: [], error: 'Network error' });
     openWith({ trade });
-    const input = screen.getByRole('combobox', { name: 'Symbol' });
-    fireEvent.change(input, { target: { value: 'GBPU' } });
-    fireEvent.click(within(screen.getByRole('listbox')).getByText('GBPUSD'));
-    const expected = centredWindow(windowCentreMs(tradeWindow), tradeWindow.interval, NOW);
-    expect(lastWindow()).toEqual(['GBPUSD', expected]);
-    expect(fib.clear).toHaveBeenCalledTimes(1);
+    expect(screen.getByText("Prices may differ slightly from your broker's feed"))
+      .toBeInTheDocument();
+    expect(screen.getByText('Your trades could not be marked: Network error'))
+      .toBeInTheDocument();
   });
 });
 
-describe('ChartDialog states and paging notes', () => {
-  it('shows "No older data" once paging is exhausted', () => {
-    historyReturns({ olderStop: 'exhausted' });
-    openWith({ trade });
-    expect(screen.getByText('No older data')).toBeInTheDocument();
+describe('ChartDialog trades follow the market (Review Focus 4)', () => {
+  const eur = tradeAt('EURUSD', 1.3, 2 * HOUR_MS);
+  const gbp = tradeAt('GBPUSD', 1.27, 4 * HOUR_MS);
+
+  beforeEach(() => {
+    const bySymbol: Record<string, Trade[]> = { EURUSD: [eur], GBPUSD: [gbp] };
+    mockChartTrades.mockImplementation((_cal, symbol) => ({
+      trades: (symbol && bySymbol[symbol]) || [],
+      error: null,
+    }));
   });
 
-  it('offers a switch to 1h when older history is only on 1-hour candles', () => {
-    historyReturns({ olderStop: 'interval-limit' });
+  it("redraws the new symbol's trades only, and none for a symbol without trades", () => {
+    chartShowing();
     openWith({ trade });
-    expect(screen.getByText('Older history is only available on 1-hour candles'))
-      .toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Switch to 1h' }));
-    expect(lastWindow()).toEqual([
-      'EURUSD',
-      centredWindow(windowCentreMs(tradeWindow), '1h', NOW),
-    ]);
-    expect(fib.clear).toHaveBeenCalled();
-  });
+    expect(drawnPrices()).toEqual(expect.arrayContaining([1.1, 1.3]));
 
-  it('shows the paging error (e.g. a 429) under the chart', () => {
-    historyReturns({ olderError: 'Too many requests, try again in a minute' });
-    openWith({ trade });
-    expect(screen.getByText('Too many requests, try again in a minute')).toBeInTheDocument();
-  });
+    switchMarket('GBPUSD');
+    expect(mockChartTrades).toHaveBeenLastCalledWith(
+      trade.calendar_id, 'GBPUSD', expect.any(Number), expect.any(Number)
+    );
+    // The focused EURUSD trade (a request seed) and EURUSD's rows are gone.
+    expect(drawnPrices()).toEqual([1.27]);
 
-  it('retries the older load from the Retry button next to the paging error', () => {
-    historyReturns({ olderError: 'Too many requests, try again in a minute' });
-    openWith({ trade });
-    expect(loadOlder).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
-    expect(loadOlder).toHaveBeenCalledTimes(1);
-  });
+    switchMarket('XAUUSD');
+    expect(lastSpecs()).toEqual([]);
 
-  it('offers no Retry without a paging error', () => {
-    openWith({ trade });
-    expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument();
-  });
-
-  it('covers the chart with the load error', () => {
-    historyReturns({ error: 'Price data is unavailable', candles: [] });
-    openWith({ trade });
-    expect(screen.getByText('Price data is unavailable')).toBeInTheDocument();
-  });
-
-  it('says the market was closed when no candles came back', () => {
-    historyReturns({ candles: [] });
-    openWith({ trade });
-    expect(screen.getByText('No price data for this period: market closed')).toBeInTheDocument();
-  });
-
-  it('loads older candles when the view nears the oldest bar', () => {
-    openWith({ trade });
-    mockChartProps!.onNearStart!();
-    expect(loadOlder).toHaveBeenCalledTimes(1);
-  });
-
-  it('does not page back while loading or once paging has stopped', () => {
-    historyReturns({ loading: true });
-    openWith({ trade });
-    mockChartProps!.onNearStart!();
-    historyReturns({ olderStop: 'exhausted' });
-    fireEvent.click(intervalButton('1-hour'));
-    mockChartProps!.onNearStart!();
-    expect(loadOlder).not.toHaveBeenCalled();
+    switchMarket('EURUSD', '5min');
+    expect(drawnPrices()).toEqual(expect.arrayContaining([1.1, 1.3]));
+    expect(drawnPrices()).not.toContain(1.27);
   });
 });
 
 describe('ChartDialog opened from the toolbar or a day', () => {
-  it("opens on the calendar's 90-day most-traded symbol, 1h bars ending now", async () => {
+  it("opens on the calendar's 90-day most-traded symbol, 1h at the latest bars", async () => {
     openWith({ calendarId: 'cal-7' });
-    expect(lastWindow()).toEqual([null, null]);
-    expect(screen.queryByTestId('price-chart')).not.toBeInTheDocument();
-    const expected = anchoredWindow(NOW, '1h', NOW);
-    await waitFor(() => expect(lastWindow()).toEqual(['GBPUSD', expected]));
+    expect(screen.queryByTestId('chart-workspace')).not.toBeInTheDocument();
+    await waitFor(() => expect(mockWorkspaceProps?.symbol).toBe('GBPUSD'));
+    expect(mockWorkspaceProps!.interval).toBe('1h');
+    expect(mockWorkspaceProps!.visibleRange).toBeUndefined();
     expect(getRecentTradeTags).toHaveBeenCalledWith('cal-7', new Date(NOW - 90 * 86_400_000));
   });
 
   it('falls back to EURUSD when the recent trades cannot be read', async () => {
     getRecentTradeTags.mockRejectedValue(new Error('offline'));
     openWith({ calendarId: 'cal-7' });
-    await waitFor(() => expect(lastWindow()[0]).toBe('EURUSD'));
+    await waitFor(() => expect(mockWorkspaceProps?.symbol).toBe('EURUSD'));
   });
 
   it("opens a day on its most-traded symbol and marks the day's trades without lines", () => {
+    chartShowing();
     const second = makeTrade({
       tags: ['Asset:EURUSD'],
       entry_price: 1.15,
       stop_loss: 1.05,
-      entry_time: new Date(BARS[50].time * 1000),
+      entry_time: new Date(ENTRY + 5 * HOUR_MS),
     });
     openWith({ date: new Date(2026, 11, 1), trades: [trade, second], calendarId: 'cal-1' });
-    expect(lastWindow()[0]).toBe('EURUSD');
+    expect(mockWorkspaceProps!.symbol).toBe('EURUSD');
+    expect(mockWorkspaceProps!.visibleRange).toBeDefined();
     expect(specTypes()).toEqual(['iconstamp', 'iconstamp']);
   });
 });
 
-describe('ChartDialog stacking', () => {
-  /**
-   * The z-index MUI applies on the styled ancestor (`.MuiDialog-root`, the Autocomplete popper).
-   * Testing Library has no query for it, and jsdom cannot check real stacking.
-   */
-  const zIndexAbove = (el: Element, className: string) => {
-    // eslint-disable-next-line testing-library/no-node-access
-    const styled = el.closest(`.${className}`);
-    expect(styled).not.toBeNull();
-    return Number(window.getComputedStyle(styled!).zIndex);
-  };
-
-  it('stacks above every dialog that can open it, below snackbars and tooltips', () => {
-    expect(CHART_DIALOG_Z_INDEX).toBeGreaterThan(Z_INDEX.DIALOG_POPUP + 10); // gallery zoom
-    expect(CHART_DIALOG_Z_INDEX).toBeLessThan(Z_INDEX.SNACKBAR);
-    expect(CHART_DIALOG_Z_INDEX).toBeLessThan(Z_INDEX.TOOLTIP);
-    openWith({ trade });
-    expect(zIndexAbove(screen.getByRole('dialog'), 'MuiDialog-root')).toBe(CHART_DIALOG_Z_INDEX);
-  });
-
-  it('puts the symbol dropdown above the dialog', () => {
-    openWith({ trade });
-    fireEvent.change(screen.getByRole('combobox', { name: 'Symbol' }), {
-      target: { value: 'GBP' },
-    });
-    const popper = zIndexAbove(screen.getByRole('listbox'), 'MuiAutocomplete-popper');
-    expect(popper).toBeGreaterThan(CHART_DIALOG_Z_INDEX);
-    expect(popper).toBeLessThan(Z_INDEX.SNACKBAR);
-  });
-});
-
-describe('ChartDialog Fib, close and access', () => {
-  it('keeps Fib disabled until the chart is ready', () => {
-    openWith({ trade });
-    expect(screen.getByRole('button', { name: 'Fibonacci retracement' })).toBeDisabled();
-    expect(screen.getByRole('button', { name: 'Clear' })).toBeDisabled();
-  });
-
-  it('wires the Fib toggle and Clear to the tool', () => {
-    mockChartApi = fakeVelaChart().chart;
-    fib = { ...fib, active: true, hasFib: true };
-    openWith({ trade });
-    const fibButton = screen.getByRole('button', { name: 'Fibonacci retracement' });
-    expect(fibButton).toHaveAttribute('aria-pressed', 'true');
-    fireEvent.click(fibButton);
-    expect(fib.toggle).toHaveBeenCalledTimes(1);
-    fireEvent.click(screen.getByRole('button', { name: 'Clear' }));
-    expect(fib.clear).toHaveBeenCalledTimes(1);
-  });
-
-  it('leaves Fib mode on Escape without closing the dialog', () => {
-    mockChartApi = fakeVelaChart().chart;
-    mockFibTool.mockImplementation(jest.requireActual('../vela/useVelaFib').useVelaFib);
+describe('ChartDialog Escape', () => {
+  function renderDialog(claims: EscapeClaim[]) {
+    const claim = jest.fn((e: KeyboardEvent) => (e.key === 'Escape' ? claims.shift()! : 'free'));
+    mockGuard = { claim };
     const onClose = jest.fn();
     rtlRender(
       <ThemeProvider theme={theme}>
         <ChartDialog request={{ trade }} open onClose={onClose} />
       </ThemeProvider>
     );
-    const fibButton = screen.getByRole('button', { name: 'Fibonacci retracement' });
-    expect(fibButton).toBeEnabled();
-    fireEvent.click(fibButton);
-    expect(fibButton).toHaveAttribute('aria-pressed', 'true');
-    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
-    expect(fibButton).toHaveAttribute('aria-pressed', 'false');
+    const escape = () => fireEvent.keyDown(screen.getByTestId('chart-workspace'), {
+      key: 'Escape',
+    });
+    return { claim, onClose, escape };
+  }
+
+  it('spends an Escape the chart consumed (tool, mode, selection, replay pick)', () => {
+    const { claim, onClose, escape } = renderDialog(['consumed', 'free']);
+    escape();
+    expect(claim).toHaveBeenCalledTimes(1);
     expect(onClose).not.toHaveBeenCalled();
-    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+    escape();
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
-  it("disarms Fib and removes the user's drawings on a new candle size", () => {
-    const fake = fakeVelaChart();
-    mockChartApi = fake.chart;
-    mockFibTool.mockImplementation(jest.requireActual('../vela/useVelaFib').useVelaFib);
-    openWith({ trade });
-    const fibButton = screen.getByRole('button', { name: 'Fibonacci retracement' });
-    fireEvent.click(fibButton);
-    expect(fibButton).toHaveAttribute('aria-pressed', 'true');
-    act(() => fake.place('user-fib'));
-    fireEvent.click(intervalButton('1-hour'));
-    expect(fibButton).toHaveAttribute('aria-pressed', 'false');
-    expect(fake.drawings.removeMany).toHaveBeenCalledWith(['user-fib']);
-    expect(screen.getByRole('button', { name: 'Clear' })).toBeDisabled();
+  it('stays open when Vela uses the Escape (an open menu, full screen)', () => {
+    const { onClose, escape } = renderDialog(['vela', 'free']);
+    escape();
+    expect(onClose).not.toHaveBeenCalled();
+    escape();
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 
-  it("centres a toolbar chart's new candle size on the visible range (ms)", async () => {
-    const fake = fakeVelaChart();
-    const centre = Date.UTC(2026, 10, 20, 12);
-    fake.getVisibleRange.mockReturnValue({ from: centre - 3_600_000, to: centre + 3_600_000 });
-    mockChartApi = fake.chart;
-    openWith({ calendarId: 'cal-7' });
-    const fibButton = screen.getByRole('button', { name: 'Fibonacci retracement' });
-    await waitFor(() => expect(fibButton).toBeEnabled());
-    fireEvent.click(intervalButton('15-minute'));
-    expect(lastWindow()).toEqual(['GBPUSD', centredWindow(centre, '15min', NOW)]);
+  it('closes on Escape when the chart has no use for it', () => {
+    const { onClose, escape } = renderDialog(['free']);
+    escape();
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('ChartDialog stacking, close and access', () => {
+  it('stacks above every dialog that can open it, below snackbars and tooltips', () => {
+    expect(CHART_DIALOG_Z_INDEX).toBeGreaterThan(Z_INDEX.DIALOG_POPUP + 10); // gallery zoom
+    expect(CHART_DIALOG_Z_INDEX).toBeLessThan(Z_INDEX.SNACKBAR);
+    expect(CHART_DIALOG_Z_INDEX).toBeLessThan(Z_INDEX.TOOLTIP);
+    openWith({ trade });
+    // The z-index MUI applies on `.MuiDialog-root`; jsdom cannot check real stacking.
+    // eslint-disable-next-line testing-library/no-node-access
+    const root = screen.getByRole('dialog').closest('.MuiDialog-root');
+    expect(Number(window.getComputedStyle(root!).zIndex)).toBe(CHART_DIALOG_Z_INDEX);
   });
 
   it('closes from the close button', async () => {
@@ -430,7 +350,7 @@ describe('ChartDialog Fib, close and access', () => {
     mockAuth.mockReturnValue({ user: null, isAuthLoading: false });
     openWith({ trade });
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-    expect(mockHistory).not.toHaveBeenCalled();
+    expect(mockWorkspaceProps).toBeNull();
   });
 
   it.each([
@@ -442,14 +362,14 @@ describe('ChartDialog Fib, close and access', () => {
     mockAuth.mockReturnValue({ user: null, isAuthLoading: false });
     rerenderTree();
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-    const callsBefore = mockHistory.mock.calls.length;
+    mockWorkspaceProps = null;
     mockAuth.mockReturnValue({
       user: { id: nextId } as ReturnType<typeof useAuthState>['user'],
       isAuthLoading: false,
     });
     rerenderTree();
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-    expect(mockHistory.mock.calls.length).toBe(callsBefore);
+    expect(mockWorkspaceProps).toBeNull();
     // A fresh request still opens.
     fireEvent.click(screen.getByText('open chart'));
     expect(screen.getByRole('dialog')).toBeInTheDocument();

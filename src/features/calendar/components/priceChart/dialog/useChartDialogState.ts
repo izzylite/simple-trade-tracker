@@ -1,7 +1,12 @@
 /**
- * Everything the chart dialog shows, for one request: the symbol and window (the
- * request's, until the user picks another symbol or candle size), the paged candle
- * history, the trades drawn on it, and the Fib tool.
+ * Everything the chart dialog needs for one request: what the workspace opens on (symbol,
+ * candle size, framed range), and the trades marked on whatever market the user then picks
+ * inside it.
+ *
+ * The workspace owns the market from the moment it opens: its symbol search, timeframe menu
+ * and range chips switch it, and each switch comes back through `onMarketChange`. The trades
+ * follow: one query per symbol over the span the chart has loaded or shown, drawn locked
+ * with the current candle size. A symbol without trades shows none.
  *
  * The dialog mounts once per request (the provider keys it), so "now" is read once.
  */
@@ -10,53 +15,39 @@ import { useTheme } from '@mui/material/styles';
 import type { Vela } from '@luxalgo/vela';
 import { logger } from 'utils/logger';
 import type { ChartRequest } from '../../../contexts/ChartDialogContext';
-import { useCandleHistory, type CandleHistory } from '../../../hooks/useCandleHistory';
 import { useChartTrades } from '../../../hooks/useChartTrades';
 import { getTradeRepository } from '../../../services/calendarService';
-import { centredWindow } from '../../../utils/chartHistory';
 import { DEFAULT_CHART_SYMBOL, pickDefaultChartSymbol } from '../../../utils/defaultChartSymbol';
-import { pricePrecision } from '../../../utils/priceChartSymbols';
-import {
-  currentMinuteMs,
-  DAY_MS,
-  type ChartInterval,
-  type ChartWindow,
-} from '../../../utils/priceChartWindow';
+import { currentMinuteMs, DAY_MS } from '../../../utils/priceChartWindow';
 import { getPriceChartColors } from '../priceChartStyle';
+import type { ChartMarket } from '../vela/ChartWorkspace';
 import { useTradeDrawings } from '../vela/useTradeDrawings';
-import { useVelaFib, type FibTool } from '../vela/useVelaFib';
-import { chartDialogDrawings, chartDialogTrades, chartFitKey } from './chartDialogData';
+import { chartDialogDrawings, chartDialogTrades } from './chartDialogData';
 import {
+  initialView,
   isToolbarRequest,
   requestTrades,
   resolveChartRequest,
-  windowCentreMs,
+  type InitialView,
   type ResolvedChartRequest,
 } from './chartDialogRequest';
+import { useChartSpan } from './useChartSpan';
 
 /** How far back the toolbar looks for the calendar's most-traded symbol. */
 const DEFAULT_SYMBOL_LOOKBACK_MS = 90 * DAY_MS;
-/** Unused while there is no symbol (nothing is drawn); any valid value will do. */
-const DEFAULT_PRECISION = 2;
 
 export interface ChartDialogState {
+  /** The symbol the chart opens on; null when the request has none to chart. */
   symbol: string | null;
   /** A toolbar request whose default symbol is still loading. */
   awaitingSymbol: boolean;
-  /** The window (and interval) requested; `history.servedInterval` may differ. */
-  chartWindow: ChartWindow;
-  history: CandleHistory;
+  /** The chart's first candle size and framed range. */
+  view: InitialView;
   tradesError: string | null;
-  fitKey: string | null;
-  precision: number;
-  fib: FibTool;
-  /** The chart exists, so Fib can be drawn. */
-  fibReady: boolean;
-  /** VelaChart's `onChartReady`: the chart once created, null once destroyed. */
-  setApi(chart: Vela | null): void;
-  changeSymbol(symbol: string): void;
-  changeInterval(interval: ChartInterval): void;
-  onNearStart(): void;
+  /** ChartWorkspace's `onChartReady`: the chart once created, null once destroyed. */
+  setChart(chart: Vela | null): void;
+  /** ChartWorkspace's `onMarketChange`. */
+  setMarket(market: ChartMarket): void;
 }
 
 /** Toolbar requests: the calendar's most-traded symbol of the last 90 days, else EURUSD. */
@@ -82,56 +73,31 @@ function useToolbarDefaultSymbol(request: ChartRequest, nowMs: number): string |
   return loaded;
 }
 
-/** Centre of the visible time range in ms, or null without a chart or data. */
-function visibleCentreMs(chart: Vela | null): number | null {
-  const range = chart?.getVisibleRange(); // epoch ms
-  return range ? (range.from + range.to) / 2 : null;
-}
-
-interface PickedView {
-  symbol: string;
-  window: ChartWindow;
-}
-
-/** The request's symbol and window until the user picks another symbol or candle size. */
-function useChartView(resolved: ResolvedChartRequest, nowMs: number) {
-  const [picked, setPicked] = useState<PickedView | null>(null);
-  const symbol = picked?.symbol ?? resolved.symbol;
-  const chartWindow = picked?.window ?? resolved.window;
-  // Keep the focused trade in the middle; without one, the middle of what is on screen.
-  const centreMs = (chart: Vela | null) =>
-    resolved.focusTradeId !== null
-      ? windowCentreMs(resolved.window)
-      : visibleCentreMs(chart) ?? windowCentreMs(chartWindow);
-  const select = (next: string, interval: ChartInterval, chart: Vela | null) =>
-    setPicked({ symbol: next, window: centredWindow(centreMs(chart), interval, nowMs) });
-  return { symbol, chartWindow, select };
-}
-
-/** Drawing specs for the request's and the queried trades over the loaded candles. */
-function useDialogDrawings(
+/** The trades on `market` over the chart's span, as locked drawing specs. */
+function useMarketDrawings(
   request: ChartRequest,
   resolved: ResolvedChartRequest,
-  symbol: string | null,
-  history: CandleHistory,
-  toMs: number
+  market: ChartMarket | null,
+  chart: Vela | null,
+  nowMs: number
 ) {
   const theme = useTheme();
-  const first = history.candles[0];
-  const fromMs = first ? first.time * 1000 : null;
-  const lean = useChartTrades(resolved.calendarId, symbol, fromMs, fromMs === null ? null : toMs);
+  const symbol = market?.symbol ?? null;
+  const span = useChartSpan(chart, `${symbol}|${market?.interval}`, nowMs);
+  const lean = useChartTrades(resolved.calendarId, symbol, span?.from ?? null, span?.to ?? null);
   const seeds = useMemo(() => requestTrades(request), [request]);
   const trades = useMemo(() => chartDialogTrades(seeds, lean.trades, symbol), [
     seeds, lean.trades, symbol,
   ]);
   const { focusTradeId } = resolved;
-  const { servedInterval } = history;
-  const hasCandles = first !== undefined;
+  const interval = market?.interval ?? null;
+  const loaded = span !== null;
   const drawings = useMemo(() => {
+    if (interval === null) return [];
     const { tone, entry } = getPriceChartColors(theme);
     const colors = { ...tone, neutral: entry };
-    return chartDialogDrawings(trades, focusTradeId, hasCandles, servedInterval, colors);
-  }, [trades, focusTradeId, hasCandles, servedInterval, theme]);
+    return chartDialogDrawings(trades, focusTradeId, loaded, interval, colors);
+  }, [trades, focusTradeId, loaded, interval, theme]);
   return { drawings, tradesError: lean.error };
 }
 
@@ -142,38 +108,24 @@ export function useChartDialogState(request: ChartRequest): ChartDialogState {
     () => resolveChartRequest(request, nowMs, defaultSymbol),
     [request, nowMs, defaultSymbol]
   );
-  const view = useChartView(resolved, nowMs);
-  const { symbol, chartWindow } = view;
-  const precision = symbol === null ? DEFAULT_PRECISION : pricePrecision(symbol);
-  const history = useCandleHistory(symbol, symbol === null ? null : chartWindow);
-  const { drawings, tradesError } = useDialogDrawings(
-    request, resolved, symbol, history, chartWindow.toMs
+  const view = useMemo(() => initialView(resolved, nowMs), [resolved, nowMs]);
+  const [chart, setChart] = useState<Vela | null>(null);
+  // The market the user switched to inside the chart; until then, the one it opened on.
+  const [picked, setMarket] = useState<ChartMarket | null>(null);
+  const opened = useMemo(
+    () => (resolved.symbol === null ? null : { symbol: resolved.symbol, interval: view.interval }),
+    [resolved.symbol, view.interval]
   );
-  const [chart, setApi] = useState<Vela | null>(null);
-  const tradeDrawingIds = useTradeDrawings(chart, drawings);
-  const fib = useVelaFib(chart, tradeDrawingIds);
-
-  const select = (next: string, interval: ChartInterval) => {
-    // Disarms and removes the user's drawings: Fib anchors are one symbol's prices.
-    fib.clear();
-    view.select(next, interval, chart);
-  };
+  const market = picked ?? opened;
+  const { drawings, tradesError } = useMarketDrawings(request, resolved, market, chart, nowMs);
+  useTradeDrawings(chart, drawings);
 
   return {
-    symbol,
+    symbol: resolved.symbol,
     awaitingSymbol: isToolbarRequest(request) && defaultSymbol === null,
-    chartWindow,
-    history,
+    view,
     tradesError,
-    fitKey: symbol === null ? null : chartFitKey(symbol, chartWindow),
-    precision,
-    fib,
-    fibReady: chart !== null,
-    setApi,
-    changeSymbol: (next) => select(next, chartWindow.interval),
-    changeInterval: (interval) => symbol !== null && select(symbol, interval),
-    onNearStart: () => {
-      if (!history.loading && history.olderStop === 'none') history.loadOlder();
-    },
+    setChart,
+    setMarket,
   };
 }

@@ -1,26 +1,30 @@
 /**
- * ChartDialog: the one place charts live. Read-only: nothing chosen or drawn here is saved.
+ * ChartDialog: the one place charts live. Vela's full single-chart app (ChartWorkspace) for
+ * previewing and analysing past trades. Read-only: nothing chosen or drawn here is saved.
  *
  * Opened through `useChartDialog().openChart(request)` (ChartDialogContext), which mounts
  * a fresh dialog per request and lazy-loads this module, so Vela only ships once a chart
  * is opened. Desktop: ~90vw x 80vh with the chart filling it (an exception to the 350 px
  * rule: the dialog exists for a big chart). Phones: full screen.
  *
- * Escape while Fib is armed only disarms it: the dialog takes that keypress in the capture
- * phase, before Vela's canvas (which would disarm on its own, too early for `onClose` to
- * tell) and before the dialog's own Escape-to-close. The next Escape closes.
+ * Escape belongs to the chart first (workspaceEscape): picking a replay start bar, an armed
+ * drawing tool or mode, or a selection is cancelled and the press stops there; an open Vela
+ * menu, popover or dialog, or full screen, gets the press and the dialog stays open. The
+ * dialog takes the key in the capture phase, ahead of Vela's canvas and of its own
+ * Escape-to-close, and judges it there: by the time `onClose` runs, Vela has already acted.
+ * A further Escape closes.
  */
-import React, { useLayoutEffect, useRef } from 'react';
+import React, { useRef } from 'react';
 import { Dialog } from '@mui/material';
 import { useFullScreenDialog } from 'components/common/useFullScreenDialog';
 import { dialogProps } from 'styles/dialogStyles';
 import { useDialogTokens } from 'styles/dialogTokens';
 import { Z_INDEX } from 'styles/zIndex';
 import type { ChartDialogProps, ChartRequest } from '../../../contexts/ChartDialogContext';
+import type { EscapeGuard } from '../vela/workspaceEscape';
 import ChartDialogBody from './ChartDialogBody';
-import ChartDialogHeader from './ChartDialogHeader';
+import ChartDialogHeader, { CHART_DIALOG_TITLE } from './ChartDialogHeader';
 import { isTradeRequest } from './chartDialogRequest';
-import type { FibTool } from '../vela/useVelaFib';
 import { useChartDialogState } from './useChartDialogState';
 
 /**
@@ -36,70 +40,64 @@ const DESKTOP_PAPER_SX = {
   maxHeight: '80vh',
 } as const;
 
-/** The Fib tool of the dialog's content (null while unmounted), for the Escape rule. */
-type FibRef = React.MutableRefObject<FibTool | null>;
-
 const ChartDialogContent: React.FC<{
   request: ChartRequest;
   fullScreen: boolean;
   onClose(): void;
-  fibRef: FibRef;
-}> = ({ request, fullScreen, onClose, fibRef }) => {
+  onEscapeGuard(guard: EscapeGuard | null): void;
+}> = ({ request, fullScreen, onClose, onEscapeGuard }) => {
   const state = useChartDialogState(request);
-  const { fib } = state;
-  useLayoutEffect(() => {
-    fibRef.current = fib;
-    return () => {
-      fibRef.current = null;
-    };
-  }, [fib, fibRef]);
   return (
     <>
-      <ChartDialogHeader
-        symbol={state.symbol}
-        onSymbolChange={state.changeSymbol}
-        interval={state.history.servedInterval ?? state.chartWindow.interval}
-        onIntervalChange={state.changeInterval}
-        fib={{
-          active: fib.active,
-          hasFib: fib.hasFib,
-          ready: state.fibReady,
-          onToggle: fib.toggle,
-          onClear: fib.clear,
-        }}
-        fullScreen={fullScreen}
-        onClose={onClose}
-      />
+      <ChartDialogHeader fullScreen={fullScreen} onClose={onClose} />
       <ChartDialogBody
         state={state}
         isTradeRequest={isTradeRequest(request)}
         fullScreen={fullScreen}
+        onEscapeGuard={onEscapeGuard}
       />
     </>
   );
 };
 
+/** The Escape rule: the capture handler, and an `onClose` that skips presses Vela used. */
+function useEscapeRule(onClose: () => void) {
+  const guard = useRef<EscapeGuard | null>(null);
+  // The last keydown Vela kept; MUI's Escape-to-close for that same event is ignored.
+  const keptByVela = useRef<Event | null>(null);
+  const onKeyDownCapture = (e: React.KeyboardEvent) => {
+    const claim = guard.current?.claim(e.nativeEvent) ?? 'free';
+    if (claim === 'consumed') e.stopPropagation();
+    else if (claim === 'vela') keptByVela.current = e.nativeEvent;
+  };
+  const handleClose = (event: unknown, reason?: string) => {
+    const native = (event as React.SyntheticEvent | undefined)?.nativeEvent;
+    if (reason === 'escapeKeyDown' && native !== undefined && native === keptByVela.current) {
+      return;
+    }
+    onClose();
+  };
+  const onEscapeGuard = (next: EscapeGuard | null) => {
+    guard.current = next;
+  };
+  return { onKeyDownCapture, handleClose, onEscapeGuard };
+}
+
 const ChartDialog: React.FC<ChartDialogProps> = ({ request, open, onClose }) => {
   const { paperSx } = useDialogTokens();
   const { fullScreen, fullScreenPaperSx } = useFullScreenDialog();
-  const fibRef: FibRef = useRef<FibTool | null>(null);
-  const onKeyDownCapture = (e: React.KeyboardEvent) => {
-    const fib = fibRef.current;
-    if (e.key !== 'Escape' || !fib?.active) return;
-    fib.toggle();
-    e.stopPropagation();
-  };
+  const escape = useEscapeRule(onClose);
   return (
     <Dialog
       open={open}
-      onClose={onClose}
-      onKeyDownCapture={onKeyDownCapture}
+      onClose={escape.handleClose}
+      onKeyDownCapture={escape.onKeyDownCapture}
       fullScreen={fullScreen}
       maxWidth={false}
       sx={{ ...dialogProps.sx, zIndex: CHART_DIALOG_Z_INDEX }}
       slotProps={{
         paper: {
-          'aria-label': 'Price chart',
+          'aria-label': CHART_DIALOG_TITLE,
           sx: {
             ...paperSx,
             ...DESKTOP_PAPER_SX,
@@ -114,7 +112,7 @@ const ChartDialog: React.FC<ChartDialogProps> = ({ request, open, onClose }) => 
         request={request}
         fullScreen={fullScreen}
         onClose={onClose}
-        fibRef={fibRef}
+        onEscapeGuard={escape.onEscapeGuard}
       />
     </Dialog>
   );

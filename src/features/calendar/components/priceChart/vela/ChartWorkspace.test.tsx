@@ -358,6 +358,26 @@ describe('ChartWorkspace', () => {
       expect(ws.destroy).toHaveBeenCalled();
     });
 
+    it('hands over an Escape guard that cancels picking a start bar', () => {
+      const onEscapeGuard = jest.fn();
+      const { unmount } = render(ui({ onEscapeGuard }));
+      const guard = onEscapeGuard.mock.calls.at(-1)[0];
+      expect(guard).not.toBeNull();
+
+      press('journotrades.replay');
+      expect(workspace().docked).toHaveLength(1);
+      const escape = new KeyboardEvent('keydown', { key: 'Escape' });
+      let claim: string | undefined;
+      act(() => {
+        claim = guard.claim(escape);
+      });
+      expect(claim).toBe('consumed');
+      expect(workspace().docked).toHaveLength(0);
+
+      unmount();
+      expect(onEscapeGuard).toHaveBeenLastCalledWith(null);
+    });
+
     it('a closed chart no longer answers the Replay action', () => {
       const { unmount } = render(ui());
       const ws = workspace();

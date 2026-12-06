@@ -7,7 +7,7 @@ import { CHART_INTERVAL_LABELS, type ChartInterval } from '../../utils/priceChar
 export const MARKET_CLOSED = 'No price data for this period: market closed';
 export const NO_SYMBOL_HINT = 'Add an Asset tag (e.g. EURUSD) to see this trade on the chart';
 
-const BROKER_CAVEAT = "Prices may differ slightly from your broker's feed";
+export const BROKER_CAVEAT = "Prices may differ slightly from your broker's feed";
 const SOURCE_LABELS: Record<string, string> = { twelvedata: 'Twelve Data', yahoo: 'Yahoo Finance' };
 
 /**

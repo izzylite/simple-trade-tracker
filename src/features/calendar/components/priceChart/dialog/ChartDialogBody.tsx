@@ -1,26 +1,24 @@
 /**
- * The chart dialog's body: the chart filling the space, a cover for the loading / error /
- * market-closed states, and a footer with the source caption and the pan-back notes.
+ * The chart dialog's body: the Vela workspace filling the space (or a cover while the
+ * toolbar's default symbol loads, or a hint when there is nothing to chart), and a footer
+ * with the price caveat and any trouble marking the trades.
  *
- * The chart stays mounted while a new symbol or candle size loads (the cover hides it),
- * so the Fib tool and the trade drawings keep their chart, and the view refits once the new
- * candles land.
+ * Vela owns history, the candle size and its own errors (an unavailable timeframe falls
+ * back to 1h and says so in the chart), so the footer carries no paging notes.
  */
 import React from 'react';
-import { Box, Button, Typography } from '@mui/material';
+import { Box, Typography } from '@mui/material';
 import InfoStrip from 'components/common/InfoStrip';
 import Shimmer from 'components/Shimmer';
 import { SAFE_AREA_BOTTOM } from 'components/common/useFullScreenDialog';
-import { MARKET_CLOSED, NO_SYMBOL_HINT, chartCaption } from '../chartCaptions';
-import VelaChart from '../vela/VelaChart';
+import { BROKER_CAVEAT, NO_SYMBOL_HINT } from '../chartCaptions';
+import ChartWorkspace from '../vela/ChartWorkspace';
+import type { EscapeGuard } from '../vela/workspaceEscape';
 import type { ChartDialogState } from './useChartDialogState';
 
 const PICK_SYMBOL_HINT = 'Pick a symbol to see its chart';
-const NO_OLDER_DATA = 'No older data';
-const INTERVAL_LIMIT_NOTE = 'Older history is only available on 1-hour candles';
-const LOADING_OLDER = 'Loading older candles…';
 
-/** Over the chart area; opaque so a stale or empty chart never shows through. */
+/** Over the chart area; opaque so nothing shows through. */
 const Cover: React.FC<{ children: React.ReactNode; padded?: boolean }> = ({
   children,
   padded = true,
@@ -40,106 +38,56 @@ const Cover: React.FC<{ children: React.ReactNode; padded?: boolean }> = ({
   </Box>
 );
 
-const StateCover: React.FC<{ history: ChartDialogState['history'] }> = ({ history }) => {
-  if (history.loading) return <Cover padded={false}><Shimmer /></Cover>;
-  if (history.error) return <Cover><InfoStrip tone="warning">{history.error}</InfoStrip></Cover>;
-  if (history.candles.length === 0) return <Cover><InfoStrip>{MARKET_CLOSED}</InfoStrip></Cover>;
-  return null;
-};
+interface ChartAreaProps {
+  state: ChartDialogState;
+  noSymbolHint: string;
+  onEscapeGuard(guard: EscapeGuard | null): void;
+}
 
-const ChartArea: React.FC<{ state: ChartDialogState; noSymbolHint: string }> = ({
-  state,
-  noSymbolHint,
-}) => {
-  const { history } = state;
+const ChartArea: React.FC<ChartAreaProps> = ({ state, noSymbolHint, onEscapeGuard }) => {
   if (state.awaitingSymbol) return <Cover padded={false}><Shimmer /></Cover>;
   if (state.symbol === null) return <Cover><InfoStrip>{noSymbolHint}</InfoStrip></Cover>;
   return (
-    <>
-      <Box sx={{ position: 'absolute', inset: 0 }}>
-        <VelaChart
-          candles={history.candles}
-          precision={state.precision}
-          interval={history.servedInterval ?? state.chartWindow.interval}
-          fitKey={state.fitKey ?? undefined}
-          onNearStart={state.onNearStart}
-          onChartReady={state.setApi}
-        />
-      </Box>
-      <StateCover history={history} />
-    </>
-  );
-};
-
-const Note: React.FC<{ children: React.ReactNode }> = ({ children }) => (
-  <Typography variant="caption" role="status" sx={{ color: 'text.secondary' }}>
-    {children}
-  </Typography>
-);
-
-/** A note with one action beside it (e.g. "Retry", "Switch to 1h"). */
-const NoteWithAction: React.FC<{
-  note: React.ReactNode;
-  actionLabel: string;
-  onAction(): void;
-}> = ({ note, actionLabel, onAction }) => (
-  <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-    <Note>{note}</Note>
-    <Button
-      size="small"
-      onClick={() => onAction()}
-      sx={{ minHeight: { xs: 44, sm: 28 }, textTransform: 'none', fontWeight: 600 }}
-    >
-      {actionLabel}
-    </Button>
-  </Box>
-);
-
-/** Where paging back stands: loading, paused on an error, or stopped (and why). */
-const PagingNote: React.FC<{ state: ChartDialogState }> = ({ state }) => {
-  const { history } = state;
-  if (history.loadingOlder) return <Note>{LOADING_OLDER}</Note>;
-  if (history.olderError) {
-    return (
-      <NoteWithAction note={history.olderError} actionLabel="Retry" onAction={history.loadOlder} />
-    );
-  }
-  if (history.olderStop === 'exhausted') return <Note>{NO_OLDER_DATA}</Note>;
-  if (history.olderStop !== 'interval-limit') return null;
-  return (
-    <NoteWithAction
-      note={INTERVAL_LIMIT_NOTE}
-      actionLabel="Switch to 1h"
-      onAction={() => state.changeInterval('1h')}
-    />
-  );
-};
-
-const Footer: React.FC<{ state: ChartDialogState }> = ({ state }) => {
-  const { source, servedInterval } = state.history;
-  return (
-    <Box
-      sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', columnGap: 2, rowGap: 0.5 }}
-    >
-      {source !== null && servedInterval !== null && (
-        <Typography variant="caption" sx={{ color: 'text.tertiary', flex: 1, minWidth: 0 }}>
-          {chartCaption(source, servedInterval, state.chartWindow.interval)}
-        </Typography>
-      )}
-      <PagingNote state={state} />
-      {state.tradesError && <Note>{`Your trades could not be marked: ${state.tradesError}`}</Note>}
+    <Box sx={{ position: 'absolute', inset: 0 }}>
+      <ChartWorkspace
+        symbol={state.symbol}
+        interval={state.view.interval}
+        visibleRange={state.view.visibleRange}
+        onChartReady={state.setChart}
+        onMarketChange={state.setMarket}
+        onEscapeGuard={onEscapeGuard}
+      />
     </Box>
   );
 };
+
+const Footer: React.FC<{ tradesError: string | null }> = ({ tradesError }) => (
+  <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', columnGap: 2, rowGap: 0.5 }}>
+    <Typography variant="caption" sx={{ color: 'text.tertiary', flex: 1, minWidth: 0 }}>
+      {BROKER_CAVEAT}
+    </Typography>
+    {tradesError && (
+      <Typography variant="caption" role="status" sx={{ color: 'text.secondary' }}>
+        {`Your trades could not be marked: ${tradesError}`}
+      </Typography>
+    )}
+  </Box>
+);
 
 export interface ChartDialogBodyProps {
   state: ChartDialogState;
   /** A focused trade without a chartable tag gets the "add an Asset tag" hint. */
   isTradeRequest: boolean;
   fullScreen: boolean;
+  onEscapeGuard(guard: EscapeGuard | null): void;
 }
 
-const ChartDialogBody: React.FC<ChartDialogBodyProps> = ({ state, isTradeRequest, fullScreen }) => (
+const ChartDialogBody: React.FC<ChartDialogBodyProps> = ({
+  state,
+  isTradeRequest,
+  fullScreen,
+  onEscapeGuard,
+}) => (
   <Box
     sx={{
       flex: 1,
@@ -153,9 +101,13 @@ const ChartDialogBody: React.FC<ChartDialogBodyProps> = ({ state, isTradeRequest
     }}
   >
     <Box sx={{ position: 'relative', flex: 1, minHeight: 0 }}>
-      <ChartArea state={state} noSymbolHint={isTradeRequest ? NO_SYMBOL_HINT : PICK_SYMBOL_HINT} />
+      <ChartArea
+        state={state}
+        noSymbolHint={isTradeRequest ? NO_SYMBOL_HINT : PICK_SYMBOL_HINT}
+        onEscapeGuard={onEscapeGuard}
+      />
     </Box>
-    <Footer state={state} />
+    <Footer tradesError={state.tradesError} />
   </Box>
 );
 

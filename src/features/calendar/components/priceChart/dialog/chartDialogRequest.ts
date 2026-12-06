@@ -1,25 +1,40 @@
 /**
- * What a chart request opens on: symbol, calendar, focused trade and initial window.
- * Pure: "now" and the toolbar's default symbol are passed in.
+ * What a chart request opens on: symbol, calendar, focused trade, and the chart's first
+ * candle size and framed range. Pure: "now" and the toolbar's default symbol are passed in.
  */
 import type { ChartRequest } from '../../../contexts/ChartDialogContext';
 import type { Trade } from '../../../types/dualWrite';
-import { anchoredWindow } from '../../../utils/chartHistory';
 import { mostTradedChartSymbol } from '../../../utils/defaultChartSymbol';
 import { resolveChartSymbol } from '../../../utils/priceChartSymbols';
 import {
   dayChartWindow,
+  INTERVAL_SECONDS,
   tradeChartWindow,
+  type ChartInterval,
   type ChartWindow,
 } from '../../../utils/priceChartWindow';
+import { pickFocusTimeframe } from '../vela/chartFocus';
 
 export interface ResolvedChartRequest {
   /** Null when the request has no chartable symbol (or the toolbar default is not known). */
   symbol: string | null;
   calendarId: string;
   focusTradeId: string | null;
-  window: ChartWindow;
+  /** The trade's or day's window; null for the toolbar (it opens on the latest bars). */
+  focus: ChartWindow | null;
 }
+
+/** What the chart opens on: its first candle size and, when focused, the range to frame. */
+export interface InitialView {
+  interval: ChartInterval;
+  /** Epoch ms. */
+  visibleRange?: { from: number; to: number };
+}
+
+/** The toolbar's candle size. */
+const TOOLBAR_INTERVAL: ChartInterval = '1h';
+/** The fewest bars a focused view frames, so a short trade on coarse candles has context. */
+export const MIN_FRAME_BARS = 60;
 
 export const isTradeRequest = (req: ChartRequest): req is { trade: Trade } => 'trade' in req;
 
@@ -34,7 +49,7 @@ export const isToolbarRequest = (req: ChartRequest): req is { calendarId: string
 /**
  * - `{trade}`: its first chartable Asset tag, its own calendar, the window around it
  * - `{date, trades}`: the day's most-traded chartable symbol, the day's window
- * - `{calendarId}`: `defaultSymbol`, 300 one-hour bars ending now
+ * - `{calendarId}`: `defaultSymbol`, no focus
  */
 export function resolveChartRequest(
   req: ChartRequest,
@@ -47,7 +62,7 @@ export function resolveChartRequest(
       symbol: resolveChartSymbol(trade.tags),
       calendarId: trade.calendar_id,
       focusTradeId: trade.id,
-      window: tradeChartWindow(trade, nowMs),
+      focus: tradeChartWindow(trade, nowMs),
     };
   }
   if (isDayRequest(req)) {
@@ -55,15 +70,43 @@ export function resolveChartRequest(
       symbol: mostTradedChartSymbol(req.trades.map((t) => t.tags ?? [])),
       calendarId: req.calendarId,
       focusTradeId: null,
-      window: dayChartWindow(req.date, nowMs),
+      focus: dayChartWindow(req.date, nowMs),
     };
   }
   return {
     symbol: defaultSymbol,
     calendarId: req.calendarId,
     focusTradeId: null,
-    window: anchoredWindow(nowMs, '1h', nowMs),
+    focus: null,
   };
+}
+
+/**
+ * The focus centred in at least MIN_FRAME_BARS bars of `interval`, ending no later than now
+ * (a range cut short by now keeps its width by reaching further back).
+ */
+export function framedRange(
+  focus: ChartWindow,
+  interval: ChartInterval,
+  nowMs: number
+): { from: number; to: number } {
+  const minSpan = MIN_FRAME_BARS * INTERVAL_SECONDS[interval] * 1000;
+  const span = Math.max(focus.toMs - focus.fromMs, minSpan);
+  const centre = (focus.fromMs + focus.toMs) / 2;
+  const to = Math.min(centre + span / 2, nowMs);
+  return { from: to - span, to };
+}
+
+/**
+ * - trade / day: the finest candle size whose depth reaches the focus and whose ~300 bars
+ *   cover it (`pickFocusTimeframe`), framed on the focus
+ * - toolbar: 1-hour candles on the latest bars (Vela's default view)
+ */
+export function initialView(resolved: ResolvedChartRequest, nowMs: number): InitialView {
+  const { focus } = resolved;
+  if (focus === null) return { interval: TOOLBAR_INTERVAL };
+  const interval = pickFocusTimeframe(focus.fromMs, nowMs, focus.toMs);
+  return { interval, visibleRange: framedRange(focus, interval, nowMs) };
 }
 
 /** The full trade objects a request carries: they mark the chart before the query lands. */
@@ -71,6 +114,3 @@ export function requestTrades(req: ChartRequest): Trade[] {
   if (isTradeRequest(req)) return [req.trade];
   return isDayRequest(req) ? req.trades : [];
 }
-
-/** Middle of a window, in ms. */
-export const windowCentreMs = (w: ChartWindow): number => (w.fromMs + w.toMs) / 2;

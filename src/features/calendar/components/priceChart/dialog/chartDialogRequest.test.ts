@@ -1,8 +1,20 @@
 import { makeTrade } from 'test-utils/makeTrade';
-import { anchoredWindow } from '../../../utils/chartHistory';
-import { dayChartWindow, tradeChartWindow } from '../../../utils/priceChartWindow';
-import { chartDialogDrawings, chartDialogTrades, chartFitKey } from './chartDialogData';
-import { requestTrades, resolveChartRequest, windowCentreMs } from './chartDialogRequest';
+import {
+  DAY_MS,
+  dayChartWindow,
+  HOUR_MS,
+  MINUTE_MS,
+  tradeChartWindow,
+} from '../../../utils/priceChartWindow';
+import { DEPTH_CAP_MS } from '../vela/providerWindows';
+import { chartDialogDrawings, chartDialogTrades } from './chartDialogData';
+import {
+  framedRange,
+  initialView,
+  MIN_FRAME_BARS,
+  requestTrades,
+  resolveChartRequest,
+} from './chartDialogRequest';
 
 const NOW = Date.UTC(2026, 11, 4, 12);
 
@@ -21,7 +33,7 @@ describe('resolveChartRequest', () => {
       symbol: 'GBPUSD',
       calendarId: 'cal-other',
       focusTradeId: trade.id,
-      window: tradeChartWindow(trade, NOW),
+      focus: tradeChartWindow(trade, NOW),
     });
   });
 
@@ -42,7 +54,7 @@ describe('resolveChartRequest', () => {
       symbol: 'EURUSD',
       calendarId: 'cal-9',
       focusTradeId: null,
-      window: dayChartWindow(date, NOW),
+      focus: dayChartWindow(date, NOW),
     });
   });
 
@@ -51,12 +63,12 @@ describe('resolveChartRequest', () => {
     expect(resolveChartRequest(req, NOW, 'GBPUSD').symbol).toBeNull();
   });
 
-  it('opens the toolbar on the default symbol, 1-hour bars ending now', () => {
+  it('opens the toolbar on the default symbol, without a focus', () => {
     expect(resolveChartRequest({ calendarId: 'cal-9' }, NOW, 'XAUUSD')).toEqual({
       symbol: 'XAUUSD',
       calendarId: 'cal-9',
       focusTradeId: null,
-      window: anchoredWindow(NOW, '1h', NOW),
+      focus: null,
     });
     expect(resolveChartRequest({ calendarId: 'cal-9' }, NOW, null).symbol).toBeNull();
   });
@@ -72,11 +84,54 @@ describe('requestTrades', () => {
   });
 });
 
-describe('windowCentreMs and chartFitKey', () => {
-  it('centres a window and keys it by symbol, interval and bounds', () => {
-    const w = { fromMs: 1000, toMs: 3000, interval: '5min' as const };
-    expect(windowCentreMs(w)).toBe(2000);
-    expect(chartFitKey('EURUSD', w)).toBe('EURUSD|5min|1000|3000');
+describe('initialView', () => {
+  const resolved = (focus: ReturnType<typeof tradeChartWindow> | null) => ({
+    symbol: 'EURUSD', calendarId: 'c', focusTradeId: null, focus,
+  });
+
+  it('opens the toolbar on 1-hour candles at the latest bars', () => {
+    expect(initialView(resolved(null), NOW)).toEqual({ interval: '1h' });
+  });
+
+  it('frames a recent trade on fine candles', () => {
+    const focus = tradeChartWindow(timed(['Asset:EURUSD']), NOW);
+    const view = initialView(resolved(focus), NOW);
+    expect(view.interval).toBe('1min');
+    expect(view.visibleRange!.from).toBeLessThanOrEqual(focus.fromMs);
+    expect(view.visibleRange!.to).toBeGreaterThanOrEqual(focus.toMs);
+  });
+
+  it('opens a trade 8 months old on candles whose depth reaches it, framing the trade', () => {
+    const entry = NOW - 240 * DAY_MS;
+    const trade = timed(['Asset:EURUSD'], {
+      entry_time: new Date(entry),
+      exit_time: new Date(entry + 2 * HOUR_MS),
+    });
+    const view = initialView(resolved(tradeChartWindow(trade, NOW)), NOW);
+    expect(view.interval).toBe('1h');
+    expect(NOW - DEPTH_CAP_MS[view.interval]).toBeLessThan(view.visibleRange!.from);
+    expect(view.visibleRange!.from).toBeLessThan(entry);
+    expect(view.visibleRange!.to).toBeGreaterThan(entry + 2 * HOUR_MS);
+  });
+});
+
+describe('framedRange', () => {
+  it('widens a short focus to MIN_FRAME_BARS bars, centred', () => {
+    const fromMs = NOW - 10 * DAY_MS;
+    const focus = { fromMs, toMs: fromMs + HOUR_MS, interval: '1h' as const };
+    const range = framedRange(focus, '1h', NOW);
+    expect(range.to - range.from).toBe(MIN_FRAME_BARS * HOUR_MS);
+    expect((range.from + range.to) / 2).toBe((focus.fromMs + focus.toMs) / 2);
+  });
+
+  it('keeps a long focus as it is, and never ends after now', () => {
+    const focus = { fromMs: NOW - 5 * HOUR_MS, toMs: NOW, interval: '1min' as const };
+    expect(framedRange(focus, '1min', NOW)).toEqual({ from: focus.fromMs, to: NOW });
+    const recent = { fromMs: NOW - 5 * MINUTE_MS, toMs: NOW, interval: '1min' as const };
+    expect(framedRange(recent, '15min', NOW)).toEqual({
+      from: NOW - MIN_FRAME_BARS * 15 * MINUTE_MS,
+      to: NOW,
+    });
   });
 });
 
@@ -108,8 +163,8 @@ describe('chartDialogDrawings', () => {
     expect(types([other, focus], null)).toEqual(['iconstamp', 'iconstamp']);
   });
 
-  it('has nothing to draw before candles arrive', () => {
+  it('has nothing to draw before the chart shows bars, or without trades', () => {
     expect(chartDialogDrawings([focus], focus.id, false, '5min', COLORS)).toEqual([]);
-    expect(chartDialogDrawings([focus], focus.id, true, null, COLORS)).toEqual([]);
+    expect(chartDialogDrawings([], focus.id, true, '5min', COLORS)).toEqual([]);
   });
 });

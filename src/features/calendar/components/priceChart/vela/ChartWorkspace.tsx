@@ -14,7 +14,8 @@
  * `symbol`, `interval` and `visibleRange` only seed the chart: the workspace is created
  * once per mount and the user drives it from there (remount with a `key` to start over).
  * The chart and every market switch are reported back; the theme follows the app's. A
- * replay stops when the component unmounts (the dialog closes).
+ * replay stops when the component unmounts (the dialog closes). The host learns who an
+ * Escape press belongs to through `onEscapeGuard` (workspaceEscape).
  */
 import React, { useEffect, useRef, useState } from 'react';
 import { Box } from '@mui/material';
@@ -29,6 +30,7 @@ import { REPLAY_OFF, type ReplayView } from './replayState';
 import { useStableCallback } from './useStableCallback';
 import { fromVelaTimeframe, toVelaTimeframe, VELA_TIMEFRAMES } from './velaAdapter';
 import { velaTheme } from './velaTheme';
+import { createEscapeGuard, type EscapeGuard, type WorkspaceEscapeGuard } from './workspaceEscape';
 import { attachReplay, prepareReplay, ReplayStrip } from './workspaceReplay';
 
 /** The market the chart shows, in the app's terms. */
@@ -48,6 +50,8 @@ export interface ChartWorkspaceProps {
   onChartReady?: (chart: Vela | null) => void;
   /** Every market switch made inside the chart, once its bars are painted. */
   onMarketChange?: (market: ChartMarket) => void;
+  /** Who an Escape press belongs to (see workspaceEscape); null once destroyed. */
+  onEscapeGuard?: (guard: EscapeGuard | null) => void;
 }
 
 /** Vela's default right cluster without 'alerts' (script alerts only; no engine here). */
@@ -58,6 +62,7 @@ type Seed = Pick<ChartWorkspaceProps, 'symbol' | 'interval' | 'visibleRange'> & 
 interface Session {
   ws: VelaWorkspace;
   replay: ReplayController;
+  escape: WorkspaceEscapeGuard;
   chart: Vela | null;
   /** Unsubscribes the current chart's listeners. */
   offChart: () => void;
@@ -108,10 +113,15 @@ function followChart(
   if (chart === s.chart) return;
   s.offChart();
   s.chart = chart;
-  s.offChart = chart.on('market:changed', ({ symbol, timeframe }) => {
+  const offMarket = chart.on('market:changed', ({ symbol, timeframe }) => {
     const market = toChartMarket(symbol, timeframe);
     if (market) notifyMarket(market);
   });
+  const offSelection = s.escape.follow(chart);
+  s.offChart = () => {
+    offMarket();
+    offSelection();
+  };
   notifyReady(chart);
 }
 
@@ -119,6 +129,22 @@ interface Notify {
   ready: (chart: Vela | null) => void;
   market: (market: ChartMarket) => void;
   replayView: (view: ReplayView) => void;
+  escapeGuard: (guard: EscapeGuard | null) => void;
+}
+
+/** The workspace's bar replay and Escape guard, wired to each other. */
+function attachHelpers(ws: VelaWorkspace, notify: Notify) {
+  let phase: ReplayView['phase'] = 'off';
+  const replay = attachReplay(ws, (view) => {
+    phase = view.phase;
+    notify.replayView(view);
+  });
+  const escape = createEscapeGuard({
+    ws,
+    replayPicking: () => phase === 'picking',
+    exitReplayPick: replay.exit,
+  });
+  return { replay, escape };
 }
 
 function useWorkspaceSession(
@@ -128,30 +154,35 @@ function useWorkspaceSession(
 ) {
   const session = useRef<Session | null>(null);
   const [live, setLive] = useState<Session | null>(null);
-  const { ready, market, replayView } = notify;
+  const { ready, market, replayView, escapeGuard } = notify;
   useEffect(() => {
     const el = container.current;
     if (!el) return;
     prepareReplay();
     const ws = new VelaWorkspace(el, workspaceOptions(seed.current));
-    const replay = attachReplay(ws, replayView);
-    const s: Session = { ws, replay, chart: null, offChart: () => {}, theme: seed.current.theme };
+    const { replay, escape } = attachHelpers(ws, { ready, market, replayView, escapeGuard });
+    const s: Session = {
+      ws, replay, escape, chart: null, offChart: () => {}, theme: seed.current.theme,
+    };
     session.current = s;
     setLive(s);
     const follow = () => followChart(s, ready, market);
     const offs = [ws.on('cell:created', follow), ws.on('cell:active', follow)];
     follow();
+    escapeGuard(escape);
     return () => {
       session.current = null;
       setLive(null);
       offs.forEach((off) => off());
       s.offChart();
       ready(null);
+      escapeGuard(null);
+      escape.destroy();
       replay.destroy();
       replayView(REPLAY_OFF);
       ws.destroy();
     };
-  }, [container, seed, ready, market, replayView]);
+  }, [container, seed, ready, market, replayView, escapeGuard]);
   return { session, live };
 }
 
@@ -161,6 +192,7 @@ const ChartWorkspace: React.FC<ChartWorkspaceProps> = ({
   visibleRange,
   onChartReady,
   onMarketChange,
+  onEscapeGuard,
 }) => {
   const theme = useTheme();
   const container = useRef<HTMLDivElement>(null);
@@ -168,11 +200,13 @@ const ChartWorkspace: React.FC<ChartWorkspaceProps> = ({
   seed.current = { symbol, interval, visibleRange, theme };
   const notifyReady = useStableCallback(onChartReady);
   const notifyMarket = useStableCallback(onMarketChange);
+  const notifyEscapeGuard = useStableCallback(onEscapeGuard);
   const [replayView, setReplayView] = useState<ReplayView>(REPLAY_OFF);
   const { session, live } = useWorkspaceSession(container, seed, {
     ready: notifyReady,
     market: notifyMarket,
     replayView: setReplayView,
+    escapeGuard: notifyEscapeGuard,
   });
 
   useEffect(() => {
