@@ -135,6 +135,14 @@ describe('framedRange', () => {
     expect(range.from).toBe(NOW - DEPTH_CAP_MS['1min']);
   });
 
+  it('frames the oldest reachable bars, never an inverted range, for a focus past the cap', () => {
+    const fromMs = NOW - 4000 * DAY_MS;
+    const focus = { fromMs, toMs: fromMs + HOUR_MS, interval: '1day' as const };
+    const range = framedRange(focus, '1day', NOW);
+    expect(range.from).toBe(NOW - DEPTH_CAP_MS['1day']);
+    expect(range.to - range.from).toBe(MIN_FRAME_BARS * DAY_MS);
+  });
+
   it('keeps a long focus as it is, and never ends after now', () => {
     const focus = { fromMs: NOW - 5 * HOUR_MS, toMs: NOW, interval: '1min' as const };
     expect(framedRange(focus, '1min', NOW)).toEqual({ from: focus.fromMs, to: NOW });
