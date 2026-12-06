@@ -54,6 +54,14 @@ function needsResync(chart: Vela, owned: ReadonlySet<string>, minted: Set<string
   return Array.from(present.keys()).some((id) => minted.has(id) && !owned.has(id));
 }
 
+/** Place and lock one spec; null for a type Vela will not place (add → null). */
+function addLocked(chart: Vela, { type, init }: DrawingSpec): string | null {
+  const drawing = chart.drawings.add(type, init as AddInit);
+  if (!drawing) return null;
+  chart.drawings.lock(drawing.id);
+  return drawing.id;
+}
+
 interface Guard {
   /** Draw `next`: remove what left it, add what is new. */
   update(next: Map<string, DrawingSpec>): void;
@@ -74,12 +82,11 @@ function guardChart(
   let owned = new Map<string, string>(); // key -> drawing id
   let syncing = false;
   const ownedIds = () => new Set(owned.values());
-  const place = (key: string, { type, init }: DrawingSpec) => {
-    const drawing = chart.drawings.add(type, init as AddInit);
-    if (!drawing) return; // a type Vela will not place
-    chart.drawings.lock(drawing.id);
-    minted.add(drawing.id);
-    owned.set(key, drawing.id);
+  const place = (key: string, spec: DrawingSpec) => {
+    const id = addLocked(chart, spec);
+    if (id === null) return;
+    minted.add(id);
+    owned.set(key, id);
   };
   const run = (work: () => void) => {
     syncing = true;
