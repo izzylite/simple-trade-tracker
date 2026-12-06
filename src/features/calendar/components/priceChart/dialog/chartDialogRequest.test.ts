@@ -7,6 +7,7 @@ import {
   tradeChartWindow,
 } from '../../../utils/priceChartWindow';
 import { DEPTH_CAP_MS } from '../vela/providerWindows';
+import { MAX_DRAWN_TRADES } from '../vela/tradeDrawings';
 import { chartDialogDrawings, chartDialogTrades } from './chartDialogData';
 import {
   framedRange,
@@ -159,10 +160,11 @@ describe('chartDialogTrades', () => {
 
 describe('chartDialogDrawings', () => {
   const COLORS = { win: 'green', loss: 'red', flat: 'grey', neutral: 'violet' };
+  const SPAN = { from: 0, to: Date.UTC(2030, 0, 1) };
   const focus = timed(['Asset:EURUSD'], { entry_price: 1.1, stop_loss: 1.09, take_profit: 1.12 });
   const other = timed(['Asset:EURUSD'], { entry_price: 1.2, stop_loss: 1.19 });
   const types = (trades: typeof focus[], focusId: string | null) =>
-    chartDialogDrawings(trades, focusId, true, '5min', COLORS).map((d) => d.type).sort();
+    chartDialogDrawings(trades, focusId, SPAN, '5min', COLORS).map((d) => d.type).sort();
 
   it("marks every trade but draws only the focused trade's levels", () => {
     expect(types([other, focus], focus.id)).toEqual(['iconstamp', 'iconstamp', 'position']);
@@ -174,7 +176,23 @@ describe('chartDialogDrawings', () => {
   });
 
   it('has nothing to draw before the chart shows bars, or without trades', () => {
-    expect(chartDialogDrawings([focus], focus.id, false, '5min', COLORS)).toEqual([]);
-    expect(chartDialogDrawings([], focus.id, true, '5min', COLORS)).toEqual([]);
+    expect(chartDialogDrawings([focus], focus.id, null, '5min', COLORS)).toEqual([]);
+    expect(chartDialogDrawings([], focus.id, SPAN, '5min', COLORS)).toEqual([]);
+  });
+
+  it('draws at most MAX_DRAWN_TRADES trades, the ones nearest the span centre', () => {
+    const centre = Date.UTC(2026, 5, 1);
+    const many = Array.from({ length: MAX_DRAWN_TRADES + 50 }, (_, i) =>
+      timed(['Asset:EURUSD'], {
+        entry_price: 1.1,
+        entry_time: new Date(centre + (i - 100) * 3_600_000),
+      })
+    );
+    const span = { from: centre - 86_400_000, to: centre + 86_400_000 };
+    const specs = chartDialogDrawings(many, null, span, '5min', COLORS);
+    const drawn = new Set(specs.map((d) => d.tradeId));
+    expect(drawn.size).toBe(MAX_DRAWN_TRADES);
+    expect(drawn.has(many[100].id)).toBe(true);
+    expect(drawn.has(many[0].id)).toBe(false);
   });
 });

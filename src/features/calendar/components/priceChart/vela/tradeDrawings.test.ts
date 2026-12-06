@@ -1,6 +1,6 @@
 import { makeTrade } from 'test-utils/makeTrade';
 import type { Trade } from 'features/calendar/types/dualWrite';
-import { buildTradeDrawings, type DrawingSpec } from './tradeDrawings';
+import { buildTradeDrawings, nearestTrades, type DrawingSpec } from './tradeDrawings';
 
 const COLORS = { win: 'WIN', loss: 'LOSS', flat: 'FLAT', neutral: 'NEUTRAL' };
 const fmt = (n: number) => `$${n.toFixed(2)}`;
@@ -264,5 +264,34 @@ describe('buildTradeDrawings: position direction', () => {
     const specs = build([levels(null, 110, 120)]);
     expect(ofType(specs, 'position')).toEqual([]);
     expect(ofType(specs, 'hray')).toHaveLength(2);
+  });
+});
+
+describe('nearestTrades: a bounded set around the screen (scale)', () => {
+  const at = (hours: number) => closedTrade({ entry_time: new Date(ENTRY_MS + hours * HOUR_MS) });
+  const trades = [at(-10), at(-1), at(0), at(2), at(30)];
+
+  it('returns the trades as given when they fit', () => {
+    expect(nearestTrades(trades, ENTRY_MS, null, 5)).toBe(trades);
+  });
+
+  it('keeps the closest ones to the centre, in their given order', () => {
+    expect(nearestTrades(trades, ENTRY_MS, null, 3)).toEqual([trades[1], trades[2], trades[3]]);
+  });
+
+  it('always keeps the focused trade, dropping the farthest of the rest', () => {
+    const kept = nearestTrades(trades, ENTRY_MS, trades[4].id, 3);
+    expect(kept).toEqual([trades[1], trades[2], trades[4]]);
+  });
+
+  it('places the trade time from the exit or the trade date when there is no entry', () => {
+    const exitOnly = closedTrade({ entry_time: undefined, exit_time: new Date(ENTRY_MS) });
+    const far = at(100);
+    expect(nearestTrades([far, exitOnly], ENTRY_MS, null, 1)).toEqual([exitOnly]);
+  });
+
+  it('tags each drawing with its trade', () => {
+    const trade = closedTrade();
+    expect(build([trade]).every((d) => d.tradeId === trade.id)).toBe(true);
   });
 });

@@ -7,9 +7,11 @@ import { resolveChartSymbol } from '../../../utils/priceChartSymbols';
 import type { ChartInterval } from '../../../utils/priceChartWindow';
 import {
   buildTradeDrawings,
+  nearestTrades,
   type DrawingSpec,
   type TradeDrawingColors,
 } from '../vela/tradeDrawings';
+import type { ChartSpan } from './useChartSpan';
 
 const NO_DRAWINGS: DrawingSpec[] = [];
 
@@ -26,16 +28,19 @@ export function chartDialogTrades(seeds: Trade[], lean: Trade[], symbol: string 
 }
 
 /**
- * The trades' drawings, once the chart shows bars (`loaded`); the interval sizes an open
- * position. Levels (position or SL/TP rays) go to the focused trade, else a lone one.
+ * The trades' drawings, once the chart shows bars (a `span`): the ones nearest the span's
+ * centre, capped (see `nearestTrades`), so a multi-year journal never floods the chart. The
+ * interval sizes an open position. Levels (position or SL/TP rays) go to the focused trade,
+ * else a lone one.
  */
 export function chartDialogDrawings(
   trades: Trade[],
   focusTradeId: string | null,
-  loaded: boolean,
+  span: ChartSpan | null,
   interval: ChartInterval,
   colors: TradeDrawingColors
 ): DrawingSpec[] {
-  if (!loaded || trades.length === 0) return NO_DRAWINGS;
-  return buildTradeDrawings(trades, focusTradeId, colors, formatCurrency, interval);
+  if (span === null || trades.length === 0) return NO_DRAWINGS;
+  const shown = nearestTrades(trades, (span.from + span.to) / 2, focusTradeId);
+  return buildTradeDrawings(shown, focusTradeId, colors, formatCurrency, interval);
 }

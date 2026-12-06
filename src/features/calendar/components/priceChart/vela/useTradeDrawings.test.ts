@@ -83,6 +83,26 @@ describe('useTradeDrawings', () => {
     expect(Array.from(result.current)).toEqual(['dw-3']);
   });
 
+  it('only adds and removes the specs that changed (a sliding span touches its edges)', () => {
+    const { chart, drawings } = fakeChart();
+    const { result, rerender } = render({ chart, specs: SPECS_A });
+    rerender({ chart, specs: [SPECS_A[1], ...SPECS_B] });
+    expect(drawings.removeMany).toHaveBeenCalledTimes(1);
+    expect(drawings.removeMany).toHaveBeenCalledWith(['dw-1']);
+    expect(drawings.add).toHaveBeenCalledTimes(3);
+    expect(drawings.add).toHaveBeenLastCalledWith('trendline', SPECS_B[0].init);
+    expect(Array.from(result.current)).toEqual(['dw-2', 'dw-3']);
+  });
+
+  it('draws equal-looking specs of different trades (or repeated ones) separately', () => {
+    const { chart, drawings } = fakeChart();
+    const twin = (tradeId: string) => ({ ...SPECS_B[0], tradeId });
+    const { result } = render({ chart, specs: [twin('t1'), twin('t2'), twin('t2')] });
+    expect(drawings.add).toHaveBeenCalledTimes(3);
+    expect(drawings.add).toHaveBeenCalledWith('trendline', SPECS_B[0].init);
+    expect(result.current.size).toBe(3);
+  });
+
   it('keeps its drawings when re-rendered with equal specs in a new array', () => {
     const { chart, drawings } = fakeChart();
     const { result, rerender } = render({ chart, specs: SPECS_A });

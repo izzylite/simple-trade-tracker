@@ -25,7 +25,12 @@ import { INTERVAL_SECONDS, type ChartInterval } from '../../../utils/priceChartW
 export interface DrawingSpec {
   type: string;
   init: Record<string, unknown>;
+  /** The trade it marks (not passed to Vela): keys the drawing with its content. */
+  tradeId?: string;
 }
+
+/** At most this many trades are drawn at once (about three drawings each). */
+export const MAX_DRAWN_TRADES = 150;
 
 /**
  * Resolved colours (canvas cannot read CSS variables). `win`/`loss`/`flat` are the outcome
@@ -164,6 +169,35 @@ function levelDrawings(trade: Trade, prices: Prices, ctx: Context): DrawingSpec[
   return [spec('position', anchors, lineStyle(ctx.colors.neutral), { props })];
 }
 
+/** When a trade happened: its entry, else its exit, else its trade date (epoch ms). */
+function tradeTimeMs(trade: Trade): number {
+  return toMs(trade.entry_time) ?? toMs(trade.exit_time) ?? toMs(trade.trade_date) ?? 0;
+}
+
+/**
+ * The `limit` trades closest in time to `centerMs`, in their given order. The focused trade
+ * is always kept (in place of the farthest one), so a busy symbol never loses its levels.
+ */
+export function nearestTrades(
+  trades: Trade[],
+  centerMs: number,
+  focusedTradeId: string | null,
+  limit = MAX_DRAWN_TRADES
+): Trade[] {
+  if (trades.length <= limit) return trades;
+  const byDistance = trades
+    .map((trade) => ({ trade, gap: Math.abs(tradeTimeMs(trade) - centerMs) }))
+    .sort((a, b) => a.gap - b.gap)
+    .map(({ trade }) => trade);
+  const kept = new Set(byDistance.slice(0, limit));
+  const focused = trades.find((t) => t.id === focusedTradeId);
+  if (focused && !kept.has(focused)) {
+    kept.delete(byDistance[limit - 1]);
+    kept.add(focused);
+  }
+  return trades.filter((t) => kept.has(t));
+}
+
 function tradeDrawings(trade: Trade, withLevels: boolean, ctx: Context): DrawingSpec[] {
   const overlays = buildTradeOverlays(trade, ctx.formatAmount);
   const prices = pricesOf(overlays.priceLines);
@@ -175,7 +209,7 @@ function tradeDrawings(trade: Trade, withLevels: boolean, ctx: Context): Drawing
   const hasPosition = drawings.some((d) => d.type === 'position');
   if (entry) drawings.push(entryMarker(trade, entry, ctx, !hasPosition));
   if (exit && exitText) drawings.push(...exitDrawings(trade, entry, exit, exitText, ctx));
-  return drawings;
+  return drawings.map((d) => ({ ...d, tradeId: trade.id }));
 }
 
 /**

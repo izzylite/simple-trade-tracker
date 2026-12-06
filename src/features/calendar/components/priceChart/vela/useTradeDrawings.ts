@@ -1,15 +1,17 @@
 /**
  * Keeps a chart's trade drawings in step with their specs: each spec is placed with
- * `chart.drawings.add` and locked at once; a change of specs (by content) or of chart removes
- * the previous set first. Returns the ids it placed, so callers can tell the user's drawings
- * from the trades'. Nothing is ever serialised or persisted.
+ * `chart.drawings.add` and locked at once. Specs are keyed by trade and content, so a change
+ * of specs only removes the drawings whose spec went away and adds the new ones: a span that
+ * grows or slides touches its edges, not every trade. A change of chart starts over. Returns
+ * the ids it placed, so callers can tell the user's drawings from the trades'. Nothing is
+ * ever serialised or persisted.
  *
  * The trade drawings survive the user's edits: an undo/redo (`drawing:history`), an eraser or
  * delete (`drawing:removed`), an unlock (`drawing:edited`) or a replaced document
  * (`drawing:replaced`) that leaves an owned drawing missing or unlocked, or brings back one
  * placed earlier, re-places the current specs. The hook's own removes and adds are ignored.
  */
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { Vela } from '@luxalgo/vela';
 import type { DrawingSpec } from './tradeDrawings';
 
@@ -25,16 +27,19 @@ const WATCHED_EVENTS = [
   'drawing:replaced',
 ] as const;
 
-/** Place and lock every spec; a type Vela will not place (add → null) is skipped. */
-function addLocked(chart: Vela, specs: DrawingSpec[]): string[] {
-  const ids: string[] = [];
-  for (const { type, init } of specs) {
-    const drawing = chart.drawings.add(type, init as AddInit);
-    if (!drawing) continue;
-    chart.drawings.lock(drawing.id);
-    ids.push(drawing.id);
+/**
+ * The specs by key: trade id + content, with a running count so two equal specs both draw.
+ * Rebuilt only when the specs array changes, never per render.
+ */
+function keySpecs(specs: DrawingSpec[]): Map<string, DrawingSpec> {
+  const keyed = new Map<string, DrawingSpec>();
+  for (const spec of specs) {
+    const base = JSON.stringify(spec);
+    let n = 0;
+    while (keyed.has(`${base}#${n}`)) n += 1;
+    keyed.set(`${base}#${n}`, spec);
   }
-  return ids;
+  return keyed;
 }
 
 /**
@@ -49,47 +54,79 @@ function needsResync(chart: Vela, owned: ReadonlySet<string>, minted: Set<string
   return Array.from(present.keys()).some((id) => minted.has(id) && !owned.has(id));
 }
 
+interface Guard {
+  /** Draw `next`: remove what left it, add what is new. */
+  update(next: Map<string, DrawingSpec>): void;
+  /** Stop listening; returns the ids still owned. */
+  stop(): string[];
+}
+
 /**
- * Places the specs on one chart and keeps them there. `minted` holds every id ever placed on
- * this chart, so a stale trade drawing an undo brings back is removed, never doubled.
+ * Owns the trade drawings on one chart and keeps them there. `minted` holds every id ever
+ * placed on this chart, so a stale trade drawing an undo brings back is removed, never doubled.
  */
-function placeAndGuard(
+function guardChart(
   chart: Vela,
-  specs: DrawingSpec[],
   minted: Set<string>,
   publish: (ids: ReadonlySet<string>) => void
-) {
-  let owned: ReadonlySet<string> = NONE;
+): Guard {
+  let wanted = new Map<string, DrawingSpec>();
+  let owned = new Map<string, string>(); // key -> drawing id
   let syncing = false;
-  const sync = () => {
+  const ownedIds = () => new Set(owned.values());
+  const place = (key: string, { type, init }: DrawingSpec) => {
+    const drawing = chart.drawings.add(type, init as AddInit);
+    if (!drawing) return; // a type Vela will not place
+    chart.drawings.lock(drawing.id);
+    minted.add(drawing.id);
+    owned.set(key, drawing.id);
+  };
+  const run = (work: () => void) => {
     syncing = true;
     try {
-      const stale = chart.drawings.all().filter((d) => minted.has(d.id)).map((d) => d.id);
-      if (stale.length > 0) chart.drawings.removeMany(stale);
-      const added = addLocked(chart, specs);
-      added.forEach((id) => minted.add(id));
-      owned = new Set(added);
+      work();
     } finally {
       syncing = false;
     }
-    publish(owned);
+    publish(ownedIds());
   };
+  const resync = () => run(() => {
+    const stale = chart.drawings.all().filter((d) => minted.has(d.id)).map((d) => d.id);
+    if (stale.length > 0) chart.drawings.removeMany(stale);
+    owned = new Map();
+    wanted.forEach((spec, key) => place(key, spec));
+  });
   const onChange = () => {
-    if (!syncing && needsResync(chart, owned, minted)) sync();
+    if (!syncing && needsResync(chart, ownedIds(), minted)) resync();
   };
-  sync();
   const unsubscribe = WATCHED_EVENTS.map((event) => chart.on(event, onChange));
-  return () => {
-    unsubscribe.forEach((off) => off());
-    return owned;
+  return {
+    update: (next) => run(() => {
+      const gone = Array.from(owned).filter(([key]) => !next.has(key));
+      if (gone.length > 0) chart.drawings.removeMany(gone.map(([, id]) => id));
+      gone.forEach(([key]) => owned.delete(key));
+      wanted = next;
+      next.forEach((spec, key) => {
+        if (!owned.has(key)) place(key, spec);
+      });
+    }),
+    stop: () => {
+      unsubscribe.forEach((off) => off());
+      return Array.from(owned.values());
+    },
   };
 }
 
+/** Same ids, so publishing would only re-render. */
+function sameIds(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean {
+  return a.size === b.size && Array.from(a).every((id) => b.has(id));
+}
+
 export function useTradeDrawings(chart: Vela | null, specs: DrawingSpec[]): ReadonlySet<string> {
-  // Keyed by content: a caller that rebuilds equal specs each render must not redraw.
-  const key = JSON.stringify(specs);
+  const keyed = useMemo(() => keySpecs(specs), [specs]);
   const [ids, setIds] = useState<ReadonlySet<string>>(NONE);
   const minted = useRef(new WeakMap<Vela, Set<string>>());
+  const guard = useRef<Guard | null>(null);
   // The chart as of the latest commit. Layout effects run before passive cleanups, so a
   // cleanup can tell that its chart was replaced (the workspace destroys it before handing
   // out null or a new one) and must not be touched.
@@ -105,14 +142,21 @@ export function useTradeDrawings(chart: Vela | null, specs: DrawingSpec[]): Read
     }
     const mintedHere = minted.current.get(chart) ?? new Set<string>();
     minted.current.set(chart, mintedHere);
-    const stop = placeAndGuard(chart, JSON.parse(key) as DrawingSpec[], mintedHere, setIds);
+    const publish = (next: ReadonlySet<string>) =>
+      setIds((prev) => (sameIds(prev, next) ? prev : next));
+    const g = guardChart(chart, mintedHere, publish);
+    guard.current = g;
     return () => {
-      const owned = stop();
-      if (current.current === chart && owned.size > 0) {
-        chart.drawings.removeMany(Array.from(owned));
-      }
+      if (guard.current === g) guard.current = null;
+      const owned = g.stop();
+      if (current.current === chart && owned.length > 0) chart.drawings.removeMany(owned);
     };
-  }, [chart, key]);
+  }, [chart]);
+
+  // Declared after the chart effect, so a new chart's guard exists when this runs.
+  useEffect(() => {
+    guard.current?.update(keyed);
+  }, [chart, keyed]);
 
   return ids;
 }

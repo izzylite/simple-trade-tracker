@@ -5,8 +5,9 @@
  *
  * The workspace owns the market from the moment it opens: its symbol search, timeframe menu
  * and range chips switch it, and each switch comes back through `onMarketChange`. The trades
- * follow: one query per symbol over the span the chart has loaded or shown, drawn locked
- * with the current candle size. A symbol without trades shows none.
+ * follow: one query per symbol over the span on screen (plus a screen each side), drawn
+ * locked with the current candle size, at most `MAX_DRAWN_TRADES` of them. A symbol without
+ * trades shows none.
  *
  * The dialog mounts once per request (the provider keys it), so "now" is read once.
  */
@@ -91,13 +92,12 @@ function useMarketDrawings(
   ]);
   const { focusTradeId } = resolved;
   const interval = market?.interval ?? null;
-  const loaded = span !== null;
   const drawings = useMemo(() => {
     if (interval === null) return [];
     const { tone, entry } = getPriceChartColors(theme);
     const colors = { ...tone, neutral: entry };
-    return chartDialogDrawings(trades, focusTradeId, loaded, interval, colors);
-  }, [trades, focusTradeId, loaded, interval, theme]);
+    return chartDialogDrawings(trades, focusTradeId, span, interval, colors);
+  }, [trades, focusTradeId, span, interval, theme]);
   return { drawings, tradesError: lean.error };
 }
 

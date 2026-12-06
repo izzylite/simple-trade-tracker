@@ -1,39 +1,80 @@
+import { renderHook, act } from '@testing-library/react';
 import { DAY_MS, HOUR_MS } from '../../../utils/priceChartWindow';
-import { growSpan } from './useChartSpan';
+import { fakeVelaChart } from '../vela/testing/fakeVelaChart';
+import { frameSpan, useChartSpan } from './useChartSpan';
 
 const NOW = Date.UTC(2026, 11, 4, 12);
 const DAY = Date.UTC(2026, 10, 20);
 
-describe('growSpan', () => {
-  it('starts from the range in whole UTC days, capped at now', () => {
-    expect(growSpan(null, DAY + 3 * HOUR_MS, DAY + 5 * HOUR_MS, NOW)).toEqual({
+describe('frameSpan', () => {
+  it('is the screen plus one screen each side, in whole UTC days', () => {
+    expect(frameSpan(null, DAY + 3 * HOUR_MS, DAY + 5 * HOUR_MS, NOW)).toEqual({
       from: DAY,
       to: DAY + DAY_MS,
     });
-    expect(growSpan(null, NOW - HOUR_MS, NOW + DAY_MS, NOW)).toEqual({
-      from: Date.UTC(2026, 11, 4),
+    expect(frameSpan(null, DAY, DAY + 3 * DAY_MS, NOW)).toEqual({
+      from: DAY - 3 * DAY_MS,
+      to: DAY + 6 * DAY_MS,
+    });
+  });
+
+  it('never runs past now', () => {
+    expect(frameSpan(null, NOW - HOUR_MS, NOW + DAY_MS, NOW)).toEqual({
+      from: Date.UTC(2026, 11, 3),
       to: NOW,
     });
   });
 
-  it('keeps the same span (no new query) for a range it already covers', () => {
-    const span = growSpan(null, DAY, DAY + 3 * DAY_MS, NOW);
-    expect(growSpan(span, DAY + HOUR_MS, DAY + 2 * DAY_MS, NOW)).toBe(span);
+  it('keeps the same span (no new query) while the screen pans inside it', () => {
+    const span = frameSpan(null, DAY, DAY + 3 * DAY_MS, NOW);
+    expect(frameSpan(span, DAY + 2 * DAY_MS, DAY + 5 * DAY_MS, NOW)).toBe(span);
+    expect(frameSpan(span, DAY, DAY + 2 * DAY_MS, NOW)).toBe(span);
   });
 
-  it('only grows: an older or later range widens it, a narrower one does not shrink it', () => {
-    const span = growSpan(null, DAY, DAY + DAY_MS, NOW);
-    expect(growSpan(span, DAY - 2 * DAY_MS + HOUR_MS, DAY + HOUR_MS, NOW)).toEqual({
-      from: DAY - 2 * DAY_MS,
-      to: DAY + DAY_MS,
+  it('re-centres on the screen once it leaves the span', () => {
+    const span = frameSpan(null, DAY, DAY + 3 * DAY_MS, NOW);
+    expect(frameSpan(span, DAY + 5 * DAY_MS, DAY + 8 * DAY_MS, NOW)).toEqual({
+      from: DAY + 2 * DAY_MS,
+      to: DAY + 11 * DAY_MS,
     });
-    expect(growSpan(span, DAY, DAY + 2 * DAY_MS, NOW)).toEqual({
+  });
+
+  it('re-centres after a deep zoom-in, so a zoomed-out span does not linger', () => {
+    const span = frameSpan(null, DAY - 300 * DAY_MS, DAY + 300 * DAY_MS, NOW);
+    expect(frameSpan(span, DAY + DAY_MS, DAY + DAY_MS + HOUR_MS, NOW)).toEqual({
       from: DAY,
       to: DAY + 2 * DAY_MS,
     });
   });
 
   it('ignores a range that is not a number', () => {
-    expect(growSpan(null, Number.NaN, NOW, NOW)).toBeNull();
+    expect(frameSpan(null, Number.NaN, NOW, NOW)).toBeNull();
+  });
+});
+
+describe('useChartSpan', () => {
+  const render = (chart: ReturnType<typeof fakeVelaChart>['chart']) =>
+    renderHook(({ key }) => useChartSpan(chart, key, NOW), { initialProps: { key: 'A|1h' } });
+
+  it('follows the screen, not the history Vela loads', () => {
+    const fake = fakeVelaChart();
+    fake.getVisibleRange.mockReturnValue({ from: DAY, to: DAY + 3 * DAY_MS });
+    const { result } = render(fake.chart);
+    const first = result.current;
+    expect(first).toEqual({ from: DAY - 3 * DAY_MS, to: DAY + 6 * DAY_MS });
+    act(() => fake.emit('history:complete', { oldestTime: DAY - 3000 * DAY_MS, barsLoaded: 9 }));
+    expect(result.current).toBe(first);
+    act(() => fake.emit('viewport:changed', { from: DAY - 9 * DAY_MS, to: DAY - 6 * DAY_MS }));
+    expect(result.current).toEqual({ from: DAY - 12 * DAY_MS, to: DAY - 3 * DAY_MS });
+  });
+
+  it('starts over on a new market, from nothing while the chart is blank', () => {
+    const fake = fakeVelaChart();
+    fake.getVisibleRange.mockReturnValue({ from: DAY, to: DAY + DAY_MS });
+    const { result, rerender } = render(fake.chart);
+    expect(result.current).not.toBeNull();
+    fake.getVisibleRange.mockReturnValue(null);
+    rerender({ key: 'B|1h' });
+    expect(result.current).toBeNull();
   });
 });

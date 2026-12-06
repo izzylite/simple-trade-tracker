@@ -181,9 +181,9 @@ describe('ChartDialog opened on a trade', () => {
     expect(specTypes()).toEqual(['iconstamp', 'iconstamp', 'position']);
     const position = lastSpecs().find((d) => d.type === 'position')!;
     expect(anchorPrices(position)).toEqual([1.09, 1.1, 1.12]);
-    // The query covers the range on screen, in whole days.
+    // The query covers the range on screen plus a screen each side, in whole days (to now).
     expect(mockChartTrades).toHaveBeenLastCalledWith(
-      trade.calendar_id, 'EURUSD', Date.UTC(2026, 10, 30), Date.UTC(2026, 11, 3)
+      trade.calendar_id, 'EURUSD', Date.UTC(2026, 10, 28), NOW
     );
   });
 
@@ -193,18 +193,18 @@ describe('ChartDialog opened on a trade', () => {
     expect(mockChartTrades).toHaveBeenLastCalledWith(trade.calendar_id, 'EURUSD', null, null);
   });
 
-  it('widens the trades query to the history Vela loaded and the views the user pans to', () => {
+  it('moves the trades query with the screen, not with the history Vela loaded', () => {
     const fake = chartShowing();
     openWith({ trade });
     act(() => fake.emit('history:complete', {
-      reason: 'depth', oldestTime: ENTRY - 30 * DAY_MS, barsLoaded: 500,
+      reason: 'depth', oldestTime: ENTRY - 3000 * DAY_MS, barsLoaded: 5000,
     }));
     expect(mockChartTrades).toHaveBeenLastCalledWith(
-      trade.calendar_id, 'EURUSD', Date.UTC(2026, 10, 1), NOW
+      trade.calendar_id, 'EURUSD', Date.UTC(2026, 10, 28), NOW
     );
     act(() => fake.emit('viewport:changed', { from: ENTRY - 40 * DAY_MS, to: ENTRY }));
     expect(mockChartTrades).toHaveBeenLastCalledWith(
-      trade.calendar_id, 'EURUSD', Date.UTC(2026, 9, 22), NOW
+      trade.calendar_id, 'EURUSD', Date.UTC(2026, 8, 12), NOW
     );
   });
 
