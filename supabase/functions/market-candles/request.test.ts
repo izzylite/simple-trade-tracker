@@ -80,12 +80,13 @@ Deno.test('toProviderSymbol: inherited Object keys are not symbols', () => {
 
 // ------------------------------------------------------------ parseCandleRequest
 
-Deno.test('parseCandleRequest: accepts a 1-day 5-min window, resolves provider symbol', () => {
+Deno.test('parseCandleRequest: accepts a 1-day 5-min window, resolves both symbols', () => {
   const r = parseCandleRequest(body());
   assert(r.ok);
   assertEquals(r.value, {
     symbol: 'EURUSD',
     providerSymbol: 'EURUSD=X',
+    tvSymbol: 'OANDA:EURUSD',
     interval: '5min',
     fromMs: FROM,
     toMs: FROM + DAY,

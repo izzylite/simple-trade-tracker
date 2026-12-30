@@ -3,7 +3,7 @@
  * validation, interval fallback, and provider-candle → chart-candle mapping.
  * No I/O, so everything here is unit-testable without a network.
  */
-import { toProviderSymbol } from '../_shared/chartSymbols.ts';
+import { toProviderSymbol, toTradingViewSymbol } from '../_shared/chartSymbols.ts';
 import { candleTimeMs } from '../_shared/candleCache.ts';
 import type { Candle } from '../_shared/twelvedata.ts';
 
@@ -24,6 +24,8 @@ export interface CandleRequest {
   symbol: string;
   /** Yahoo-format symbol the data layer expects, e.g. `XAUUSD=X`. */
   providerSymbol: string;
+  /** TradingView symbol (the primary feed), e.g. `OANDA:XAUUSD`; null = fallback chain only. */
+  tvSymbol: string | null;
   interval: ChartInterval;
   fromMs: number;
   toMs: number;
@@ -106,7 +108,17 @@ export function parseCandleRequest(body: unknown, nowMs: number = Date.now()): P
     return fail(`Too many bars (max ${MAX_BARS}); use a coarser interval or a shorter window`);
   }
 
-  return { ok: true, value: { symbol: symbol as string, providerSymbol, interval, fromMs, toMs } };
+  return {
+    ok: true,
+    value: {
+      symbol: symbol as string,
+      providerSymbol,
+      tvSymbol: toTradingViewSymbol(symbol as string),
+      interval,
+      fromMs,
+      toMs,
+    },
+  };
 }
 
 /** Coarser interval to retry once when the provider fails: sub-hour → 1h, else none. */

@@ -39,6 +39,34 @@ export const CHART_SYMBOLS: Record<string, string> = {
   AUS200: '^AXJO',
 };
 
+/**
+ * Broker instrument → TradingView symbol: the chart's primary feed. OANDA's CFD
+ * feed for FX, metals and indices (one retail broker's prices, sessions and
+ * 17:00 New York daily close); Coinbase for crypto. To match a different
+ * broker, change the prefixes here. Keys must equal CHART_SYMBOLS' keys.
+ */
+export const TRADINGVIEW_SYMBOLS: Record<string, string> = {
+  ...Object.fromEntries(FX_PAIRS.map((pair) => [pair, `OANDA:${pair}`])),
+  XAUUSD: 'OANDA:XAUUSD',
+  XAGUSD: 'OANDA:XAGUSD',
+  BTCUSD: 'COINBASE:BTCUSD',
+  ETHUSD: 'COINBASE:ETHUSD',
+  NAS100: 'OANDA:NAS100USD',
+  US30: 'OANDA:US30USD',
+  SPX500: 'OANDA:SPX500USD',
+  US2000: 'OANDA:US2000USD',
+  GER40: 'OANDA:DE30EUR',
+  EU50: 'OANDA:EU50EUR',
+  UK100: 'OANDA:UK100GBP',
+  JP225: 'OANDA:JP225USD',
+  AUS200: 'OANDA:AU200AUD',
+};
+
+/** TradingView symbol for a broker instrument, or null when it has none. */
+export function toTradingViewSymbol(broker: string): string | null {
+  return Object.hasOwn(TRADINGVIEW_SYMBOLS, broker) ? TRADINGVIEW_SYMBOLS[broker] : null;
+}
+
 /** Provider symbol for a broker instrument, or null when it has no chart mapping. */
 export function toProviderSymbol(broker: string): string | null {
   // Own-property check: `broker` is user input, so 'constructor' / '__proto__'

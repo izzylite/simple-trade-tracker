@@ -40,6 +40,7 @@ import {
   type CachedDayRow,
   type CandleSource,
   claimTodayRefresh,
+  releaseTodayRefresh,
   readCacheRows,
   readTodayRow,
   writeCacheRows,
@@ -48,7 +49,9 @@ import {
 export type { CandleSource };
 
 export interface CandleHistoryRequest {
-  /** Yahoo-format symbol (the wrapper translates internally). */
+  /** Yahoo-format symbol (the wrapper translates internally). With
+   *  `fetchCandles` it is only the cache key, so use a key no other source
+   *  writes (e.g. the TradingView symbol). */
   symbol: string;
   interval: CandleInterval;
   startDate?: string;
@@ -72,6 +75,10 @@ export interface CandleHistoryRequest {
    *  turned into null), so a caller can veto provider spend, e.g. a budget
    *  limit. Unset = behaviour unchanged. */
   beforeProviderFetch?: () => Promise<void>;
+  /** Replaces the Twelve → Yahoo chain for this request's provider fetches,
+   *  which then get explicit UTC startDate/endDate ("YYYY-MM-DD HH:mm:ss").
+   *  Null = unavailable (nothing is cached). */
+  fetchCandles?: (req: CandleHistoryRequest) => Promise<CandleHistoryResult | null>;
 }
 
 export interface CandleHistoryResult {
@@ -93,7 +100,7 @@ const TODAY_STALE_GRACE_MS = 30_000;
 /** Parse "YYYY-MM-DD" or "YYYY-MM-DD HH:mm:ss" → UTC ms (or NaN).
  *  A zone-less date-time is read as UTC explicitly (Date.parse would use
  *  the host zone; the edge runtime is UTC, local dev machines may not be). */
-function parseDateMs(d: string): number {
+export function parseDateMs(d: string): number {
   const iso = d.includes(" ") ? d.replace(" ", "T") : d;
   const zoneless = /T\d{2}:\d{2}(:\d{2}(\.\d+)?)?$/.test(iso);
   const ms = Date.parse(zoneless ? `${iso}Z` : iso);
@@ -160,6 +167,7 @@ async function fetchFromProviders(
   req: CandleHistoryRequest,
 ): Promise<CandleHistoryResult | null> {
   if (req.beforeProviderFetch) await req.beforeProviderFetch();
+  if (req.fetchCandles) return req.fetchCandles(req);
   const twelve = await fetchTimeSeries(req.symbol, {
     interval: req.interval,
     outputsize: req.outputsize,
@@ -200,30 +208,40 @@ async function fetchFromProviders(
 // Today's shared row (opt-in TTL + refresh lease)
 // ============================================================
 
+/** A won refresh lease: what was written, and the real fetched_at it hid. */
+interface TodayLease {
+  claimedAt: string;
+  previousFetchedAt: string;
+}
+
 /**
  * Today's cached row if this request should serve it, else null (fetch).
  * Fresh (age ≤ TTL) → serve. Stale → try the refresh lease: the winner
- * fetches; a loser serves the stale row while age ≤ TTL + grace, and
- * fetches when it is older than that. No row → fetch, no lease.
+ * fetches (and gets `lease`, to hand back if that fetch produces nothing); a
+ * loser serves the stale row while age ≤ TTL + grace, and fetches when it is
+ * older than that. No row → fetch, no lease.
  */
 async function resolveTodayRow(
   supabase: SupabaseClient,
   req: CandleHistoryRequest,
   today: string,
   ttlSeconds: number,
-): Promise<CachedDayRow | null> {
+): Promise<{ row: CachedDayRow | null; lease?: TodayLease }> {
   const row = await readTodayRow(supabase, req, today);
-  if (!row) return null;
+  if (!row) return { row: null };
   const served: CachedDayRow = {
     cache_date: row.cache_date,
     candles: row.candles,
     source: row.source,
   };
   const ttlMs = ttlSeconds * 1000;
-  if (row.ageMs <= ttlMs) return served;
-  const won = await claimTodayRefresh(supabase, req, today, row.fetchedAt);
-  if (won) return null;
-  return row.ageMs <= ttlMs + TODAY_STALE_GRACE_MS ? served : null;
+  if (row.ageMs <= ttlMs) return { row: served };
+  const { won, claimedAt } = await claimTodayRefresh(supabase, req, today, row.fetchedAt);
+  if (won) {
+    const lease = claimedAt ? { claimedAt, previousFetchedAt: row.fetchedAt } : undefined;
+    return { row: null, lease };
+  }
+  return { row: row.ageMs <= ttlMs + TODAY_STALE_GRACE_MS ? served : null };
 }
 
 // ============================================================
@@ -325,14 +343,16 @@ export async function getMarketHistory(
   const todayInRange = dayList.includes(todayDateStr);
   const todayTtl = todayInRange ? (req.todayTtlSeconds ?? 0) : 0;
 
-  const [cachedRows, todayRow] = await Promise.all([
+  const [cachedRows, today] = await Promise.all([
     pastDaysInRange.length > 0
       ? readCacheRows(supabase, req, pastDaysInRange)
       : Promise.resolve([]),
     todayTtl > 0
       ? resolveTodayRow(supabase, req, todayDateStr, todayTtl)
-      : Promise.resolve(null),
+      : Promise.resolve({ row: null }),
   ]);
+  const todayRow = today.row;
+  const lease = "lease" in today ? today.lease : undefined;
   if (todayRow) cachedRows.push(todayRow);
   const cachedByDay = new Map(cachedRows.map((r) => [r.cache_date, r]));
   const pastMissingDays = pastDaysInRange.filter((d) => !cachedByDay.has(d));
@@ -372,11 +392,25 @@ export async function getMarketHistory(
         `${pastMissingDays[pastMissingDays.length - 1]} 23:59:59`,
       );
 
-    fetched = await fetchFromProviders({
-      ...req,
-      startDate: msToApiDate(fetchStartMs),
-      endDate: msToApiDate(fetchEndMs),
-    });
+    try {
+      fetched = await fetchFromProviders({
+        ...req,
+        startDate: msToApiDate(fetchStartMs),
+        endDate: msToApiDate(fetchEndMs),
+      });
+    } finally {
+      // A won lease whose fetch produced nothing (null, or a thrown budget
+      // veto) is handed back, so the stale row keeps its real age.
+      if (fetched === null && lease) {
+        await releaseTodayRefresh(
+          supabase,
+          req,
+          todayDateStr,
+          lease.claimedAt,
+          lease.previousFetchedAt,
+        );
+      }
+    }
     if (fetched === null) return null;
 
     // Bucket the response by UTC date — used both for the write payload
