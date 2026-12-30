@@ -128,18 +128,21 @@ export async function readTodayRow(
  * it still holds the value this request read (compare-and-set). Exactly one
  * concurrent request matches, so exactly one refetches; the bump also makes
  * later arrivals see the row as fresh until the winner's write lands.
- * True = this request won and must fetch. A DB error also returns true
- * (fail open: fetch, as before the lease existed).
+ * `won` = this request must fetch; `claimedAt` is the value it wrote, so a
+ * fetch that produces nothing can hand the lease back (releaseTodayRefresh).
+ * A DB error also wins, with no claimedAt (fail open: fetch, as before the
+ * lease existed).
  */
 export async function claimTodayRefresh(
   supabase: SupabaseClient,
   key: CacheKey,
   today: string,
   seenFetchedAt: string,
-): Promise<boolean> {
+): Promise<{ won: boolean; claimedAt?: string }> {
+  const claimedAt = new Date().toISOString();
   const { data, error } = await supabase
     .from("candle_cache")
-    .update({ fetched_at: new Date().toISOString() })
+    .update({ fetched_at: claimedAt })
     .eq("symbol", key.symbol.toUpperCase())
     .eq("interval", key.interval)
     .eq("timezone", key.timezone ?? "")
@@ -148,9 +151,33 @@ export async function claimTodayRefresh(
     .select("cache_date");
   if (error) {
     log("Candle cache refresh lease failed; fetching", "warn", error);
-    return true;
+    return { won: true };
   }
-  return (data ?? []).length > 0;
+  return (data ?? []).length > 0 ? { won: true, claimedAt } : { won: false };
+}
+
+/**
+ * Hand back a won lease whose fetch produced nothing (provider failure or a
+ * budget veto): restore the row's real fetched_at, so the stale data is not
+ * passed off as fresh for a whole TTL. Compare-and-set on the claimed value:
+ * a no-op if anyone has written the row since. Errors are logged, not thrown.
+ */
+export async function releaseTodayRefresh(
+  supabase: SupabaseClient,
+  key: CacheKey,
+  today: string,
+  claimedAt: string,
+  previousFetchedAt: string,
+): Promise<void> {
+  const { error } = await supabase
+    .from("candle_cache")
+    .update({ fetched_at: previousFetchedAt })
+    .eq("symbol", key.symbol.toUpperCase())
+    .eq("interval", key.interval)
+    .eq("timezone", key.timezone ?? "")
+    .eq("cache_date", today)
+    .eq("fetched_at", claimedAt);
+  if (error) log("Candle cache refresh lease release failed", "warn", error);
 }
 
 export async function writeCacheRows(

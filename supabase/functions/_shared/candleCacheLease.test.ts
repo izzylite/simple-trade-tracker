@@ -7,7 +7,8 @@
 // stale row while it is within TTL + 30 s. Without todayTtlSeconds (Orion),
 // none of this runs.
 
-import { assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
+import { assertEquals, assertRejects } from "https://deno.land/std@0.224.0/assert/mod.ts";
+import { getMarketHistory } from "./candleCache.ts";
 import {
   bar,
   FakeSupabase,
@@ -138,4 +139,46 @@ Deno.test("lease: without todayTtlSeconds (Orion) no lease is ever attempted", a
   } finally {
     twelve.restore();
   }
+});
+
+// ------------------------------------------------ handing back an unused lease
+
+type Req = Parameters<typeof getMarketHistory>[1];
+const historyWith = (db: FakeSupabase, extra: Partial<Req>) =>
+  // deno-lint-ignore no-explicit-any
+  getMarketHistory(db as any, { ...request(todayMs(), Date.now(), TTL), ...extra });
+
+Deno.test("lease winner whose fetch returns null restores the real fetched_at", async () => {
+  const { db, fetchedAt } = staleToday(70_000);
+  const res = await historyWith(db, { fetchCandles: () => Promise.resolve(null) });
+  assertEquals([res, db.rows[0].fetched_at], [null, fetchedAt]);
+});
+
+Deno.test("lease winner vetoed by a budget hook restores fetched_at; veto propagates", async () => {
+  const { db, fetchedAt } = staleToday(70_000);
+  await assertRejects(() =>
+    historyWith(db, { beforeProviderFetch: () => Promise.reject(new Error("budget")) })
+  );
+  assertEquals(db.rows[0].fetched_at, fetchedAt);
+});
+
+Deno.test("hand-back is compare-and-set: a rival's newer write is left alone", async () => {
+  const { db } = staleToday(70_000);
+  const rival = new Date(Date.now() + 5_000).toISOString();
+  await historyWith(db, {
+    fetchCandles: () => {
+      db.rows[0].fetched_at = rival; // another isolate refreshed the row meanwhile
+      return Promise.resolve(null);
+    },
+  });
+  assertEquals(db.rows[0].fetched_at, rival);
+});
+
+Deno.test("a successful fetch keeps the lease (no hand-back)", async () => {
+  const { db, tDay } = staleToday(70_000);
+  await historyWith(db, {
+    fetchCandles: () =>
+      Promise.resolve({ candles: [bar(`${tDay} 00:00:00`, 6)], source: "tradingview" as const }),
+  });
+  assertEquals(db.leaseAttempts().length, 1);
 });
