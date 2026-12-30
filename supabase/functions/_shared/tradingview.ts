@@ -43,6 +43,19 @@ const RESOLUTIONS: Partial<Record<CandleInterval, { resolution: string; ms: numb
   "1day": { resolution: "1D", ms: DAY_MS },
 };
 
+/**
+ * How far back anonymous history reaches, per resolution (measured 2026-12-30
+ * at ~5000 bars, rounded down for margin). A window starting earlier would only
+ * come back empty after a ~1.5 s socket round trip, so it is skipped outright.
+ */
+const ANONYMOUS_REACH_MS: Partial<Record<CandleInterval, number>> = {
+  "1min": 5 * DAY_MS,
+  "5min": 24 * DAY_MS,
+  "15min": 70 * DAY_MS,
+  "30min": 140 * DAY_MS,
+  "1h": 270 * DAY_MS,
+};
+
 const SERIES_ID = "sds_1";
 const SYMBOL_ID = "sds_sym_1";
 const FATAL_MESSAGES = new Set([
@@ -59,6 +72,11 @@ export interface TradingViewDeps {
   /** Opens the chart socket. Injectable for tests; defaults to connectTextSocket. */
   connect?: () => Promise<TextSocket>;
   timeoutMs?: number;
+  /** Clock for the reach check; injectable for tests. */
+  nowMs?: () => number;
+  /** Runs right before a socket is opened (never for a window rejected up
+   *  front). A rejection propagates: callers use it as a budget veto. */
+  beforeConnect?: () => Promise<void>;
 }
 
 type FrameOutcome = { status: "more" | "done" | "fatal"; reply?: string };
@@ -224,7 +242,8 @@ function candleMs(c: Candle): number {
 /**
  * Candles for [startMs, endMs] (inclusive), oldest first. `[]` = the market was
  * closed for the whole window. `null` = unavailable here (failure, unsupported
- * interval, window too big, or older than anonymous history reaches): fall back.
+ * interval, window too big, or older than anonymous history reaches; the last
+ * two are decided without opening a socket): fall back.
  */
 export async function fetchTradingViewCandles(
   symbol: string,
@@ -237,7 +256,10 @@ export async function fetchTradingViewCandles(
   if (!spec || !(endMs >= startMs)) return null;
   const count = windowBarCount(startMs, endMs, spec.ms);
   if (count > TV_MAX_BARS) return null;
+  const reach = ANONYMOUS_REACH_MS[interval];
+  if (reach !== undefined && startMs < (deps.nowMs ?? Date.now)() - reach) return null;
 
+  if (deps.beforeConnect) await deps.beforeConnect();
   const endSec = Math.floor(endMs / 1000) + 1; // bars strictly before this
   const bars = await requestBars(openingFrames(symbol, spec.resolution, count, endSec), deps);
   if (!bars || bars.length === 0) return null;

@@ -12,6 +12,9 @@
  *  - Global bucket: caps total provider spend. Max is env-configurable via
  *    MARKET_CANDLES_PROVIDER_BUDGET_PER_MIN (default 1200 / 60 s).
  *
+ * TradingView has its own pair of buckets (TV_*): it costs no Twelve credits,
+ * but an uncapped stream of sockets from our egress IPs would get them blocked.
+ *
  * The per-request user bucket (index.ts) is separate and counts every request.
  */
 import { log } from '../_shared/supabase.ts';
@@ -31,6 +34,20 @@ export const USER_FETCH_RATE_LIMIT: RateLimitPolicy = {
   bucket: 'market-candles:user-fetch',
   windowSeconds: 60,
   max: 10,
+};
+
+/** TradingView sockets per user: generous, one chart open is a handful of windows. */
+export const TV_USER_FETCH_RATE_LIMIT: RateLimitPolicy = {
+  bucket: 'market-candles:tv-user-fetch',
+  windowSeconds: 60,
+  max: 20,
+};
+
+/** TradingView sockets across all users: keeps our egress well under a blocking rate. */
+export const TV_GLOBAL_RATE_LIMIT: RateLimitPolicy = {
+  bucket: 'market-candles:tv-all',
+  windowSeconds: 60,
+  max: 300,
 };
 
 /** A positive integer (surrounding whitespace allowed); anything else → default. */
@@ -83,16 +100,18 @@ async function spendOrThrow(admin: RateLimitClient, policy: RateLimitPolicy, sub
 
 /**
  * Hook for CandleHistoryRequest.beforeProviderFetch: count one provider call
- * against the caller's per-user provider bucket, then the global one. A spent
- * per-user bucket throws before the global bucket is counted.
+ * against the caller's per-user bucket, then the global one. A spent per-user
+ * bucket throws before the global bucket is counted. Defaults are the Twelve
+ * Data buckets; pass the TV_* pair for TradingView.
  */
 export function providerBudgetGate(
   admin: RateLimitClient,
   userId: string,
   globalPolicy: RateLimitPolicy,
+  userPolicy: RateLimitPolicy = USER_FETCH_RATE_LIMIT,
 ): () => Promise<void> {
   return async () => {
-    await spendOrThrow(admin, USER_FETCH_RATE_LIMIT, userId);
+    await spendOrThrow(admin, userPolicy, userId);
     await spendOrThrow(admin, globalPolicy, 'all');
   };
 }

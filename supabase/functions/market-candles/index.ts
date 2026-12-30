@@ -44,6 +44,8 @@ import {
   globalRateLimitFromEnv,
   ProviderBudgetExceededError,
   providerBudgetGate,
+  TV_GLOBAL_RATE_LIMIT,
+  TV_USER_FETCH_RATE_LIMIT,
 } from './providerBudget.ts';
 import {
   type CandleRequest,
@@ -105,7 +107,7 @@ type ProviderGate = () => Promise<void>;
 export const tradingViewDeps: TradingViewDeps = {};
 
 /** The cache's provider fetch, answered by TradingView for `tvSymbol`. */
-function tradingViewFetcher(tvSymbol: string) {
+function tradingViewFetcher(tvSymbol: string, gate: ProviderGate) {
   return async (q: CandleHistoryRequest) => {
     if (!q.startDate || !q.endDate) return null;
     const candles = await fetchTradingViewCandles(
@@ -113,7 +115,7 @@ function tradingViewFetcher(tvSymbol: string) {
       q.interval,
       parseDateMs(q.startDate),
       parseDateMs(q.endDate),
-      tradingViewDeps,
+      { ...tradingViewDeps, beforeConnect: gate },
     );
     return candles === null ? null : { candles, source: 'tradingview' as const };
   };
@@ -121,17 +123,30 @@ function tradingViewFetcher(tvSymbol: string) {
 
 /**
  * TradingView, cached under its own symbol key so its rows never mix with
- * Twelve/Yahoo ones. Not budget-gated: the provider budget protects Twelve
- * Data's credits, and the per-user limit already bounds TradingView calls.
+ * Twelve/Yahoo ones. Each socket open counts against the TV_* buckets (never
+ * Twelve Data's; windows TradingView can't serve open none). A spent
+ * TradingView budget is not an error: the request moves on to the
+ * (separately budgeted) fallback chain.
  */
-async function loadTradingView(admin: ServiceClient, r: CandleRequest, interval: ChartInterval) {
+async function loadTradingView(
+  admin: ServiceClient,
+  r: CandleRequest,
+  interval: ChartInterval,
+  gate: ProviderGate,
+) {
   if (!r.tvSymbol) return null;
-  const result = await getMarketHistory(admin, {
-    ...historyWindow(r),
-    symbol: r.tvSymbol,
-    interval,
-    fetchCandles: tradingViewFetcher(r.tvSymbol),
-  });
+  let result;
+  try {
+    result = await getMarketHistory(admin, {
+      ...historyWindow(r),
+      symbol: r.tvSymbol,
+      interval,
+      fetchCandles: tradingViewFetcher(r.tvSymbol, gate),
+    });
+  } catch (err) {
+    if (!(err instanceof ProviderBudgetExceededError)) throw err;
+    result = null;
+  }
   if (!result) {
     log('market-candles tradingview unavailable', 'warn', { symbol: r.symbol, interval });
   }
@@ -170,8 +185,9 @@ function loadHistory(
 /**
  * Requested interval first, TradingView then Twelve/Yahoo; when both have no
  * answer (null), one retry at the fallback interval. A non-null result,
- * including zero candles, is final. A spent provider budget, per-user or global (thrown by the pre-fetch hook, on
- * either attempt), is a 429, not a 502.
+ * including zero candles, is final. A spent Twelve Data budget, per-user or
+ * global (thrown by the pre-fetch hook, on either attempt), is a 429, not a
+ * 502; a spent TradingView budget only skips TradingView.
  */
 async function respondWithCandles(
   admin: ServiceClient,
@@ -183,9 +199,10 @@ async function respondWithCandles(
   );
   // Built once per request, so the budget env var is read once per invocation.
   const gate = providerBudgetGate(admin, userId, globalRateLimitFromEnv());
+  const tvGate = providerBudgetGate(admin, userId, TV_GLOBAL_RATE_LIMIT, TV_USER_FETCH_RATE_LIMIT);
   try {
     for (const interval of intervals) {
-      const result = (await loadTradingView(admin, r, interval)) ??
+      const result = (await loadTradingView(admin, r, interval, tvGate)) ??
         (await loadHistory(admin, r, interval, gate));
       if (result) {
         return json({ candles: toChartCandles(result.candles), interval, source: result.source });

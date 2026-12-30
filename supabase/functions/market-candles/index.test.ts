@@ -22,7 +22,12 @@ const { USER_RATE_LIMIT, tradingViewDeps } = await import('./index.ts');
 // below this line pin the Twelve → Yahoo fallback chain.
 const TV_OFF = () => Promise.reject(new Error('tradingview disabled in tests'));
 tradingViewDeps.connect = TV_OFF;
-const { GLOBAL_RATE_LIMIT, USER_FETCH_RATE_LIMIT } = await import('./providerBudget.ts');
+const {
+  GLOBAL_RATE_LIMIT,
+  TV_GLOBAL_RATE_LIMIT,
+  TV_USER_FETCH_RATE_LIMIT,
+  USER_FETCH_RATE_LIMIT,
+} = await import('./providerBudget.ts');
 
 const FROM = Date.UTC(2026, 10, 18, 8, 0, 0); // a past day: never "today"
 const HOUR = 3_600_000;
@@ -252,7 +257,11 @@ Deno.test('405 on non-POST and CORS preflight is answered without auth', async (
 
 // ------------------------------------------------------------ rate limiting
 
-const buckets = (calls: RecordedCall[]) => calls.filter(isRateRpc).map(bucketOf);
+// The Twelve-chain buckets only: on an in-reach retry (1h) TradingView is tried
+// first and counts its own TV_* buckets, which the TradingView tests pin.
+const TV_BUCKETS = [TV_USER_FETCH_RATE_LIMIT.bucket, TV_GLOBAL_RATE_LIMIT.bucket];
+const buckets = (calls: RecordedCall[]) =>
+  calls.filter(isRateRpc).map(bucketOf).filter((b) => !TV_BUCKETS.includes(b));
 const globalExhausted = (c: RecordedCall) =>
   json([{ allowed: bucketOf(c) !== GLOBAL_RATE_LIMIT.bucket, retry_after_seconds: 9 }]);
 
@@ -425,10 +434,13 @@ function tvServer(bars: number[][]) {
 async function withTradingView<T>(bars: number[][], fn: (sent: string[]) => Promise<T>) {
   const server = tvServer(bars);
   tradingViewDeps.connect = server.connect;
+  // The test day is weeks old; put the clock inside 5-min anonymous reach.
+  tradingViewDeps.nowMs = () => FROM + 2 * 24 * HOUR;
   try {
     return await fn(server.sent);
   } finally {
     tradingViewDeps.connect = TV_OFF;
+    delete tradingViewDeps.nowMs;
   }
 }
 
@@ -459,11 +471,32 @@ Deno.test('tradingview rows are cached under their own symbol key and source', a
   });
 });
 
-Deno.test('a tradingview fetch spends no provider budget (user bucket only)', async () => {
+Deno.test('a tradingview fetch counts the TV buckets, never Twelve Data\'s', async () => {
   await withTradingView(TV_BARS, async () => {
     const { calls } = await run(post(valid()));
-    assertEquals(calls.filter(isRateRpc).map(bucketOf), [USER_RATE_LIMIT.bucket]);
+    assertEquals(calls.filter(isRateRpc).map(bucketOf), [
+      USER_RATE_LIMIT.bucket,
+      TV_USER_FETCH_RATE_LIMIT.bucket,
+      TV_GLOBAL_RATE_LIMIT.bucket,
+    ]);
   });
+});
+
+Deno.test('spent TradingView budget: no socket, Twelve Data serves (200, not 429)', async () => {
+  await withTradingView(TV_BARS, async (sent) => {
+    const rate = (c: RecordedCall) =>
+      bucketOf(c) === TV_USER_FETCH_RATE_LIMIT.bucket
+        ? json([{ allowed: false, retry_after_seconds: 30 }])
+        : json([{ allowed: true, retry_after_seconds: 0 }]);
+    const { result } = await run(post(valid()), { rate });
+    const body = await result.json();
+    assertEquals([result.status, body.source, sent.length], [200, 'twelvedata', 0]);
+  });
+});
+
+Deno.test('a window beyond TradingView reach spends no TV budget', async () => {
+  const { calls } = await run(post(valid())); // real clock: the test day is beyond 5-min reach
+  assertEquals(calls.filter(isRateRpc).map(bucketOf).filter((b) => TV_BUCKETS.includes(b)), []);
 });
 
 Deno.test('tradingview with no history for the window falls back to Twelve Data', async () => {

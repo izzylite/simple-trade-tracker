@@ -54,6 +54,7 @@ const fetchWith = (server: FakeServer, interval = "1h" as const, start = START, 
   fetchTradingViewCandles("OANDA:EURUSD", interval, start, end, {
     connect: server.connect,
     timeoutMs: 200,
+    nowMs: () => END + HOUR,
   });
 
 /** 48 hourly bars ending at END: enough history to cover the 24-bar window. */
@@ -139,8 +140,29 @@ Deno.test("fetch: a stalled server times out to null and the socket is closed", 
 Deno.test("fetch: a connect failure is null", async () => {
   const candles = await fetchTradingViewCandles("OANDA:EURUSD", "1h", START, END, {
     connect: () => Promise.reject(new Error("refused")),
+    nowMs: () => END + HOUR,
   });
   assertEquals(candles, null);
+});
+
+Deno.test("fetch: a window older than anonymous reach is null, no socket", async () => {
+  const server = fakeServer([timescale(twoDaysHourly()), completed]);
+  const candles = await fetchTradingViewCandles("OANDA:EURUSD", "5min", START, START + HOUR, {
+    connect: server.connect,
+    nowMs: () => START + 30 * 24 * HOUR,
+  });
+  assertEquals([candles, server.sent.length], [null, 0]);
+});
+
+Deno.test("fetch: beforeConnect runs before the socket, and its rejection propagates", async () => {
+  const server = fakeServer([timescale(twoDaysHourly()), completed]);
+  const veto = new Error("budget");
+  const result = await fetchTradingViewCandles("OANDA:EURUSD", "1h", START, END, {
+    connect: server.connect,
+    nowMs: () => END + HOUR,
+    beforeConnect: () => Promise.reject(veto),
+  }).catch((e) => e);
+  assertEquals([result, server.sent.length], [veto, 0]);
 });
 
 Deno.test("fetch: a window over the bar cap is null without opening a socket", async () => {
