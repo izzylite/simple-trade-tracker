@@ -62,6 +62,32 @@ export const TRADINGVIEW_SYMBOLS: Record<string, string> = {
   AUS200: 'OANDA:AU200AUD',
 };
 
+/**
+ * Broker instrument → OANDA v20 instrument (the primary feed, see _shared/oanda.ts).
+ * Same prices as TRADINGVIEW_SYMBOLS' OANDA entries. Crypto is deliberately absent:
+ * it charts from Coinbase via TradingView (the client's 4h grid assumes a 24x7 UTC
+ * feed for crypto).
+ */
+export const OANDA_INSTRUMENTS: Record<string, string> = {
+  ...Object.fromEntries(FX_PAIRS.map((pair) => [pair, `${pair.slice(0, 3)}_${pair.slice(3)}`])),
+  XAUUSD: 'XAU_USD',
+  XAGUSD: 'XAG_USD',
+  NAS100: 'NAS100_USD',
+  US30: 'US30_USD',
+  SPX500: 'SPX500_USD',
+  US2000: 'US2000_USD',
+  GER40: 'DE30_EUR',
+  EU50: 'EU50_EUR',
+  UK100: 'UK100_GBP',
+  JP225: 'JP225_USD',
+  AUS200: 'AU200_AUD',
+};
+
+/** OANDA v20 instrument for a broker instrument, or null when it has none (crypto). */
+export function toOandaInstrument(broker: string): string | null {
+  return Object.hasOwn(OANDA_INSTRUMENTS, broker) ? OANDA_INSTRUMENTS[broker] : null;
+}
+
 /** TradingView symbol for a broker instrument, or null when it has none. */
 export function toTradingViewSymbol(broker: string): string | null {
   return Object.hasOwn(TRADINGVIEW_SYMBOLS, broker) ? TRADINGVIEW_SYMBOLS[broker] : null;

@@ -19,6 +19,7 @@
  */
 import type { Candle, CandleInterval } from "./twelvedata.ts";
 import { connectTextSocket, type TextSocket } from "./tlsWebSocket.ts";
+import { candleMs, toCandleDatetime, tradingDayMs } from "./candleTime.ts";
 
 export const TV_WS_URL = "wss://data.tradingview.com/socket.io/websocket?type=chart";
 /** The upgrade is refused (403) without the chart page's origin. */
@@ -31,8 +32,6 @@ const DEFAULT_TIMEOUT_MS = 10_000;
 
 const MINUTE_MS = 60_000;
 const DAY_MS = 24 * 60 * MINUTE_MS;
-/** Daily bars open at the broker's session start (FX: 17:00 New York). */
-const HALF_DAY_MS = DAY_MS / 2;
 
 const RESOLUTIONS: Partial<Record<CandleInterval, { resolution: string; ms: number }>> = {
   "1min": { resolution: "1", ms: MINUTE_MS },
@@ -99,28 +98,6 @@ export function decodeFrames(raw: string): string[] {
     i = start + len;
   }
   return out;
-}
-
-const pad = (n: number) => String(n).padStart(2, "0");
-
-/** UTC ms → the Candle datetime format candleTimeMs reads ("YYYY-MM-DD[ HH:mm:ss]"). */
-function toCandleDatetime(ms: number, daily: boolean): string {
-  const d = new Date(ms);
-  const date = `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}`;
-  if (daily) return date;
-  return `${date} ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}:${pad(d.getUTCSeconds())}`;
-}
-
-/**
- * Daily bars are relabelled to their TRADING day at 00:00 UTC: an FX bar that
- * opens Sun 22:00 UTC is Monday's bar (how TradingView shows it). This keeps the
- * forming bar in today's UTC bucket, so the per-day cache never stores it as a
- * complete past day. Bars opening in the first half of a UTC day (crypto 00:00,
- * European sessions) keep their own date.
- */
-function tradingDayMs(openMs: number): number {
-  const shifted = new Date(openMs + HALF_DAY_MS);
-  return Date.UTC(shifted.getUTCFullYear(), shifted.getUTCMonth(), shifted.getUTCDate());
 }
 
 /** Raw bars → Candles, oldest first, one per time (first wins), non-finite dropped. */
@@ -231,12 +208,6 @@ async function requestBars(frames: string[], deps: TradingViewDeps): Promise<TvB
     clearTimeout(timer);
     socket?.close(); // also aborts a read still pending after a timeout
   }
-}
-
-function candleMs(c: Candle): number {
-  return Date.parse(
-    c.datetime.includes(" ") ? `${c.datetime.replace(" ", "T")}Z` : `${c.datetime}T00:00:00Z`,
-  );
 }
 
 /**

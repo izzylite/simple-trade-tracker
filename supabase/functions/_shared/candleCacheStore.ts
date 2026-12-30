@@ -10,7 +10,7 @@ import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { log } from "./supabase.ts";
 import type { Candle } from "./twelvedata.ts";
 
-export type CandleSource = "twelvedata" | "yahoo" | "tradingview";
+export type CandleSource = "twelvedata" | "yahoo" | "tradingview" | "oanda";
 
 /** The columns that identify a cache row (with a UTC date): the PK minus the day. */
 export interface CacheKey {

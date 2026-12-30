@@ -220,15 +220,23 @@ describe('getBars range shaping', () => {
 });
 
 describe('merged timeframes (range chips 6M, 5Y, ALL)', () => {
-  it('serves 240 from 1h candles in UTC-aligned 4h bars', async () => {
+  it('serves 240 for FX from 1h candles on the 17:00 New York session grid', async () => {
     mockLoad.mockImplementation(fakeServer());
     const bars = await createMarketCandlesProvider().getBars('EURUSD', '240', { limit: 30 });
 
     expect(bars).toHaveLength(30);
     windows().forEach((w) => expect(w.interval).toBe('1h'));
-    bars.forEach((b) => expect(b.time % (4 * HOUR_MS)).toBe(0));
-    expect(bars[bars.length - 1].time).toBe(Date.UTC(2026, 11, 4, 20));
+    // December is EST: buckets at 22/02/06/10/14/18 UTC, as TradingView's OANDA 4h bars.
+    bars.forEach((b) => expect(b.time % (4 * HOUR_MS)).toBe(2 * HOUR_MS));
+    expect(bars[bars.length - 1].time).toBe(Date.UTC(2026, 11, 4, 18));
     expect(bars[0]).toMatchObject({ open: 1, high: 2, low: 0, close: 1.5 });
+  });
+
+  it('serves 240 for crypto on the UTC grid (Coinbase is 24x7 UTC)', async () => {
+    mockLoad.mockImplementation(fakeServer());
+    const bars = await createMarketCandlesProvider().getBars('BTCUSD', '240', { limit: 30 });
+
+    bars.forEach((b) => expect(b.time % (4 * HOUR_MS)).toBe(0));
   });
 
   it('a 6M chip request (1150 bars at 240) is served, not refused', async () => {
@@ -251,10 +259,11 @@ describe('merged timeframes (range chips 6M, 5Y, ALL)', () => {
     });
 
     // The floor (Wed 2025-12-03 13:30) cuts a 4h bucket: its bar would stay partial, as
-    // Vela never repairs its oldest bar, so history starts at the next whole one (16:00).
+    // Vela never repairs its oldest bar, so history starts at the next whole one (14:00 on
+    // the EST session grid).
     const floor = now - 365 * DAY_MS;
     windows().forEach((w) => expect(w.fromMs).toBeGreaterThanOrEqual(floor));
-    expect(bars[0].time).toBe(Date.UTC(2025, 11, 3, 16));
+    expect(bars[0].time).toBe(Date.UTC(2025, 11, 3, 14));
   });
 
   it('W stops at the daily depth cap on a whole week, never a partial one', async () => {
@@ -272,7 +281,7 @@ describe('merged timeframes (range chips 6M, 5Y, ALL)', () => {
 
   it('a 240 backfill reads the whole bucket at `to`', async () => {
     mockLoad.mockImplementation(fakeServer());
-    const to = Date.UTC(2026, 11, 3, 8);
+    const to = Date.UTC(2026, 11, 3, 6); // a session-grid bucket start (EST)
     const bars = await createMarketCandlesProvider().getBars('EURUSD', '240', { to, limit: 3 });
 
     expect(bars.map((b) => b.time)).toEqual([to - 8 * HOUR_MS, to - 4 * HOUR_MS, to]);

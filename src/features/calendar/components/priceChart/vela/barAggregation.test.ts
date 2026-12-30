@@ -1,4 +1,12 @@
-import { aggregateCandles, AGGREGATES, bucketEndMs, firstWholeBucketMs } from './barAggregation';
+import {
+  aggregateCandles,
+  aggregateFor,
+  AGGREGATES,
+  bucketEndMs,
+  firstWholeBucketMs,
+  newYorkOffsetSeconds,
+  SESSION_FOUR_HOURS,
+} from './barAggregation';
 
 const HOUR = 3600;
 const DAY = 86_400;
@@ -10,7 +18,7 @@ const c = (time: number, open: number, high: number, low: number, close: number)
   close,
 });
 
-describe('4h buckets', () => {
+describe('4h buckets (UTC grid: crypto)', () => {
   const four = AGGREGATES['240'];
 
   it('align to UTC 00/04/08/12/16/20', () => {
@@ -24,6 +32,53 @@ describe('4h buckets', () => {
   it('read from 1h candles, four per bar', () => {
     expect(four.base).toBe('1h');
     expect(four.factor).toBe(4);
+  });
+});
+
+describe('4h buckets (17:00 New York session grid: OANDA)', () => {
+  const at = (y: number, m: number, d: number, h: number, min = 0) =>
+    Date.UTC(y, m, d, h, min) / 1000;
+  const bucket = SESSION_FOUR_HOURS.bucketOf;
+
+  it('reads New York as EST in winter and EDT in summer', () => {
+    expect(newYorkOffsetSeconds(at(2026, 11, 3, 12))).toBe(-5 * HOUR);
+    expect(newYorkOffsetSeconds(at(2026, 6, 15, 12))).toBe(-4 * HOUR);
+  });
+
+  it('winter buckets start 22/02/06/10/14/18 UTC (17:00 EST + 4h steps)', () => {
+    expect(bucket(at(2026, 11, 3, 22))).toBe(at(2026, 11, 3, 22));
+    expect(bucket(at(2026, 11, 4, 1, 59))).toBe(at(2026, 11, 3, 22));
+    expect(bucket(at(2026, 11, 4, 2))).toBe(at(2026, 11, 4, 2));
+    expect(bucket(at(2026, 11, 4, 21, 59))).toBe(at(2026, 11, 4, 18));
+  });
+
+  it('summer buckets start 21/01/05/09/13/17 UTC (17:00 EDT + 4h steps)', () => {
+    expect(bucket(at(2026, 6, 15, 21))).toBe(at(2026, 6, 15, 21));
+    expect(bucket(at(2026, 6, 16, 0, 30))).toBe(at(2026, 6, 15, 21));
+    expect(bucket(at(2026, 6, 16, 1))).toBe(at(2026, 6, 16, 1));
+  });
+
+  it('the Sunday open after a DST switch starts on the new offset', () => {
+    // US DST began Sun 2026-03-08: Friday closes on EST, Sunday reopens at 21:00 UTC (EDT).
+    expect(bucket(at(2026, 2, 6, 18, 30))).toBe(at(2026, 2, 6, 18));
+    expect(bucket(at(2026, 2, 8, 21))).toBe(at(2026, 2, 8, 21));
+    expect(bucket(at(2026, 2, 9, 0, 30))).toBe(at(2026, 2, 8, 21));
+  });
+
+  it('merges four 1h candles from 22:00 UTC into the winter session bar', () => {
+    const t0 = at(2026, 11, 3, 22);
+    const hourly = [0, 1, 2, 3, 4].map((i) => c(t0 + i * HOUR, 10 + i, 20 + i, 5 - i, 11 + i));
+    expect(aggregateCandles(hourly, bucket)).toEqual([
+      c(t0, 10, 23, 2, 14),
+      c(t0 + 4 * HOUR, 14, 24, 1, 15),
+    ]);
+  });
+
+  it('aggregateFor picks the session grid only for a session-anchored 4h', () => {
+    expect(aggregateFor('240', true)).toBe(SESSION_FOUR_HOURS);
+    expect(aggregateFor('240', false)).toBe(AGGREGATES['240']);
+    expect(aggregateFor('W', true)).toBe(AGGREGATES.W);
+    expect(aggregateFor('60', true)).toBeUndefined();
   });
 });
 

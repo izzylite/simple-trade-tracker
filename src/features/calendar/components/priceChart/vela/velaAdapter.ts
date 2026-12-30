@@ -5,7 +5,8 @@
 import type { OHLCV } from '@luxalgo/vela';
 import type { ChartCandle } from '../../../services/candleService';
 import type { ChartInterval } from '../../../utils/priceChartWindow';
-import { AGGREGATES, type Aggregate } from './barAggregation';
+import { getInstrumentCategory } from 'features/events/services/instrumentCatalog';
+import { aggregateFor, AGGREGATES, type Aggregate } from './barAggregation';
 
 /** Vela's price bar: `time` is the bar open in epoch milliseconds. */
 export type VelaBar = OHLCV;
@@ -44,11 +45,13 @@ export function toVelaTimeframe(interval: ChartInterval): string {
   return TIMEFRAME_BY_INTERVAL[interval];
 }
 
-/** How a merged timeframe ('240', 'W') is built; undefined for a served one. */
-export function aggregateOf(timeframe: string): Aggregate | undefined {
-  return Object.prototype.hasOwnProperty.call(AGGREGATES, timeframe)
-    ? AGGREGATES[timeframe]
-    : undefined;
+/**
+ * How a merged timeframe ('240', 'W') is built for `symbol`; undefined for a served one.
+ * Crypto charts come from a 24x7 UTC feed; every other symbol from OANDA's session feed
+ * (see TRADINGVIEW_SYMBOLS in supabase/functions/_shared/chartSymbols.ts).
+ */
+export function aggregateOf(timeframe: string, symbol: string): Aggregate | undefined {
+  return aggregateFor(timeframe, getInstrumentCategory(symbol) !== 'crypto');
 }
 
 /**
@@ -56,8 +59,10 @@ export function aggregateOf(timeframe: string): Aggregate | undefined {
  * onto the interval it is built from ('240' → '1h', 'W' → '1day'); null when not offered.
  */
 export function fromVelaTimeframe(timeframe: string): ChartInterval | null {
-  const merged = aggregateOf(timeframe);
-  if (merged) return merged.base;
+  // The base interval is the same on every grid.
+  if (Object.prototype.hasOwnProperty.call(AGGREGATES, timeframe)) {
+    return AGGREGATES[timeframe].base;
+  }
   const canonical = timeframe === '1D' ? 'D' : timeframe;
   const entry = Object.entries(TIMEFRAME_BY_INTERVAL).find(([, tf]) => tf === canonical);
   return entry ? (entry[0] as ChartInterval) : null;
