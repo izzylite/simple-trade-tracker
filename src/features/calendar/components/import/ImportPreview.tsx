@@ -11,6 +11,7 @@ import {
 import { ImportPreviewRow, TradeField } from '../../types/import';
 import { TRADE_FIELD_METADATA } from '../../utils/importValidation';
 import { format } from 'date-fns';
+import { isTradeTimeField } from '../../utils/tradeTimes';
 import { useDialogTokens, MONO_FONT } from 'styles/dialogTokens';
 
 const TNUM = "'tnum' on, 'lnum' on";
@@ -57,7 +58,7 @@ export const ImportPreview: React.FC<ImportPreviewProps> = ({
     switch (metadata.type) {
       case 'date':
         return value instanceof Date
-          ? format(value, 'yyyy-MM-dd')
+          ? format(value, isTradeTimeField(field) ? 'yyyy-MM-dd HH:mm' : 'yyyy-MM-dd')
           : String(value);
       case 'number':
         return typeof value === 'number' ? value.toFixed(2) : String(value);

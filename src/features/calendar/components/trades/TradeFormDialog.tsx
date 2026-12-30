@@ -34,6 +34,7 @@ import { formatTagsWithCapitalizedGroups } from 'utils/tagColors';
 import { Z_INDEX } from 'styles/zIndex';
 import { TradeRepository } from 'services/repositories/TradeRepository';
 import { deriveTradeDateForSession } from 'utils/sessionTimeUtils';
+import { EXIT_BEFORE_ENTRY_MESSAGE, isExitBeforeEntryViolation } from '../../utils/tradeTimes';
 import { useUserPinnedEvents } from 'features/events/contexts/UserPinnedEventsContext';
 
 // Re-export pure helpers from the side-effect-free helper module so
@@ -43,6 +44,7 @@ import { useUserPinnedEvents } from 'features/events/contexts/UserPinnedEventsCo
 import {
   createNewTradeData,
   createEditTradeData,
+  validateTradeTimes,
 } from './tradeFormHelpers';
 export { createNewTradeData, createEditTradeData };
 
@@ -377,6 +379,16 @@ const TradeFormDialog: React.FC<FormDialogProps> = ({
     setShowError(false);
   };
 
+  /** Blocks a save whose exit precedes its entry (the DB CHECK would reject it). */
+  const hasInvalidTradeTimes = (form: NewTradeForm): boolean => {
+    const message = validateTradeTimes(form.entry_time, form.exit_time);
+    if (message) {
+      logger.error(`Validation error: ${message}`);
+      showErrorSnackbar(message);
+    }
+    return !!message;
+  };
+
   const resetForm = () => {
     // Release object URLs to avoid memory leaks
     if (newTrade) {
@@ -504,6 +516,8 @@ const TradeFormDialog: React.FC<FormDialogProps> = ({
       partials_taken: newTrade.partials_taken,
       session: newTrade.session || '', // Always include session
       direction: newTrade.direction || null, // Always include so clearing persists
+      entry_time: newTrade.entry_time, // null clears; always sent so clearing persists
+      exit_time: newTrade.exit_time,
       ...(newTrade.notes && { notes: newTrade.notes }),
       images: newTrade.uploaded_images || [],
       // Economic events will be fetched automatically by TradeRepository
@@ -558,6 +572,14 @@ const TradeFormDialog: React.FC<FormDialogProps> = ({
 
   const handleDirectionChange = (direction: TradeDirection | '') => {
     setNewTrade(prev => ({ ...prev!, direction }));
+  };
+
+  const handleEntryTimeChange = (entry_time: Date | null) => {
+    setNewTrade(prev => ({ ...prev!, entry_time }));
+  };
+
+  const handleExitTimeChange = (exit_time: Date | null) => {
+    setNewTrade(prev => ({ ...prev!, exit_time }));
   };
 
   const handleNotesChange = (value: string) => {
@@ -1089,6 +1111,7 @@ const TradeFormDialog: React.FC<FormDialogProps> = ({
       showErrorSnackbar('Risk to reward is required');
       return;
     }
+    if (hasInvalidTradeTimes(newTrade)) return;
 
     // Validate required tag groups
     const { valid, missingGroups } = validateRequiredTagGroups(newTrade.tags);
@@ -1142,6 +1165,7 @@ const TradeFormDialog: React.FC<FormDialogProps> = ({
       // Show error only if component is still mounted
       if (isMountedRef.current) {
         // Parent component handles global notifications for failures
+        if (isExitBeforeEntryViolation(err)) showErrorSnackbar(EXIT_BEFORE_ENTRY_MESSAGE);
         logger.error(err instanceof Error ? err.message : 'Failed to save trade.');
       }
     }
@@ -1181,6 +1205,7 @@ const TradeFormDialog: React.FC<FormDialogProps> = ({
       showErrorSnackbar('Trade date cannot be in the future');
       return;
     }
+    if (hasInvalidTradeTimes(newTrade)) return;
 
     // Check if there are any pending image uploads
     // Check if there are any pending image uploads
@@ -1246,6 +1271,8 @@ const TradeFormDialog: React.FC<FormDialogProps> = ({
       risk_to_reward: newTrade!.risk_to_reward || 1,
       partials_taken: newTrade!.partials_taken,
       session: newTrade!.session || "London",
+      entry_time: newTrade!.entry_time, // null clears; always sent so clearing persists
+      exit_time: newTrade!.exit_time,
       notes: newTrade!.notes || "",
       images: updatedImages
     };
@@ -1280,6 +1307,7 @@ const TradeFormDialog: React.FC<FormDialogProps> = ({
 
       // Show error only if component is still mounted
       if (isMountedRef.current) {
+        if (isExitBeforeEntryViolation(err)) showErrorSnackbar(EXIT_BEFORE_ENTRY_MESSAGE);
         logger.error(err instanceof Error ? err.message : 'Failed to update trade.');
       }
     }
@@ -1450,6 +1478,8 @@ const TradeFormDialog: React.FC<FormDialogProps> = ({
               onPartialsTakenChange={handlePartialsTakenChange}
               onSessionChange={handleSessionChange}
               onDirectionChange={handleDirectionChange}
+              onEntryTimeChange={handleEntryTimeChange}
+              onExitTimeChange={handleExitTimeChange}
               onNotesChange={handleNotesChange}
               onTagsChange={handleTagsChange}
               onDateChange={handleDateChange}

@@ -29,6 +29,10 @@ verify_jwt = true
 [functions.billing-cancel]
 verify_jwt = true
 
+# Trade price chart: user-facing; requires a user JWT (re-verified in code). Never --no-verify-jwt.
+[functions.market-candles]
+verify_jwt = true
+
 # Called by the trades -> notify_trade_changes() DB webhook (no JWT); authenticates
 # via the X-Trade-Webhook-Secret shared secret instead. Must stay verify_jwt=false
 # or the gateway 401s every trigger fire (deploys reset this to true otherwise).

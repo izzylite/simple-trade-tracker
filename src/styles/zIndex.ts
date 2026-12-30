@@ -36,6 +36,9 @@ export const Z_INDEX = {
   // Must sit above DIALOG_POPUP so it stacks on top of its parent dialog.
   NESTED_DIALOG: 1650,
 
+  // Poppers (autocomplete dropdowns, menus) inside a NESTED_DIALOG.
+  NESTED_DIALOG_POPUP: 1660,
+
   // Tooltip layer (tooltips inside dialogs need higher z-index)
   TOOLTIP: 1750,
 

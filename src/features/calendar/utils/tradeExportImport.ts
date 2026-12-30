@@ -3,6 +3,7 @@ import { format, parse } from 'date-fns';
 import { error, warn } from 'utils/logger';
 import { formatTagsWithCapitalizedGroups } from 'utils/tagColors';
 import { loadXLSX } from './loadXLSX';
+import { parseImportedTradeTimes, tradeTimeToISO } from './tradeTimes';
 
 // Helper function to prepare trade data for export
 const prepareTradeDataForExport = (trades: Trade[], initial_balance: number = 0) => {
@@ -33,6 +34,8 @@ const prepareTradeDataForExport = (trades: Trade[], initial_balance: number = 0)
     'Account Balance': trade.accountBalance.toFixed(2),
     'Entry Price': trade.entry_price || '',
     'Exit Price': trade.exit_price || '',
+    'Entry Time': tradeTimeToISO(trade.entry_time) ?? '',
+    'Exit Time': tradeTimeToISO(trade.exit_time) ?? '',
     Tags: trade.tags?.join(', ') || '',
     'Risk to Reward': trade.risk_to_reward?.toFixed(2) || '',
     Session: trade.session || '',
@@ -60,9 +63,12 @@ const exportToExcel = async (data: any[], fileName: string): Promise<void> => {
     { wch: 15 }, // Account Balance
     { wch: 15 }, // Entry Price
     { wch: 15 }, // Exit Price
+    { wch: 26 }, // Entry Time
+    { wch: 26 }, // Exit Time
     { wch: 30 }, // Tags
     { wch: 12 }, // Risk to Reward
     { wch: 12 }, // Session
+    { wch: 12 }, // Direction
     { wch: 50 }, // Notes
     { wch: 50 }  // Images
   ];
@@ -280,7 +286,8 @@ const importFromCsv = async (data: string): Promise<Trade[]> => {
 // Known trade properties that should not be converted to tags
 const knownTradeProperties = [
   'id', 'date', 'Date', 'amount', 'Amount', 'P&L', 'type', 'Type', 'name', 'Name',
-  'entry', 'Entry Price', 'exit', 'Exit Price', 'tags', 'Tags', 'riskToReward', 'Risk to Reward',
+  'entry', 'Entry Price', 'exit', 'Exit Price', 'Entry Time', 'Exit Time', 'entryTime', 'exitTime',
+  'tags', 'Tags', 'riskToReward', 'Risk to Reward',
   'partialsTaken', 'Partials Taken', 'session', 'Session', 'direction', 'Direction',
   'notes', 'Notes',
   'images', 'Images', 'Cumulative P&L', 'Account Balance'
@@ -415,7 +422,7 @@ const parseTradeData = (jsonData: any[]): Trade[] => {
       ...(row.Name && { name: row.Name }),
       ...(row['Entry Price'] && { entry: row['Entry Price'] }),
       ...(row['Exit Price'] && { exit: row['Exit Price'] }),
-
+      ...parseImportedTradeTimes(row),
       ...(tags.length > 0 && { tags }),
       ...(row['Risk to Reward'] && { riskToReward: parseFloat(row['Risk to Reward']) }),
       ...(row.Session && { session: row.Session }),

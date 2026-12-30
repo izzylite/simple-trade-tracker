@@ -12,23 +12,40 @@
  *   - On read we look up every requested day, concatenate cached + any
  *     freshly-fetched candles, then slice to the user's exact window.
  *
- * Today's day is never WRITTEN to cache (its bars are still forming).
- * But a mixed-range request (e.g. "last week through now") still caches
- * its past UTC days — only today's bucket is held back from the upsert.
- * Today's portion is fetched in the same provider call that covers the
- * missing past days, so the mixed case costs one API credit, not two.
+ * By default today's day is never READ or WRITTEN (its bars are still
+ * forming). A mixed-range request (e.g. "last week through now") still
+ * caches its past UTC days — only today's bucket is held back from the
+ * upsert. Today's portion is fetched in the same provider call that
+ * covers the missing past days, so the mixed case costs one API credit.
+ *
+ * Opt-in `todayTtlSeconds` (migration 20261204165211): today's bucket is
+ * cached as a shared row flagged `is_partial=true` and served while its
+ * `fetched_at` is younger than the TTL. Past-day reads only accept
+ * `is_partial=false`, so yesterday's partial row is refetched (and
+ * overwritten as complete) instead of being served as a full day.
+ * When that row goes stale, a compare-and-set lease on `fetched_at` lets ONE
+ * request refetch; concurrent requests serve the stale row for up to
+ * TODAY_STALE_GRACE_MS more instead of all hitting the provider.
  */
 
 import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
-import { log } from "./supabase.ts";
 import {
   type Candle,
   type CandleInterval,
   fetchTimeSeries,
 } from "./twelvedata.ts";
 import { fetchYahooTimeSeries } from "./prices.ts";
+import {
+  bumpAccessedAt,
+  type CachedDayRow,
+  type CandleSource,
+  claimTodayRefresh,
+  readCacheRows,
+  readTodayRow,
+  writeCacheRows,
+} from "./candleCacheStore.ts";
 
-export type CandleSource = "twelvedata" | "yahoo";
+export type { CandleSource };
 
 export interface CandleHistoryRequest {
   /** Yahoo-format symbol (the wrapper translates internally). */
@@ -45,6 +62,16 @@ export interface CandleHistoryRequest {
    *  re-derives Yahoo's window from them internally. */
   period1: number;
   period2: number;
+  /** Opt-in: cache today's still-forming UTC day as a shared partial row,
+   *  served while younger than this many seconds. Undefined/0 = today is
+   *  never read from or written to the cache. */
+  todayTtlSeconds?: number;
+  /** Runs right before a provider fetch this request actually needs (cache
+   *  miss, stale today, or an uncached path) — never on a full cache hit.
+   *  A rejection propagates out of getMarketHistory (it is NOT swallowed or
+   *  turned into null), so a caller can veto provider spend, e.g. a budget
+   *  limit. Unset = behaviour unchanged. */
+  beforeProviderFetch?: () => Promise<void>;
 }
 
 export interface CandleHistoryResult {
@@ -55,13 +82,21 @@ export interface CandleHistoryResult {
 
 const MS_PER_DAY = 86_400_000;
 
+/** How long past its TTL a stale today row may still be served to a request
+ *  that lost the refresh lease (the winner's fetch is in flight). */
+const TODAY_STALE_GRACE_MS = 30_000;
+
 // ============================================================
 // Time helpers
 // ============================================================
 
-/** Parse "YYYY-MM-DD" or "YYYY-MM-DD HH:mm:ss" → UTC ms (or NaN). */
+/** Parse "YYYY-MM-DD" or "YYYY-MM-DD HH:mm:ss" → UTC ms (or NaN).
+ *  A zone-less date-time is read as UTC explicitly (Date.parse would use
+ *  the host zone; the edge runtime is UTC, local dev machines may not be). */
 function parseDateMs(d: string): number {
-  const ms = Date.parse(d.includes(" ") ? d.replace(" ", "T") : d);
+  const iso = d.includes(" ") ? d.replace(" ", "T") : d;
+  const zoneless = /T\d{2}:\d{2}(:\d{2}(\.\d+)?)?$/.test(iso);
+  const ms = Date.parse(zoneless ? `${iso}Z` : iso);
   return Number.isNaN(ms) ? NaN : ms;
 }
 
@@ -77,7 +112,7 @@ function toIsoDate(ms: number): string {
 
 /** UTC ms → "YYYY-MM-DD HH:mm:ss" (the format Twelve Data's start_date /
  *  end_date params expect). */
-function msToApiDate(ms: number): string {
+export function msToApiDate(ms: number): string {
   const d = new Date(ms);
   const pad = (n: number) => String(n).padStart(2, "0");
   return (
@@ -92,7 +127,7 @@ function msToApiDate(ms: number): string {
 
 /** Parse a Candle's datetime → UTC ms. Handles both daily-format
  *  ("YYYY-MM-DD") and intraday ("YYYY-MM-DD HH:mm:ss"). */
-function candleTimeMs(c: Candle): number {
+export function candleTimeMs(c: Candle): number {
   const iso = c.datetime.includes(" ")
     ? c.datetime.replace(" ", "T") + "Z"
     : c.datetime + "T00:00:00Z";
@@ -117,10 +152,14 @@ function candleUtcDate(c: Candle): string {
  * from them, so an internally-expanded fetch doesn't have to thread new
  * period values through. For outputsize mode we use whatever the caller
  * passed in.
+ *
+ * Every provider call in this file goes through here, so this is where the
+ * caller's `beforeProviderFetch` veto runs (before any network I/O).
  */
 async function fetchFromProviders(
   req: CandleHistoryRequest,
 ): Promise<CandleHistoryResult | null> {
+  if (req.beforeProviderFetch) await req.beforeProviderFetch();
   const twelve = await fetchTimeSeries(req.symbol, {
     interval: req.interval,
     outputsize: req.outputsize,
@@ -158,78 +197,33 @@ async function fetchFromProviders(
 }
 
 // ============================================================
-// Cache I/O
+// Today's shared row (opt-in TTL + refresh lease)
 // ============================================================
 
-interface CachedDayRow {
-  cache_date: string;
-  candles: Candle[];
-  source: CandleSource;
-}
-
-async function readCacheRows(
+/**
+ * Today's cached row if this request should serve it, else null (fetch).
+ * Fresh (age ≤ TTL) → serve. Stale → try the refresh lease: the winner
+ * fetches; a loser serves the stale row while age ≤ TTL + grace, and
+ * fetches when it is older than that. No row → fetch, no lease.
+ */
+async function resolveTodayRow(
   supabase: SupabaseClient,
   req: CandleHistoryRequest,
-  days: string[],
-): Promise<CachedDayRow[]> {
-  const { data, error } = await supabase
-    .from("candle_cache")
-    .select("cache_date, candles, source")
-    .eq("symbol", req.symbol.toUpperCase())
-    .eq("interval", req.interval)
-    .eq("timezone", req.timezone ?? "")
-    .in("cache_date", days);
-  if (error) {
-    log("Candle cache read error", "warn", error);
-    return [];
-  }
-  return (data ?? []).map((r) => ({
-    // Postgres DATE normally comes back as "YYYY-MM-DD", but driver
-    // versions occasionally include a time/zone suffix. Slicing to 10
-    // chars matches the format we generate locally via toIsoDate, so
-    // Map keys line up regardless of driver quirks.
-    cache_date: (r.cache_date as string).slice(0, 10),
-    candles: r.candles as Candle[],
-    source: r.source as CandleSource,
-  }));
-}
-
-async function writeCacheRows(
-  supabase: SupabaseClient,
-  rows: Array<{
-    symbol: string;
-    interval: string;
-    timezone: string;
-    cache_date: string;
-    candles: Candle[];
-    source: CandleSource;
-    fetched_at: string;
-    accessed_at: string;
-  }>,
-): Promise<void> {
-  if (rows.length === 0) return;
-  const { error } = await supabase.from("candle_cache").upsert(rows);
-  if (error) log("Candle cache write error", "warn", error);
-}
-
-/** Fire-and-forget LRU bump. Stale accessed_at only shortens this
- *  row's lifetime by at most one cron tick — never a correctness risk. */
-function bumpAccessedAt(
-  supabase: SupabaseClient,
-  req: CandleHistoryRequest,
-  days: string[],
-): void {
-  if (days.length === 0) return;
-  supabase
-    .from("candle_cache")
-    .update({ accessed_at: new Date().toISOString() })
-    .eq("symbol", req.symbol.toUpperCase())
-    .eq("interval", req.interval)
-    .eq("timezone", req.timezone ?? "")
-    .in("cache_date", days)
-    .then(({ error }) => {
-      if (error) log("Candle cache accessed_at bump failed", "warn", error);
-    });
+  today: string,
+  ttlSeconds: number,
+): Promise<CachedDayRow | null> {
+  const row = await readTodayRow(supabase, req, today);
+  if (!row) return null;
+  const served: CachedDayRow = {
+    cache_date: row.cache_date,
+    candles: row.candles,
+    source: row.source,
+  };
+  const ttlMs = ttlSeconds * 1000;
+  if (row.ageMs <= ttlMs) return served;
+  const won = await claimTodayRefresh(supabase, req, today, row.fetchedAt);
+  if (won) return null;
+  return row.ageMs <= ttlMs + TODAY_STALE_GRACE_MS ? served : null;
 }
 
 // ============================================================
@@ -324,19 +318,30 @@ export async function getMarketHistory(
     dayList.push(toIsoDate(d));
   }
 
-  // Cache only knows about past UTC days. Strictly < today, never ==.
+  // Past UTC days (strictly < today) come from complete rows. Today is
+  // only read when the caller opts in with todayTtlSeconds; a row past the
+  // TTL is served only to requests that lost the refresh lease.
   const pastDaysInRange = dayList.filter((d) => d < todayDateStr);
   const todayInRange = dayList.includes(todayDateStr);
+  const todayTtl = todayInRange ? (req.todayTtlSeconds ?? 0) : 0;
 
-  const cachedRows = pastDaysInRange.length > 0
-    ? await readCacheRows(supabase, req, pastDaysInRange)
-    : [];
+  const [cachedRows, todayRow] = await Promise.all([
+    pastDaysInRange.length > 0
+      ? readCacheRows(supabase, req, pastDaysInRange)
+      : Promise.resolve([]),
+    todayTtl > 0
+      ? resolveTodayRow(supabase, req, todayDateStr, todayTtl)
+      : Promise.resolve(null),
+  ]);
+  if (todayRow) cachedRows.push(todayRow);
   const cachedByDay = new Map(cachedRows.map((r) => [r.cache_date, r]));
   const pastMissingDays = pastDaysInRange.filter((d) => !cachedByDay.has(d));
 
   // We need a provider call when any past day is missing OR when the
-  // request touches today (today is never satisfied from cache).
-  const needsFetch = pastMissingDays.length > 0 || todayInRange;
+  // request touches today and no fresh today row satisfied it.
+  const todayNeedsFetch = todayInRange && !todayRow;
+  const cacheToday = todayNeedsFetch && todayTtl > 0;
+  const needsFetch = pastMissingDays.length > 0 || todayNeedsFetch;
 
   let fetched: CandleHistoryResult | null = null;
   const fetchedByDay = new Map<string, Candle[]>();
@@ -345,15 +350,23 @@ export async function getMarketHistory(
     //   start = earliest missing past day at 00:00 UTC, OR — if only
     //           today's portion is needed — the user's start clamped
     //           to today's midnight (no point asking for yesterday's
-    //           bars when we already have them cached).
+    //           bars when we already have them cached). When today is
+    //           being cached, today's midnight: the shared row must hold
+    //           the whole day so far, not just this caller's slice.
     //   end   = clamped endMs when today is in range (use the user's
-    //           actual end, don't fake 23:59:59 since today isn't done);
+    //           actual end, don't fake 23:59:59 since today isn't done),
+    //           or "now" when today is being cached (same reason);
     //           otherwise latest missing past day at 23:59:59 to expand
     //           the response into a full-day cache row.
+    // A past-day miss plus a stale today is still ONE provider call.
     const fetchStartMs = pastMissingDays.length > 0
       ? parseDateMs(`${pastMissingDays[0]} 00:00:00`)
+      : cacheToday
+      ? todayUtcMs
       : Math.max(startMs, todayUtcMs);
-    const fetchEndMs = todayInRange
+    const fetchEndMs = cacheToday
+      ? nowMs
+      : todayNeedsFetch
       ? endMs
       : parseDateMs(
         `${pastMissingDays[pastMissingDays.length - 1]} 23:59:59`,
@@ -370,16 +383,19 @@ export async function getMarketHistory(
     // below AND for the assembly loop. Days with no bars (market closed)
     // simply won't appear in the bucket; we still write a `[]` row for
     // every past missing day so the next query gets an instant empty
-    // hit. Today's bucket is NEVER written — its bars are still forming.
+    // hit. Today's bucket is written only when opted in, as partial.
     for (const c of fetched.candles) {
       const d = candleUtcDate(c);
       const list = fetchedByDay.get(d);
       if (list) list.push(c);
       else fetchedByDay.set(d, [c]);
     }
-    if (pastMissingDays.length > 0) {
+    const writeDays = cacheToday
+      ? [...pastMissingDays, todayDateStr]
+      : pastMissingDays;
+    if (writeDays.length > 0) {
       const nowIso = new Date().toISOString();
-      const writePayload = pastMissingDays.map((d) => ({
+      const writePayload = writeDays.map((d) => ({
         symbol: req.symbol.toUpperCase(),
         interval: req.interval,
         timezone: req.timezone ?? "",
@@ -388,6 +404,7 @@ export async function getMarketHistory(
         source: fetched!.source,
         fetched_at: nowIso,
         accessed_at: nowIso,
+        is_partial: d === todayDateStr,
       }));
       await writeCacheRows(supabase, writePayload);
     }

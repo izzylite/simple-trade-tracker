@@ -9,6 +9,7 @@
 import { v4 as uuidv4 } from 'uuid';
 import { Trade } from '../../types/dualWrite';
 import type { NewTradeForm } from './TradeForm';
+import { EXIT_BEFORE_ENTRY_MESSAGE, isExitBeforeEntry } from '../../utils/tradeTimes';
 
 /** Generate a unique ID for a trade image — local mirror of
  * `calendarService.generateImageId` so this module has zero side-effect
@@ -31,6 +32,8 @@ export const createNewTradeData = (): NewTradeForm => ({
   partials_taken: false,
   session: '',
   direction: '',
+  entry_time: null,
+  exit_time: null,
   notes: '',
   pending_images: [],
   uploaded_images: [],
@@ -56,6 +59,8 @@ export const createEditTradeData = (trade: Trade): NewTradeForm => ({
   session:
     (trade.session as '' | 'Asia' | 'London' | 'NY AM' | 'NY PM') || '',
   direction: trade.direction || '',
+  entry_time: trade.entry_time ?? null,
+  exit_time: trade.exit_time ?? null,
   notes: trade.notes || '',
   pending_images: [],
   is_temporary: trade.is_temporary,
@@ -72,3 +77,17 @@ export const createEditTradeData = (trade: Trade): NewTradeForm => ({
         }))
     : [],
 });
+
+export const INCOMPLETE_TIME_MESSAGE = 'Enter a complete time or clear it';
+
+/** A picker reports a partially typed value (e.g. hh:mm with no date) as an Invalid Date. */
+const isIncompleteTime = (time: Date | null): boolean => !!time && isNaN(time.getTime());
+
+/**
+ * Error for a partially typed time or a swapped pair, or null when the times are consistent
+ * (or either is unset). An incomplete time would otherwise be saved as null, silently.
+ */
+export const validateTradeTimes = (entry: Date | null, exit: Date | null): string | null => {
+  if (isIncompleteTime(entry) || isIncompleteTime(exit)) return INCOMPLETE_TIME_MESSAGE;
+  return isExitBeforeEntry(entry, exit) ? EXIT_BEFORE_ENTRY_MESSAGE : null;
+};

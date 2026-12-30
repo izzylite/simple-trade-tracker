@@ -4,6 +4,7 @@
  */
 
 import { TradeField, ColumnMapping } from '../types/import';
+import { isTradeTimeField, parseTradeTime } from './tradeTimes';
 
 /**
  * Mapping patterns for each trade field
@@ -136,6 +137,16 @@ const FIELD_PATTERNS: Record<TradeField, string[]> = {
     'time session',
     'period',
     'shift'
+  ],
+  entry_time: [
+    'entry time',
+    'entry_time',
+    'entrytime'
+  ],
+  exit_time: [
+    'exit time',
+    'exit_time',
+    'exittime'
   ],
   notes: [
     'notes',
@@ -342,7 +353,7 @@ export function isColumnCompatibleWithField(
 
   // Define expected types for number fields
   const numberFields: TradeField[] = ['amount', 'entry_price', 'exit_price', 'stop_loss', 'take_profit', 'risk_to_reward'];
-  const dateFields: TradeField[] = ['trade_date'];
+  const dateFields: TradeField[] = ['trade_date', 'entry_time', 'exit_time'];
   const booleanFields: TradeField[] = ['partials_taken'];
 
   // Check compatibility for number fields
@@ -381,9 +392,11 @@ export function isColumnCompatibleWithField(
     let validCount = 0;
 
     for (const value of validValues) {
-      if (value instanceof Date || !isNaN(Date.parse(String(value)))) {
-        validCount++;
-      }
+      // Entry/exit times follow the strict ISO 8601 rule the row mapper applies
+      const isValidDate = isTradeTimeField(targetField)
+        ? parseTradeTime(value) !== undefined
+        : value instanceof Date || !isNaN(Date.parse(String(value)));
+      if (isValidDate) validCount++;
     }
 
     const validPercentage = Math.round((validCount / validValues.length) * 100);

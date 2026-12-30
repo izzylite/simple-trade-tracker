@@ -26,6 +26,7 @@ import { TradeRepository } from 'services/repositories/TradeRepository';
 import { logger } from 'utils/logger';
 import EconomicEventsView from 'features/events/components/EconomicEventsView';
 import UnifiedDrawer from 'components/common/UnifiedDrawer';
+import { DayChartButton } from '../priceChart/ChartButton';
 
 export interface DayTradesContentProps {
   date: Date;
@@ -206,6 +207,8 @@ const DayTradesContent: React.FC<DayTradesContentProps> = ({
             weekTrades={weekTrades}
           />
         )}
+
+        {calendarId && <DayChartButton date={date} trades={trades ?? []} calendarId={calendarId} />}
 
         <TradeList
           trades={trades}

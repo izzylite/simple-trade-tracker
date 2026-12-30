@@ -42,8 +42,17 @@ import { useTradeSyncContextOptional } from '../contexts/TradeSyncContext';
 import { normalizeTradeDates } from '../utils/tradeUtils';
 import { EYEBROW_SX, TNUM, MONO_FONT, getInsetTileSx } from 'styles/designTokens';
 import PnlValue from 'components/common/PnlValue';
+import { TradeChartButton } from './priceChart/ChartButton';
 
 const numberSx = { fontFamily: MONO_FONT, fontFeatureSettings: TNUM } as const;
+
+/** Local-time HH:mm caption under an entry/exit price; nothing when the time is unset. */
+const TradeTimeCaption: React.FC<{ time?: Date | null }> = ({ time }) =>
+  time ? (
+    <Typography variant="caption" color="text.secondary" sx={numberSx}>
+      {format(time, 'HH:mm')}
+    </Typography>
+  ) : null;
 
 // Global cache to track loaded images across the entire application
 const imageLoadCache = new Set<string>();
@@ -54,6 +63,8 @@ interface TradeDetailExpandedProps {
   animate?: boolean;
   trades?: Array<{ id: string;[key: string]: any }>;
   tradeOperations: TradeOperationsProps;
+  /** Offer the chart button. Off on the public shared-trade page (no user session there). */
+  showPriceChart?: boolean;
 }
 
 // Define shimmer animation
@@ -82,6 +93,7 @@ const TradeDetailExpanded: React.FC<TradeDetailExpandedProps> = ({
   animate,
   trades,
   tradeOperations,
+  showPriceChart = true,
 }) => {
   const {
     onZoomImage: setZoomedImage,
@@ -399,6 +411,7 @@ const TradeDetailExpanded: React.FC<TradeDetailExpandedProps> = ({
                             <Typography variant="body1" sx={{ fontWeight: 600, ...numberSx }}>
                               {trade.entry_price}
                             </Typography>
+                            <TradeTimeCaption time={trade.entry_time} />
                           </Box>
                         )}
                         {trade.exit_price && (
@@ -409,6 +422,7 @@ const TradeDetailExpanded: React.FC<TradeDetailExpandedProps> = ({
                             <Typography variant="body1" sx={{ fontWeight: 600, ...numberSx }}>
                               {trade.exit_price}
                             </Typography>
+                            <TradeTimeCaption time={trade.exit_time} />
                           </Box>
                         )}
                       </Box>
@@ -561,6 +575,8 @@ const TradeDetailExpanded: React.FC<TradeDetailExpandedProps> = ({
                     </Paper>
                   )}
                 </Box>
+
+                {showPriceChart && <TradeChartButton trade={trade} readOnly={isReadOnly} />}
 
                 <Divider sx={{ my: 1.5 }} />
 

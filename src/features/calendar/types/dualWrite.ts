@@ -79,6 +79,9 @@ export interface Trade {
   session?: string
   /** bullish = long, bearish = short; null/undefined = not recorded */
   direction?: TradeDirection | null
+  /** Optional entry/exit instants (UTC, shown in local time). null/undefined = not recorded */
+  entry_time?: Date | null
+  exit_time?: Date | null
   notes?: string
 
   // Categorization
