@@ -12,8 +12,9 @@
  *  - Global bucket: caps total provider spend. Max is env-configurable via
  *    MARKET_CANDLES_PROVIDER_BUDGET_PER_MIN (default 1200 / 60 s).
  *
- * TradingView has its own pair of buckets (TV_*): it costs no Twelve credits,
- * but an uncapped stream of sockets from our egress IPs would get them blocked.
+ * TradingView (TV_*) and OANDA (OANDA_*) have their own pairs of buckets: they
+ * cost no Twelve credits, but an uncapped stream of calls would get our egress
+ * IPs blocked (TradingView) or the shared API token throttled (OANDA).
  *
  * The per-request user bucket (index.ts) is separate and counts every request.
  */
@@ -48,6 +49,20 @@ export const TV_GLOBAL_RATE_LIMIT: RateLimitPolicy = {
   bucket: 'market-candles:tv-all',
   windowSeconds: 60,
   max: 300,
+};
+
+/** OANDA API calls per user (official API, ~120 req/s per token on OANDA's side). */
+export const OANDA_USER_FETCH_RATE_LIMIT: RateLimitPolicy = {
+  bucket: 'market-candles:oanda-user-fetch',
+  windowSeconds: 60,
+  max: 30,
+};
+
+/** OANDA API calls across all users: one token is shared, so stay far below its limit. */
+export const OANDA_GLOBAL_RATE_LIMIT: RateLimitPolicy = {
+  bucket: 'market-candles:oanda-all',
+  windowSeconds: 60,
+  max: 1200,
 };
 
 /** A positive integer (surrounding whitespace allowed); anything else → default. */

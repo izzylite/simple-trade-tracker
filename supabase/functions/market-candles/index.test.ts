@@ -17,13 +17,15 @@ Deno.env.set('SUPABASE_SERVICE_ROLE_KEY', 'sb_secret_service_role_key');
 Deno.env.set('TWELVE_DATA_API_KEY', 'test-twelve-key');
 
 const handler = await loadServeHandler(() => import('./index.ts'));
-const { USER_RATE_LIMIT, tradingViewDeps } = await import('./index.ts');
+const { USER_RATE_LIMIT, tradingViewDeps, oandaDeps } = await import('./index.ts');
 // TradingView is off unless a test turns it on (withTradingView): the tests
 // below this line pin the Twelve → Yahoo fallback chain.
 const TV_OFF = () => Promise.reject(new Error('tradingview disabled in tests'));
 tradingViewDeps.connect = TV_OFF;
 const {
   GLOBAL_RATE_LIMIT,
+  OANDA_GLOBAL_RATE_LIMIT,
+  OANDA_USER_FETCH_RATE_LIMIT,
   TV_GLOBAL_RATE_LIMIT,
   TV_USER_FETCH_RATE_LIMIT,
   USER_FETCH_RATE_LIMIT,
@@ -257,11 +259,16 @@ Deno.test('405 on non-POST and CORS preflight is answered without auth', async (
 
 // ------------------------------------------------------------ rate limiting
 
-// The Twelve-chain buckets only: on an in-reach retry (1h) TradingView is tried
-// first and counts its own TV_* buckets, which the TradingView tests pin.
-const TV_BUCKETS = [TV_USER_FETCH_RATE_LIMIT.bucket, TV_GLOBAL_RATE_LIMIT.bucket];
+// The Twelve-chain buckets only: on an in-reach retry (1h) the primary sources are tried
+// first and count their own buckets, which the OANDA / TradingView tests pin.
+const PRIMARY_BUCKETS = [
+  TV_USER_FETCH_RATE_LIMIT.bucket,
+  TV_GLOBAL_RATE_LIMIT.bucket,
+  OANDA_USER_FETCH_RATE_LIMIT.bucket,
+  OANDA_GLOBAL_RATE_LIMIT.bucket,
+];
 const buckets = (calls: RecordedCall[]) =>
-  calls.filter(isRateRpc).map(bucketOf).filter((b) => !TV_BUCKETS.includes(b));
+  calls.filter(isRateRpc).map(bucketOf).filter((b) => !PRIMARY_BUCKETS.includes(b));
 const globalExhausted = (c: RecordedCall) =>
   json([{ allowed: bucketOf(c) !== GLOBAL_RATE_LIMIT.bucket, retry_after_seconds: 9 }]);
 
@@ -496,13 +503,101 @@ Deno.test('spent TradingView budget: no socket, Twelve Data serves (200, not 429
 
 Deno.test('a window beyond TradingView reach spends no TV budget', async () => {
   const { calls } = await run(post(valid())); // real clock: the test day is beyond 5-min reach
-  assertEquals(calls.filter(isRateRpc).map(bucketOf).filter((b) => TV_BUCKETS.includes(b)), []);
+  const primary = calls.filter(isRateRpc).map(bucketOf).filter((b) => PRIMARY_BUCKETS.includes(b));
+  assertEquals(primary, []);
 });
 
 Deno.test('tradingview with no history for the window falls back to Twelve Data', async () => {
   await withTradingView([], async () => {
     const { result, calls } = await run(post(valid()));
     assertEquals([(await result.json()).source, calls.filter(isTwelve).length], ['twelvedata', 1]);
+  });
+});
+
+// ------------------------------------------------------------ OANDA (first source)
+
+/** OANDA mid candles for the test day and the day before, 5-min apart. */
+const OANDA_CANDLES = Array.from({ length: 576 }, (_, i) => {
+  const t = (Date.UTC(2026, 10, 17) + i * FIVE_MIN) / 1000;
+  const mid = { o: '2410', h: '2411', l: '2409', c: '2410.5' };
+  return { complete: true, time: `${t}.000000000`, mid };
+});
+
+/** OANDA on (token set) with `api` answering its HTTP calls; TradingView stays off. */
+async function withOanda<T>(api: (url: URL) => Response, fn: (urls: URL[]) => Promise<T>) {
+  const urls: URL[] = [];
+  Deno.env.set('OANDA_API_TOKEN', 'test-oanda-token');
+  oandaDeps.fetch = ((input: string | URL) => {
+    const url = new URL(String(input));
+    urls.push(url);
+    return Promise.resolve(api(url));
+  }) as typeof fetch;
+  oandaDeps.nowMs = () => FROM + 2 * 24 * HOUR;
+  try {
+    return await fn(urls);
+  } finally {
+    Deno.env.delete('OANDA_API_TOKEN');
+    delete oandaDeps.fetch;
+    delete oandaDeps.nowMs;
+  }
+}
+
+const oandaOk = () => json({ candles: OANDA_CANDLES });
+
+Deno.test('oanda answers first: source oanda, asked for XAU_USD, no other provider', async () => {
+  await withOanda(oandaOk, async (urls) => {
+    const { result, calls } = await run(post(valid()));
+    const body = await result.json();
+    assertEquals([result.status, body.source, body.candles.length], [200, 'oanda', 49]);
+    assert(urls[0].pathname.endsWith('/v3/instruments/XAU_USD/candles'));
+    assertEquals(calls.filter((c) => isTwelve(c) || isYahoo(c)).length, 0);
+  });
+});
+
+Deno.test('oanda rows are cached under their own key and source', async () => {
+  await withOanda(oandaOk, async () => {
+    const { calls } = await run(post(valid()));
+    const rows = upsertRows(calls);
+    assertEquals(rows.map((r) => [r.symbol, r.source]), [['OANDA-V20:XAU_USD', 'oanda']]);
+  });
+});
+
+Deno.test('an oanda fetch counts the OANDA buckets only', async () => {
+  await withOanda(oandaOk, async () => {
+    const { calls } = await run(post(valid()));
+    assertEquals(calls.filter(isRateRpc).map(bucketOf), [
+      USER_RATE_LIMIT.bucket,
+      OANDA_USER_FETCH_RATE_LIMIT.bucket,
+      OANDA_GLOBAL_RATE_LIMIT.bucket,
+    ]);
+  });
+});
+
+Deno.test('oanda failing falls through to TradingView, then Twelve Data', async () => {
+  await withOanda(() => json({ errorMessage: 'down' }, 503), async () => {
+    await withTradingView(TV_BARS, async () => {
+      const { result } = await run(post(valid()));
+      assertEquals((await result.json()).source, 'tradingview');
+    });
+  });
+});
+
+Deno.test('spent OANDA budget skips OANDA (no request), the next source serves', async () => {
+  await withOanda(oandaOk, async (urls) => {
+    const rate = (c: RecordedCall) =>
+      bucketOf(c) === OANDA_USER_FETCH_RATE_LIMIT.bucket
+        ? json([{ allowed: false, retry_after_seconds: 30 }])
+        : json([{ allowed: true, retry_after_seconds: 0 }]);
+    const { result } = await run(post(valid()), { rate });
+    const body = await result.json();
+    assertEquals([result.status, body.source, urls.length], [200, 'twelvedata', 0]);
+  });
+});
+
+Deno.test('crypto never asks OANDA', async () => {
+  await withOanda(oandaOk, async (urls) => {
+    await run(post(valid({ symbol: 'BTCUSD' })));
+    assertEquals(urls.length, 0);
   });
 });
 

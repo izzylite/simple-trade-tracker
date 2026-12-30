@@ -86,6 +86,7 @@ Deno.test('parseCandleRequest: accepts a 1-day 5-min window, resolves both symbo
   assertEquals(r.value, {
     symbol: 'EURUSD',
     providerSymbol: 'EURUSD=X',
+    oandaInstrument: 'EUR_USD',
     tvSymbol: 'OANDA:EURUSD',
     interval: '5min',
     fromMs: FROM,
