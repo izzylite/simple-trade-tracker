@@ -48,7 +48,9 @@ import {
 export type { CandleSource };
 
 export interface CandleHistoryRequest {
-  /** Yahoo-format symbol (the wrapper translates internally). */
+  /** Yahoo-format symbol (the wrapper translates internally). With
+   *  `fetchCandles` it is only the cache key, so use a key no other source
+   *  writes (e.g. the TradingView symbol). */
   symbol: string;
   interval: CandleInterval;
   startDate?: string;
@@ -72,6 +74,10 @@ export interface CandleHistoryRequest {
    *  turned into null), so a caller can veto provider spend, e.g. a budget
    *  limit. Unset = behaviour unchanged. */
   beforeProviderFetch?: () => Promise<void>;
+  /** Replaces the Twelve → Yahoo chain for this request's provider fetches,
+   *  which then get explicit UTC startDate/endDate ("YYYY-MM-DD HH:mm:ss").
+   *  Null = unavailable (nothing is cached). */
+  fetchCandles?: (req: CandleHistoryRequest) => Promise<CandleHistoryResult | null>;
 }
 
 export interface CandleHistoryResult {
@@ -93,7 +99,7 @@ const TODAY_STALE_GRACE_MS = 30_000;
 /** Parse "YYYY-MM-DD" or "YYYY-MM-DD HH:mm:ss" → UTC ms (or NaN).
  *  A zone-less date-time is read as UTC explicitly (Date.parse would use
  *  the host zone; the edge runtime is UTC, local dev machines may not be). */
-function parseDateMs(d: string): number {
+export function parseDateMs(d: string): number {
   const iso = d.includes(" ") ? d.replace(" ", "T") : d;
   const zoneless = /T\d{2}:\d{2}(:\d{2}(\.\d+)?)?$/.test(iso);
   const ms = Date.parse(zoneless ? `${iso}Z` : iso);
@@ -160,6 +166,7 @@ async function fetchFromProviders(
   req: CandleHistoryRequest,
 ): Promise<CandleHistoryResult | null> {
   if (req.beforeProviderFetch) await req.beforeProviderFetch();
+  if (req.fetchCandles) return req.fetchCandles(req);
   const twelve = await fetchTimeSeries(req.symbol, {
     interval: req.interval,
     outputsize: req.outputsize,

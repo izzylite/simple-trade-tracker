@@ -2,7 +2,9 @@
  * Market Candles Edge Function
  *
  * Serves OHLC candles for the trade price chart. A thin authenticated wrapper
- * over getMarketHistory (Twelve Data → Yahoo, shared per-UTC-day candle_cache).
+ * over getMarketHistory with a shared per-UTC-day candle_cache. TradingView
+ * (OANDA/Coinbase feeds, _shared/tradingview.ts) is the primary source; when it
+ * has no answer the Twelve Data → Yahoo chain serves the same request.
  *
  * Request:  POST { symbol, interval, from, to }   (see request.ts for the rules)
  * Response: 200 { candles, interval, source }
@@ -31,7 +33,13 @@ import {
   parseJsonBody,
 } from '../_shared/supabase.ts';
 import { checkRateLimit, rateLimitedResponse, type RateLimitPolicy } from '../_shared/rateLimit.ts';
-import { getMarketHistory, msToApiDate } from '../_shared/candleCache.ts';
+import {
+  type CandleHistoryRequest,
+  getMarketHistory,
+  msToApiDate,
+  parseDateMs,
+} from '../_shared/candleCache.ts';
+import { fetchTradingViewCandles, type TradingViewDeps } from '../_shared/tradingview.ts';
 import {
   globalRateLimitFromEnv,
   ProviderBudgetExceededError,
@@ -93,15 +101,46 @@ async function enforceUserRateLimit(admin: ServiceClient, userId: string) {
 
 type ProviderGate = () => Promise<void>;
 
-function loadHistory(
-  admin: ServiceClient,
-  r: CandleRequest,
-  interval: ChartInterval,
-  gate: ProviderGate,
-) {
-  return getMarketHistory(admin, {
-    symbol: r.providerSymbol,
+/** Test seam: index.test.ts swaps in a fake TradingView socket. */
+export const tradingViewDeps: TradingViewDeps = {};
+
+/** The cache's provider fetch, answered by TradingView for `tvSymbol`. */
+function tradingViewFetcher(tvSymbol: string) {
+  return async (q: CandleHistoryRequest) => {
+    if (!q.startDate || !q.endDate) return null;
+    const candles = await fetchTradingViewCandles(
+      tvSymbol,
+      q.interval,
+      parseDateMs(q.startDate),
+      parseDateMs(q.endDate),
+      tradingViewDeps,
+    );
+    return candles === null ? null : { candles, source: 'tradingview' as const };
+  };
+}
+
+/**
+ * TradingView, cached under its own symbol key so its rows never mix with
+ * Twelve/Yahoo ones. Not budget-gated: the provider budget protects Twelve
+ * Data's credits, and the per-user limit already bounds TradingView calls.
+ */
+async function loadTradingView(admin: ServiceClient, r: CandleRequest, interval: ChartInterval) {
+  if (!r.tvSymbol) return null;
+  const result = await getMarketHistory(admin, {
+    ...historyWindow(r),
+    symbol: r.tvSymbol,
     interval,
+    fetchCandles: tradingViewFetcher(r.tvSymbol),
+  });
+  if (!result) {
+    log('market-candles tradingview unavailable', 'warn', { symbol: r.symbol, interval });
+  }
+  return result;
+}
+
+/** The window and cache options shared by every source. */
+function historyWindow(r: CandleRequest) {
+  return {
     startDate: msToApiDate(r.fromMs),
     endDate: msToApiDate(r.toMs),
     // Twelve returns bar times in this zone; toChartCandles reads them as UTC.
@@ -110,15 +149,28 @@ function loadHistory(
     period1: Math.floor(r.fromMs / 1000),
     period2: Math.floor(r.toMs / 1000),
     todayTtlSeconds: TODAY_TTL_SECONDS,
+  };
+}
+
+function loadHistory(
+  admin: ServiceClient,
+  r: CandleRequest,
+  interval: ChartInterval,
+  gate: ProviderGate,
+) {
+  return getMarketHistory(admin, {
+    ...historyWindow(r),
+    symbol: r.providerSymbol,
+    interval,
     // Counts the provider buckets only when a provider is actually about to be called.
     beforeProviderFetch: gate,
   });
 }
 
 /**
- * Requested interval first; on provider failure (null) one retry at the
- * fallback interval. A non-null result, including zero candles, is final. A
- * spent provider budget, per-user or global (thrown by the pre-fetch hook, on
+ * Requested interval first, TradingView then Twelve/Yahoo; when both have no
+ * answer (null), one retry at the fallback interval. A non-null result,
+ * including zero candles, is final. A spent provider budget, per-user or global (thrown by the pre-fetch hook, on
  * either attempt), is a 429, not a 502.
  */
 async function respondWithCandles(
@@ -133,7 +185,8 @@ async function respondWithCandles(
   const gate = providerBudgetGate(admin, userId, globalRateLimitFromEnv());
   try {
     for (const interval of intervals) {
-      const result = await loadHistory(admin, r, interval, gate);
+      const result = (await loadTradingView(admin, r, interval)) ??
+        (await loadHistory(admin, r, interval, gate));
       if (result) {
         return json({ candles: toChartCandles(result.candles), interval, source: result.source });
       }

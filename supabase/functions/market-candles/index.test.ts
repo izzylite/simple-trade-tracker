@@ -2,6 +2,7 @@
 //   DENO_NO_PACKAGE_JSON=1 deno test --no-check --no-lock --allow-env --allow-read \
 //     --allow-net=registry.npmjs.org market-candles/index.test.ts
 import { assert, assertEquals } from 'https://deno.land/std@0.224.0/assert/mod.ts';
+import { encodeFrame } from '../_shared/tradingview.ts';
 import {
   json,
   loadServeHandler,
@@ -16,7 +17,11 @@ Deno.env.set('SUPABASE_SERVICE_ROLE_KEY', 'sb_secret_service_role_key');
 Deno.env.set('TWELVE_DATA_API_KEY', 'test-twelve-key');
 
 const handler = await loadServeHandler(() => import('./index.ts'));
-const { USER_RATE_LIMIT } = await import('./index.ts');
+const { USER_RATE_LIMIT, tradingViewDeps } = await import('./index.ts');
+// TradingView is off unless a test turns it on (withTradingView): the tests
+// below this line pin the Twelve → Yahoo fallback chain.
+const TV_OFF = () => Promise.reject(new Error('tradingview disabled in tests'));
+tradingViewDeps.connect = TV_OFF;
 const { GLOBAL_RATE_LIMIT, USER_FETCH_RATE_LIMIT } = await import('./providerBudget.ts');
 
 const FROM = Date.UTC(2026, 10, 18, 8, 0, 0); // a past day: never "today"
@@ -389,3 +394,82 @@ Deno.test('global limiter RPC failure alone fails open; user bucket still enforc
   assertEquals(result.status, 200);
   assertEquals(buckets(calls), [USER_RATE_LIMIT.bucket, ...FETCH_BUCKETS]);
 });
+
+// ------------------------------------------------------------ TradingView (primary)
+
+const FIVE_MIN = 300_000;
+/** 5-min bars for the whole test day and the day before (the cache asks for full days). */
+const TV_BARS = Array.from({ length: 576 }, (_, i) => {
+  const t = (Date.UTC(2026, 10, 17) + i * FIVE_MIN) / 1000;
+  return [t, 2400, 2401, 2399, 2400.5, 7];
+});
+
+function tvServer(bars: number[][]) {
+  const sent: string[] = [];
+  const connect = () =>
+    Promise.resolve({
+      send: (text: string) => {
+        sent.push(text);
+        return Promise.resolve();
+      },
+      async *messages() {
+        const series = { sds_1: { s: bars.map((v, i) => ({ i, v })) } };
+        yield encodeFrame('timescale_update', ['cs', series]);
+        yield encodeFrame('series_completed', ['cs', 'sds_1', 's1']);
+      },
+      close: () => {},
+    });
+  return { connect, sent };
+}
+
+async function withTradingView<T>(bars: number[][], fn: (sent: string[]) => Promise<T>) {
+  const server = tvServer(bars);
+  tradingViewDeps.connect = server.connect;
+  try {
+    return await fn(server.sent);
+  } finally {
+    tradingViewDeps.connect = TV_OFF;
+  }
+}
+
+const upsertRows = (calls: RecordedCall[]) =>
+  calls.filter((c) => isCache(c) && c.body?.startsWith('[')).flatMap((c) => JSON.parse(c.body!));
+
+Deno.test('tradingview answers first: source tradingview, no Twelve or Yahoo call', async () => {
+  await withTradingView(TV_BARS, async () => {
+    const { result, calls } = await run(post(valid()));
+    const body = await result.json();
+    assertEquals([result.status, body.source, body.candles.length], [200, 'tradingview', 49]);
+    assertEquals(calls.filter((c) => isTwelve(c) || isYahoo(c)).length, 0);
+  });
+});
+
+Deno.test('tradingview is asked for the OANDA symbol', async () => {
+  await withTradingView(TV_BARS, async (sent) => {
+    await run(post(valid()));
+    assert(sent.some((f) => f.includes('resolve_symbol') && f.includes('OANDA:XAUUSD')));
+  });
+});
+
+Deno.test('tradingview rows are cached under their own symbol key and source', async () => {
+  await withTradingView(TV_BARS, async () => {
+    const { calls } = await run(post(valid()));
+    const rows = upsertRows(calls);
+    assertEquals(rows.map((r) => [r.symbol, r.source]), [['OANDA:XAUUSD', 'tradingview']]);
+  });
+});
+
+Deno.test('a tradingview fetch spends no provider budget (user bucket only)', async () => {
+  await withTradingView(TV_BARS, async () => {
+    const { calls } = await run(post(valid()));
+    assertEquals(calls.filter(isRateRpc).map(bucketOf), [USER_RATE_LIMIT.bucket]);
+  });
+});
+
+Deno.test('tradingview with no history for the window falls back to Twelve Data', async () => {
+  await withTradingView([], async () => {
+    const { result, calls } = await run(post(valid()));
+    assertEquals([(await result.json()).source, calls.filter(isTwelve).length], ['twelvedata', 1]);
+  });
+});
+
