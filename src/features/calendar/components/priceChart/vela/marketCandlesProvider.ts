@@ -9,8 +9,9 @@
  *  - a thrown error reads as an EMPTY answer, and an empty backfill answer ends the
  *    history for good ("genesis") — so closed-market spans are stepped over here.
  *
- * '240' and 'W' are not served: they are merged from 1h and daily candles (see barAggregation),
- * under those intervals' server and depth caps, so every bottom-bar range chip loads.
+ * '240' and 'W' are not served: they are merged from 1h and daily candles (see barAggregation;
+ * 4h follows the symbol's feed session, as TradingView draws it), under those intervals'
+ * server and depth caps, so every bottom-bar range chip loads.
  *
  * Each call walks backward in server-sized windows (≤ 31 days intraday, ≤ 730 days daily,
  * ≤ 2000 bars) on a fixed grid, so a window already fetched is answered by the candle cache,
@@ -141,7 +142,7 @@ async function getBars(ticker: string, timeframe: string, range: BarRange): Prom
   if (!symbol) throw new DataUnavailableError({ reason: 'symbol', symbol: ticker, timeframe });
   const interval = fromVelaTimeframe(timeframe);
   if (!interval) throw refuse(symbol, timeframe, FINEST_TIMEFRAME, DEFAULT_TIMEFRAME);
-  const agg = aggregateOf(timeframe);
+  const agg = aggregateOf(timeframe, symbol);
 
   // Whole minutes, so the windows (and the candle cache keys) repeat within a minute.
   const nowMs = currentMinuteMs();
