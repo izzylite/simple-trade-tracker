@@ -1,6 +1,7 @@
 /**
- * The user's saved Pine scripts, kept in this browser (localStorage). A small, self-owned
- * list: every chart lists them in Vela's Indicators picker and in the Pine panel.
+ * The user's saved Pine scripts, kept in this browser (localStorage) under a key per account,
+ * so another account signed in on the same browser never sees (or runs) them. A small,
+ * self-owned list: every chart lists them in Vela's Indicators picker and in the Pine panel.
  *
  * Storage is best-effort: a corrupt or unavailable store reads as an empty library and a
  * failed write (quota, private mode) reports `false` instead of throwing.
@@ -15,7 +16,12 @@ export interface PineScript {
   updatedAt: number;
 }
 
-export const PINE_STORAGE_KEY = 'journotrades:pine-scripts:v1';
+const STORAGE_PREFIX = 'journotrades:pine-scripts:v2';
+/** The first release's key, shared by every account on the browser: dropped on sight. */
+const LEGACY_KEY = 'journotrades:pine-scripts:v1';
+
+/** The localStorage key holding `userId`'s scripts. */
+export const pineStorageKey = (userId: string) => `${STORAGE_PREFIX}:${userId}`;
 export const MAX_SCRIPTS = 50;
 /** Generous for hand-written indicators (TradingView caps a script near 100k characters). */
 export const MAX_SOURCE_CHARS = 100_000;
@@ -45,10 +51,14 @@ function isPineScript(v: unknown): v is PineScript {
   );
 }
 
-/** Saved scripts, newest first. Never throws. */
-export function loadPineScripts(storage: Storage = window.localStorage): PineScript[] {
+/** `userId`'s saved scripts, newest first. Never throws. */
+export function loadPineScripts(
+  userId: string,
+  storage: Storage = window.localStorage,
+): PineScript[] {
   try {
-    const parsed: unknown = JSON.parse(storage.getItem(PINE_STORAGE_KEY) ?? '[]');
+    storage.removeItem(LEGACY_KEY);
+    const parsed: unknown = JSON.parse(storage.getItem(pineStorageKey(userId)) ?? '[]');
     if (!Array.isArray(parsed)) return [];
     return parsed.filter(isPineScript).sort((a, b) => b.updatedAt - a.updatedAt);
   } catch {
@@ -56,9 +66,9 @@ export function loadPineScripts(storage: Storage = window.localStorage): PineScr
   }
 }
 
-function write(scripts: PineScript[], storage: Storage): boolean {
+function write(userId: string, scripts: PineScript[], storage: Storage): boolean {
   try {
-    storage.setItem(PINE_STORAGE_KEY, JSON.stringify(scripts));
+    storage.setItem(pineStorageKey(userId), JSON.stringify(scripts));
     return true;
   } catch {
     return false;
@@ -74,6 +84,7 @@ export type SaveResult =
  * Errors are short sentences for the panel to show.
  */
 export function savePineScript(
+  userId: string,
   source: string,
   id: string | null = null,
   storage: Storage = window.localStorage,
@@ -85,7 +96,7 @@ export function savePineScript(
     const limit = MAX_SOURCE_CHARS.toLocaleString();
     return { ok: false, error: `Scripts are limited to ${limit} characters.` };
   }
-  const scripts = loadPineScripts(storage);
+  const scripts = loadPineScripts(userId, storage);
   const existing = id ? scripts.find((s) => s.id === id) : undefined;
   if (!existing && scripts.length >= MAX_SCRIPTS) {
     return { ok: false, error: `You can save up to ${MAX_SCRIPTS} scripts. Delete one first.` };
@@ -97,11 +108,15 @@ export function savePineScript(
     updatedAt: now,
   };
   const next = [script, ...scripts.filter((s) => s.id !== script.id)];
-  if (!write(next, storage)) return { ok: false, error: 'Could not save in this browser.' };
+  if (!write(userId, next, storage)) return { ok: false, error: 'Could not save in this browser.' };
   return { ok: true, script };
 }
 
-/** Remove a saved script. False when the store could not be written. */
-export function deletePineScript(id: string, storage: Storage = window.localStorage): boolean {
-  return write(loadPineScripts(storage).filter((s) => s.id !== id), storage);
+/** Remove one of `userId`'s scripts. False when the store could not be written. */
+export function deletePineScript(
+  userId: string,
+  id: string,
+  storage: Storage = window.localStorage,
+): boolean {
+  return write(userId, loadPineScripts(userId, storage).filter((s) => s.id !== id), storage);
 }

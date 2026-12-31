@@ -18,6 +18,8 @@ interface PineScriptsDialogProps {
   onClose: () => void;
   /** The chart scripts run on; null while it is not ready. */
   chart: Vela | null;
+  /** Whose saved scripts to list and save. */
+  userId: string;
 }
 
 const SUBTITLE =
@@ -39,7 +41,7 @@ interface Draft {
 
 const EMPTY_DRAFT: Draft = { id: null, source: '' };
 
-const PineScriptsDialog: React.FC<PineScriptsDialogProps> = ({ open, onClose, chart }) => {
+const PineScriptsDialog: React.FC<PineScriptsDialogProps> = ({ open, onClose, chart, userId }) => {
   const [scripts, setScripts] = useState<PineScript[]>([]);
   const [draft, setDraft] = useState<Draft>(EMPTY_DRAFT);
   const [running, setRunning] = useState(false);
@@ -47,10 +49,10 @@ const PineScriptsDialog: React.FC<PineScriptsDialogProps> = ({ open, onClose, ch
 
   useEffect(() => {
     if (!open) return;
-    setScripts(loadPineScripts());
+    setScripts(loadPineScripts(userId));
     setDraft(EMPTY_DRAFT);
     setError(null);
-  }, [open]);
+  }, [open, userId]);
 
   /** Run `source` on the chart; on success save it (as `id` when editing) and close. */
   const run = useCallback(
@@ -61,7 +63,7 @@ const PineScriptsDialog: React.FC<PineScriptsDialogProps> = ({ open, onClose, ch
       try {
         const result = await chart.runIndicator(source, { language: 'pine' });
         if (!result.ok) return setError(errorText(result.error));
-        const saved = savePineScript(source, id);
+        const saved = savePineScript(userId, source, id);
         if (!saved.ok) return setError(`Added to the chart, but not saved: ${saved.error}`);
         onClose();
       } catch (err) {
@@ -70,12 +72,14 @@ const PineScriptsDialog: React.FC<PineScriptsDialogProps> = ({ open, onClose, ch
         setRunning(false);
       }
     },
-    [chart, onClose],
+    [chart, onClose, userId],
   );
 
   const remove = (script: PineScript) => {
-    if (!deletePineScript(script.id)) return setError('Could not update this browser’s storage.');
-    setScripts(loadPineScripts());
+    if (!deletePineScript(userId, script.id)) {
+      return setError('Could not update this browser’s storage.');
+    }
+    setScripts(loadPineScripts(userId));
     if (draft.id === script.id) setDraft(EMPTY_DRAFT);
   };
 
@@ -121,8 +125,8 @@ const PineScriptsDialog: React.FC<PineScriptsDialogProps> = ({ open, onClose, ch
             sx={{ '& textarea': { fontFamily: MONO_FONT, fontSize: 13, lineHeight: 1.5 } }}
           />
           <Typography sx={{ mt: 0.75, fontSize: 12, color: 'text.secondary' }}>
-            Pine Script v5 and v6. The first run downloads the script engine, so it can take a
-            few seconds.
+            Pine Script v5 or v6: keep the //@version line. The first run downloads the script
+            engine, so it can take a few seconds.
           </Typography>
         </Box>
         {error && <Alert severity="error">{error}</Alert>}

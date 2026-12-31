@@ -1,5 +1,6 @@
 import type { ExecutionHandlers, ExecutionRequest, PreparedScript } from '@luxalgo/vela';
 import {
+  assertPineSource,
   LazyPineEngine,
   PINE_CAPABILITIES,
   type PineEngineLoader,
@@ -10,6 +11,7 @@ import {
 const loaderOf = (worker: unknown): PineEngineLoader => async () => worker as PineWorker;
 const asLoader = (fn: jest.Mock): PineEngineLoader => fn as unknown as PineEngineLoader;
 
+const PINE = '//@version=6\nindicator("t")\nplot(close)';
 const PREPARED = { inputs: [] } as unknown as PreparedScript;
 const SESSION = { stop: jest.fn() };
 
@@ -40,22 +42,22 @@ describe('LazyPineEngine', () => {
   it('loads the real engine on the first prepare and delegates to it', async () => {
     const worker = fakeWorker();
     const engine = new LazyPineEngine(loaderOf(worker));
-    await expect(engine.prepare('src', 'id-1')).resolves.toBe(PREPARED);
-    expect(worker.prepare).toHaveBeenCalledWith('src', 'id-1');
+    await expect(engine.prepare(PINE, 'id-1')).resolves.toBe(PREPARED);
+    expect(worker.prepare).toHaveBeenCalledWith(PINE, 'id-1');
   });
 
   it('loads it once for every later script', async () => {
     const load = jest.fn(async () => fakeWorker());
     const engine = new LazyPineEngine(asLoader(load));
-    await Promise.all([engine.prepare('a', '1'), engine.prepare('b', '2')]);
-    await engine.prepare('c', '3');
+    await Promise.all([engine.prepare(PINE, '1'), engine.prepare(PINE, '2')]);
+    await engine.prepare(PINE, '3');
     expect(load).toHaveBeenCalledTimes(1);
   });
 
   it('executes on the loaded engine', async () => {
     const worker = fakeWorker();
     const engine = new LazyPineEngine(loaderOf(worker));
-    await engine.prepare('src', 'id');
+    await engine.prepare(PINE, 'id');
     expect(engine.execute(req, handlers)).toBe(SESSION);
   });
 
@@ -71,14 +73,14 @@ describe('LazyPineEngine', () => {
       .mockRejectedValueOnce(new Error('offline'))
       .mockResolvedValueOnce(worker);
     const engine = new LazyPineEngine(asLoader(load));
-    await expect(engine.prepare('src', '1')).rejects.toThrow('offline');
-    await expect(engine.prepare('src', '2')).resolves.toBe(PREPARED);
+    await expect(engine.prepare(PINE, '1')).rejects.toThrow('offline');
+    await expect(engine.prepare(PINE, '2')).resolves.toBe(PREPARED);
   });
 
   it('terminate stops the loaded engine', async () => {
     const worker = fakeWorker();
     const engine = new LazyPineEngine(loaderOf(worker));
-    await engine.prepare('src', 'id');
+    await engine.prepare(PINE, 'id');
     engine.terminate();
     expect(worker.terminate).toHaveBeenCalled();
   });
@@ -92,10 +94,36 @@ describe('LazyPineEngine', () => {
           resolveLoad = resolve;
         }),
     );
-    const preparing = engine.prepare('src', 'id');
+    const preparing = engine.prepare(PINE, 'id');
     engine.terminate();
     resolveLoad(worker as unknown as PineWorker);
     await preparing;
     expect(worker.terminate).toHaveBeenCalled();
+  });
+
+  it('refuses a script without a //@version line before loading anything (raw JS)', async () => {
+    const load = jest.fn();
+    const engine = new LazyPineEngine(asLoader(load));
+    await expect(engine.prepare('fetch("https://evil.example")', 'id')).rejects.toThrow(
+      'Add //@version=5 or //@version=6',
+    );
+    expect(load).not.toHaveBeenCalled();
+  });
+});
+
+describe('assertPineSource', () => {
+  it.each(['//@version=5\nplot(close)', '// @version = 6\nplot(close)', 'x\n//@version=6'])(
+    'accepts %j',
+    (source) => {
+      expect(() => assertPineSource(source)).not.toThrow();
+    },
+  );
+
+  it('refuses Pine v4 (unsupported)', () => {
+    expect(() => assertPineSource('//@version=4\nstudy("x")')).toThrow('v4 is not supported');
+  });
+
+  it('refuses a version marker that is not alone on its line', () => {
+    expect(() => assertPineSource('x = 1 //@version=6')).toThrow('Add //@version');
   });
 });

@@ -7,6 +7,7 @@ import { loadPineScripts, savePineScript } from './pineLibrary';
 import PineScriptsDialog from './PineScriptsDialog';
 
 const EMA = '//@version=6\nindicator("EMA ribbon", overlay=true)\nplot(ta.ema(close, 20))';
+const U = 'user-1';
 const OK = { ok: true, handle: {}, error: null, context: null };
 
 function setup(run: jest.Mock = jest.fn(async () => OK), chart: Vela | null = null) {
@@ -14,7 +15,7 @@ function setup(run: jest.Mock = jest.fn(async () => OK), chart: Vela | null = nu
   const fake = chart ?? ({ runIndicator: run } as unknown as Vela);
   render(
     <ThemeProvider theme={createAppTheme('dark')}>
-      <PineScriptsDialog open onClose={onClose} chart={fake} />
+      <PineScriptsDialog open onClose={onClose} chart={fake} userId={U} />
     </ThemeProvider>,
   );
   return { run, onClose };
@@ -33,7 +34,7 @@ describe('PineScriptsDialog', () => {
     fireEvent.click(footerAdd());
     await waitFor(() => expect(onClose).toHaveBeenCalled());
     expect(run).toHaveBeenCalledWith(EMA, { language: 'pine' });
-    expect(loadPineScripts().map((s) => s.name)).toEqual(['EMA ribbon']);
+    expect(loadPineScripts(U).map((s) => s.name)).toEqual(['EMA ribbon']);
   });
 
   it('shows the first line of a script error, saves nothing, and stays open', async () => {
@@ -48,7 +49,7 @@ describe('PineScriptsDialog', () => {
     fireEvent.click(footerAdd());
     const alert = await screen.findByRole('alert');
     expect(alert).toHaveTextContent('line 3: undeclared identifier "foo"');
-    expect([loadPineScripts(), onClose.mock.calls.length]).toEqual([[], 0]);
+    expect([loadPineScripts(U), onClose.mock.calls.length]).toEqual([[], 0]);
   });
 
   it('keeps Add to chart disabled until a script is pasted', () => {
@@ -57,14 +58,14 @@ describe('PineScriptsDialog', () => {
   });
 
   it('lists saved scripts and re-adds one with a click', async () => {
-    savePineScript(EMA);
+    savePineScript(U, EMA);
     const { run } = setup();
     fireEvent.click(screen.getAllByRole('button', { name: 'Add to chart' })[0]);
     await waitFor(() => expect(run).toHaveBeenCalledWith(EMA, { language: 'pine' }));
   });
 
   it('edits a saved script in place', async () => {
-    const saved = savePineScript(EMA);
+    const saved = savePineScript(U, EMA);
     const id = saved.ok ? saved.script.id : '';
     const { onClose } = setup();
     fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
@@ -72,14 +73,14 @@ describe('PineScriptsDialog', () => {
     paste('indicator("EMA ribbon v2")');
     fireEvent.click(screen.getByRole('button', { name: 'Save and add to chart' }));
     await waitFor(() => expect(onClose).toHaveBeenCalled());
-    expect(loadPineScripts().map((s) => [s.id, s.name])).toEqual([[id, 'EMA ribbon v2']]);
+    expect(loadPineScripts(U).map((s) => [s.id, s.name])).toEqual([[id, 'EMA ribbon v2']]);
   });
 
   it('deletes a saved script', () => {
-    savePineScript(EMA);
+    savePineScript(U, EMA);
     setup();
     fireEvent.click(screen.getByRole('button', { name: 'Delete EMA ribbon' }));
     expect(screen.queryByText('EMA ribbon')).toBeNull();
-    expect(loadPineScripts()).toEqual([]);
+    expect(loadPineScripts(U)).toEqual([]);
   });
 });

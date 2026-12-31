@@ -2,12 +2,14 @@ import { savePineScript } from './pineLibrary';
 import { LazyPineEngine } from './lazyPineEngine';
 import { createPineSession, PINE_CATEGORY, pineManifest } from './workspacePine';
 
+const U = 'user-1';
+
 beforeEach(() => window.localStorage.clear());
 
 describe('pineManifest', () => {
   it('lists saved scripts as picker-only Pine entries in their own group', () => {
-    savePineScript('indicator("EMA ribbon")');
-    expect(pineManifest()).toEqual([
+    savePineScript(U, 'indicator("EMA ribbon")');
+    expect(pineManifest(U)).toEqual([
       {
         name: 'EMA ribbon',
         script: 'indicator("EMA ribbon")',
@@ -19,22 +21,22 @@ describe('pineManifest', () => {
   });
 
   it('suffixes repeated names (picker rows go by name)', () => {
-    savePineScript('indicator("Same")', null, window.localStorage, 1);
-    savePineScript('indicator("Same") // v2', null, window.localStorage, 2);
-    expect(pineManifest().map((e) => e.name)).toEqual(['Same', 'Same (2)']);
+    savePineScript(U, 'indicator("Same")', null, window.localStorage, 1);
+    savePineScript(U, 'indicator("Same") // v2', null, window.localStorage, 2);
+    expect(pineManifest(U).map((e) => e.name)).toEqual(['Same', 'Same (2)']);
   });
 });
 
 describe('createPineSession', () => {
   it('creates one lazy Pine engine per chart', () => {
-    const session = createPineSession();
+    const session = createPineSession(U);
     const a = session.engines.pine();
     const b = session.engines.pine();
     expect([a instanceof LazyPineEngine, a !== b]).toEqual([true, true]);
   });
 
   it('terminates every engine it created', () => {
-    const session = createPineSession();
+    const session = createPineSession(U);
     const engines = [session.engines.pine(), session.engines.pine()] as LazyPineEngine[];
     const spies = engines.map((e) => jest.spyOn(e, 'terminate'));
     session.terminate();
@@ -42,8 +44,8 @@ describe('createPineSession', () => {
   });
 
   it('resolves the indicator manifest from the saved scripts', async () => {
-    savePineScript('indicator("EMA ribbon")');
-    const manifest = await createPineSession().indicators();
+    savePineScript(U, 'indicator("EMA ribbon")');
+    const manifest = await createPineSession(U).indicators();
     expect(manifest.map((e) => e.name)).toEqual(['EMA ribbon']);
   });
 });
