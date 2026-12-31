@@ -220,6 +220,10 @@ async function getSymbolInfo(ticker: string): Promise<SymbolInfo | undefined> {
   const decimals = pricePrecision(symbol);
   return {
     ticker: symbol,
+    // Pine's `syminfo.tickerid` / `syminfo.prefix`: without them `request.security(
+    // syminfo.tickerid, …)` asks for no symbol and every higher-timeframe value is na.
+    tickerid: `${PROVIDER_NAME}:${symbol}`,
+    prefix: PROVIDER_NAME,
     type: symbolType(symbol),
     timezone: 'Etc/UTC',
     timeframes: { finest: FINEST_TIMEFRAME, default: DEFAULT_TIMEFRAME, list: VELA_TIMEFRAMES },
