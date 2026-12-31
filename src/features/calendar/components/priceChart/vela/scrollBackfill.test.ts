@@ -11,10 +11,11 @@ const view = (fromOldest: number) => ({
 
 function setup() {
   const fake = fakeVelaChart();
-  const unfollow = followScrollBackfill(fake.chart);
+  const onLoading = jest.fn();
+  const unfollow = followScrollBackfill(fake.chart, onLoading);
   const complete = (reason: string, barsLoaded = 5000) =>
     fake.emit('history:complete', { reason, oldestTime: OLDEST, barsLoaded });
-  return { ...fake, unfollow, complete };
+  return { ...fake, unfollow, complete, onLoading };
 }
 
 describe('followScrollBackfill', () => {
@@ -86,5 +87,47 @@ describe('followScrollBackfill', () => {
     unfollow();
     emit('viewport:changed', view(0));
     expect(setMarket).not.toHaveBeenCalled();
+  });
+
+  describe('loading signal (the history pill)', () => {
+    it('turns on when a deepening starts and off when it lands', () => {
+      const { emit, complete, onLoading } = setup();
+      complete('depth');
+      emit('viewport:changed', view(0));
+      complete('depth');
+      expect(onLoading.mock.calls).toEqual([[true], [false]]);
+    });
+
+    it('turns off when the load fails', () => {
+      const { emit, complete, onLoading } = setup();
+      complete('depth');
+      emit('viewport:changed', view(0));
+      complete('aborted');
+      expect(onLoading).toHaveBeenLastCalledWith(false);
+    });
+
+    it('turns off on a market switch mid-load', () => {
+      const { emit, complete, onLoading } = setup();
+      complete('depth');
+      emit('viewport:changed', view(0));
+      emit('load:start', { symbol: 'XAUUSD', timeframe: '60', firstLoad: false });
+      expect(onLoading).toHaveBeenLastCalledWith(false);
+    });
+
+    it('turns off when unfollowed mid-load', () => {
+      const { emit, complete, onLoading, unfollow } = setup();
+      complete('depth');
+      emit('viewport:changed', view(0));
+      unfollow();
+      expect(onLoading).toHaveBeenLastCalledWith(false);
+    });
+
+    it('stays silent when nothing is fetched', () => {
+      const { emit, complete, onLoading } = setup();
+      complete('depth');
+      emit('viewport:changed', view(10 * DAY));
+      complete('depth');
+      expect(onLoading).not.toHaveBeenCalled();
+    });
   });
 });

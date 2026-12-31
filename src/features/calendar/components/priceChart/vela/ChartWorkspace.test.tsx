@@ -1,5 +1,5 @@
 import React, { StrictMode } from 'react';
-import { act, render, screen } from '@testing-library/react';
+import { act, render, screen, waitForElementToBeRemoved } from '@testing-library/react';
 import { ThemeProvider } from '@mui/material/styles';
 import { createAppTheme } from 'theme';
 import { getPriceChartColors } from '../priceChartStyle';
@@ -273,6 +273,19 @@ describe('ChartWorkspace', () => {
     expect(onMarketChange).not.toHaveBeenCalled();
     act(() => chart.emit('load:start', { symbol: 'GBPUSD', timeframe: '15', firstLoad: false }));
     expect(onMarketChange).toHaveBeenLastCalledWith({ symbol: 'GBPUSD', interval: '15min' });
+  });
+
+  it('shows the history pill while scrolling back loads older candles', async () => {
+    render(ui());
+    const chart = workspace().chart;
+    const oldest = Date.UTC(2026, 10, 1);
+    const loaded = { oldestTime: oldest, barsLoaded: 5000 };
+    act(() => chart.emit('history:complete', { reason: 'depth', ...loaded }));
+    expect(screen.queryByText('Loading older candles…')).toBeNull();
+    act(() => chart.emit('viewport:changed', { from: oldest, to: oldest + 86_400_000 }));
+    expect(screen.getByRole('status')).toHaveTextContent('Loading older candles…');
+    act(() => chart.emit('history:complete', { reason: 'depth', ...loaded }));
+    await waitForElementToBeRemoved(() => screen.queryByRole('status'));
   });
 
   it('ignores a market change to a timeframe the app does not serve', () => {
