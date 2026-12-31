@@ -25,8 +25,11 @@ const RAIL_GROUPS = [1, 7, 5];
 const TOPBAR_LEFT = [60, 16, 26, 16, 84, 62, 48];
 const TOPBAR_RIGHT = 4;
 
+/** A slow, faint sweep: the skeleton sits behind a chart that is about to appear. */
+const SUBTLE_SWEEP_SX = { animationDuration: '2.4s' };
+
 const Block: React.FC<{ w: number | string; h: number | string; r?: number }> = ({ w, h, r = 4 }) => (
-  <Shimmer width={w} height={h} borderRadius={r} />
+  <Shimmer width={w} height={h} borderRadius={r} intensity="low" sx={SUBTLE_SWEEP_SX} />
 );
 
 const borderSx = (side: 'Top' | 'Bottom' | 'Left' | 'Right') => ({
