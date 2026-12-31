@@ -11,17 +11,17 @@ const candle = (time: number): ChartCandle => ({ time, open: 1, high: 2, low: 0,
 describe('DEPTH_CAP_MS', () => {
   it('holds the per-timeframe history depth', () => {
     expect(DEPTH_CAP_MS).toEqual({
-      '1min': 7 * DAY_MS,
-      '5min': 31 * DAY_MS,
-      '15min': 93 * DAY_MS,
-      '30min': 186 * DAY_MS,
-      '1h': 365 * DAY_MS,
-      '1day': 3650 * DAY_MS,
+      '1min': 31 * DAY_MS,
+      '5min': 365 * DAY_MS,
+      '15min': 2 * 365 * DAY_MS,
+      '30min': 3 * 365 * DAY_MS,
+      '1h': 5 * 365 * DAY_MS,
+      '1day': 20 * 365 * DAY_MS,
     });
   });
 
   it('gives the floor as now minus the cap', () => {
-    expect(depthFloorMs('1min', NOW)).toBe(NOW - 7 * DAY_MS);
+    expect(depthFloorMs('1min', NOW)).toBe(NOW - 31 * DAY_MS);
   });
 });
 

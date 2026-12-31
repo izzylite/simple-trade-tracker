@@ -10,14 +10,19 @@ import type { ChartCandle } from '../../../services/candleService';
 import { chunkSpanMs, SERVER_MAX_BARS } from '../../../utils/chartHistory';
 import { DAY_MS, type ChartInterval, type ChartWindow } from '../../../utils/priceChartWindow';
 
-/** How far back from now one chart may fetch, per candle size. */
+/**
+ * How far back from now one chart may fetch, per candle size: where scrolling left stops
+ * (scrollBackfill). OANDA has years at every interval; these bound the shared candle cache
+ * (~20 bytes per candle, rows unread for 90 days are purged) and one chart's request burst.
+ * '240' and 'W' are built from 1h and daily candles, so they share those caps.
+ */
 export const DEPTH_CAP_MS: Record<ChartInterval, number> = {
-  '1min': 7 * DAY_MS,
-  '5min': 31 * DAY_MS,
-  '15min': 93 * DAY_MS,
-  '30min': 186 * DAY_MS,
-  '1h': 365 * DAY_MS,
-  '1day': 3650 * DAY_MS,
+  '1min': 31 * DAY_MS,
+  '5min': 365 * DAY_MS,
+  '15min': 2 * 365 * DAY_MS,
+  '30min': 3 * 365 * DAY_MS,
+  '1h': 5 * 365 * DAY_MS,
+  '1day': 20 * 365 * DAY_MS,
 };
 
 /** The oldest time a chart of `interval` may fetch. */
