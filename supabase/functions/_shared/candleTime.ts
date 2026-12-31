@@ -1,6 +1,5 @@
 /**
- * Candle time helpers shared by the session-based feeds (TradingView, OANDA).
- * Pure: no I/O.
+ * Candle time helpers for session-based feeds (OANDA). Pure: no I/O.
  */
 import type { Candle } from "./twelvedata.ts";
 
@@ -20,7 +19,7 @@ export function toCandleDatetime(ms: number, daily: boolean): string {
 
 /**
  * Daily bars are relabelled to their TRADING day at 00:00 UTC: an FX bar that
- * opens Sun 22:00 UTC is Monday's bar (how TradingView shows it). This keeps the
+ * opens Sun 22:00 UTC is Monday's bar (how OANDA's own charts label it). This keeps the
  * forming bar in today's UTC bucket, so the per-day cache never stores it as a
  * complete past day. Bars opening in the first half of a UTC day (crypto 00:00,
  * European sessions) keep their own date.

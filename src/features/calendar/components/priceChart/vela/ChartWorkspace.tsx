@@ -74,11 +74,20 @@ function candleColorOptions(theme: Theme) {
   return { upColor: colors.upCandle, downColor: colors.downCandle };
 }
 
+/**
+ * Bars each chart loads. Vela loads a fixed depth (`bars`, default 500) and never fetches
+ * more when the user scrolls left; only the range chips ask for deeper loads. 500 bars is
+ * about five trading days at 15m, so older history looked missing. 5000 is Vela's largest
+ * single load: ~52 days at 15m, ~7 months at 1h, the depth cap at daily.
+ */
+export const DEFAULT_BARS = 5000;
+
 function workspaceOptions({ symbol, interval, visibleRange, theme }: Seed): VelaWorkspaceOptions {
   return {
     layout: false,
     symbol,
     timeframe: toVelaTimeframe(interval),
+    bars: DEFAULT_BARS,
     ...(visibleRange && { visibleRange }),
     providers: { [PROVIDER_NAME]: () => createMarketCandlesProvider() },
     timeframes: [...VELA_TIMEFRAMES],

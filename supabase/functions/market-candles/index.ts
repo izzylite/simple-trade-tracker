@@ -2,9 +2,9 @@
  * Market Candles Edge Function
  *
  * Serves OHLC candles for the trade price chart. A thin authenticated wrapper
- * over getMarketHistory with a shared per-UTC-day candle_cache. The primary
- * sources (sources.ts: OANDA's API, then TradingView) are tried first; when none
- * answers, the Twelve Data → Yahoo chain serves the same request.
+ * over getMarketHistory with a shared per-UTC-day candle_cache. OANDA's API
+ * (sources.ts) is tried first; when it has no answer, the Twelve Data → Yahoo
+ * chain serves the same request.
  *
  * Request:  POST { symbol, interval, from, to }   (see request.ts for the rules)
  * Response: 200 { candles, interval, source }
@@ -40,21 +40,17 @@ import {
   OANDA_GLOBAL_RATE_LIMIT,
   OANDA_USER_FETCH_RATE_LIMIT,
   providerBudgetGate,
-  TV_GLOBAL_RATE_LIMIT,
-  TV_USER_FETCH_RATE_LIMIT,
 } from './providerBudget.ts';
 import {
   historyWindow,
   loadFromSource,
   oandaDeps,
+  oandaSource,
   type ProviderGate,
-  primarySources,
-  type SourceGates,
-  tradingViewDeps,
 } from './sources.ts';
 
-// Test seams, re-exported so tests reach them through the handler's module.
-export { oandaDeps, tradingViewDeps };
+// Test seam, re-exported so tests reach it through the handler's module.
+export { oandaDeps };
 import {
   type CandleRequest,
   type ChartInterval,
@@ -121,19 +117,12 @@ function loadHistory(
   });
 }
 
-function sourceGates(admin: ServiceClient, userId: string): SourceGates {
-  return {
-    oanda: providerBudgetGate(admin, userId, OANDA_GLOBAL_RATE_LIMIT, OANDA_USER_FETCH_RATE_LIMIT),
-    tradingView: providerBudgetGate(admin, userId, TV_GLOBAL_RATE_LIMIT, TV_USER_FETCH_RATE_LIMIT),
-  };
-}
-
 /**
- * Requested interval first: each primary source in order, then Twelve/Yahoo;
- * when none answers (null), one retry at the fallback interval. A non-null result,
+ * Requested interval first: OANDA, then Twelve/Yahoo; when neither answers
+ * (null), one retry at the fallback interval. A non-null result,
  * including zero candles, is final. A spent Twelve Data budget, per-user or
  * global (thrown by the pre-fetch hook, on either attempt), is a 429, not a
- * 502; a spent OANDA or TradingView budget only skips that source.
+ * 502; a spent OANDA budget only skips OANDA.
  */
 async function respondWithCandles(
   admin: ServiceClient,
@@ -145,15 +134,13 @@ async function respondWithCandles(
   );
   // Built once per request, so the budget env var is read once per invocation.
   const gate = providerBudgetGate(admin, userId, globalRateLimitFromEnv());
-  const sources = primarySources(r, sourceGates(admin, userId));
+  const oandaGate =
+    providerBudgetGate(admin, userId, OANDA_GLOBAL_RATE_LIMIT, OANDA_USER_FETCH_RATE_LIMIT);
+  const oanda = oandaSource(r, oandaGate);
   try {
     for (const interval of intervals) {
-      let result = null;
-      for (const src of sources) {
-        result = await loadFromSource(admin, r, interval, src);
-        if (result) break;
-      }
-      result ??= await loadHistory(admin, r, interval, gate);
+      const result = (oanda && (await loadFromSource(admin, r, interval, oanda))) ??
+        (await loadHistory(admin, r, interval, gate));
       if (result) {
         return json({ candles: toChartCandles(result.candles), interval, source: result.source });
       }

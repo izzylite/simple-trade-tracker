@@ -2,7 +2,7 @@
 //   DENO_NO_PACKAGE_JSON=1 deno test --no-check --no-lock --allow-env _shared/oanda.test.ts
 //
 // OANDA's HTTP API is faked through deps.fetch; nothing here touches the network.
-import { assert, assertEquals, assertRejects } from "https://deno.land/std@0.224.0/assert/mod.ts";
+import { assertEquals, assertRejects } from "https://deno.land/std@0.224.0/assert/mod.ts";
 import { fetchOandaCandles, toCandles } from "./oanda.ts";
 import { CHART_SYMBOLS, OANDA_INSTRUMENTS } from "./chartSymbols.ts";
 
@@ -63,10 +63,27 @@ Deno.test("daily: asks from the evening before, relabels to the trading day", as
   assertEquals(candles?.map((c) => c.datetime), ["2026-12-28"]);
 });
 
-Deno.test("`to` never goes past now (OANDA rejects future times)", async () => {
+Deno.test("`to` stays 5 s behind now (OANDA rejects a `to` past its clock)", async () => {
   const api = fakeApi(() => ok([]));
   await fetchWith(api.fetchFn, "1h", NOW - HOUR, NOW + 10 * HOUR);
-  assertEquals(Number(api.urls[0].searchParams.get("to")), NOW / 1000);
+  assertEquals(Number(api.urls[0].searchParams.get("to")), NOW / 1000 - 5);
+});
+
+Deno.test("`to` and `from` are whole seconds rounded down, never up", async () => {
+  const api = fakeApi(() => ok([]));
+  await fetchOandaCandles("EUR_USD", "1h", START + 400, END, {
+    fetch: api.fetchFn,
+    token: "t",
+    nowMs: () => NOW + 5_999,
+  });
+  const q = api.urls[0].searchParams;
+  assertEquals([q.get("from"), q.get("to")], [String(START / 1000), String(END / 1000 + 1)]);
+});
+
+Deno.test("a window that only opened in the last few seconds is [] without a request", async () => {
+  const api = fakeApi(() => ok([]));
+  const candles = await fetchWith(api.fetchFn, "1h", NOW - 2_000, NOW);
+  assertEquals([candles, api.urls.length], [[], 0]);
 });
 
 Deno.test("a window over 5000 candle slots is split into consecutive requests", async () => {
@@ -122,8 +139,6 @@ Deno.test("toCandles drops candles with missing or non-numeric prices", () => {
   assertEquals(toCandles([bad, { time: `${START / 1000}` }], "1h"), []);
 });
 
-Deno.test("every non-crypto chartable symbol has an OANDA instrument; crypto has none", () => {
-  const missing = Object.keys(CHART_SYMBOLS).filter((s) => !Object.hasOwn(OANDA_INSTRUMENTS, s));
-  assertEquals(missing.sort(), ["BTCUSD", "ETHUSD"]);
-  assert(Object.keys(OANDA_INSTRUMENTS).every((s) => Object.hasOwn(CHART_SYMBOLS, s)));
+Deno.test("every chartable symbol has an OANDA instrument, and only those", () => {
+  assertEquals(Object.keys(OANDA_INSTRUMENTS).sort(), Object.keys(CHART_SYMBOLS).sort());
 });

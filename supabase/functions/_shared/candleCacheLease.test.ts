@@ -178,7 +178,7 @@ Deno.test("a successful fetch keeps the lease (no hand-back)", async () => {
   const { db, tDay } = staleToday(70_000);
   await historyWith(db, {
     fetchCandles: () =>
-      Promise.resolve({ candles: [bar(`${tDay} 00:00:00`, 6)], source: "tradingview" as const }),
+      Promise.resolve({ candles: [bar(`${tDay} 00:00:00`, 6)], source: "oanda" as const }),
   });
   assertEquals(db.leaseAttempts().length, 1);
 });

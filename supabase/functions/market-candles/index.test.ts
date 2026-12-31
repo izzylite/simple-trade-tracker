@@ -2,7 +2,6 @@
 //   DENO_NO_PACKAGE_JSON=1 deno test --no-check --no-lock --allow-env --allow-read \
 //     --allow-net=registry.npmjs.org market-candles/index.test.ts
 import { assert, assertEquals } from 'https://deno.land/std@0.224.0/assert/mod.ts';
-import { encodeFrame } from '../_shared/tradingview.ts';
 import {
   json,
   loadServeHandler,
@@ -17,17 +16,11 @@ Deno.env.set('SUPABASE_SERVICE_ROLE_KEY', 'sb_secret_service_role_key');
 Deno.env.set('TWELVE_DATA_API_KEY', 'test-twelve-key');
 
 const handler = await loadServeHandler(() => import('./index.ts'));
-const { USER_RATE_LIMIT, tradingViewDeps, oandaDeps } = await import('./index.ts');
-// TradingView is off unless a test turns it on (withTradingView): the tests
-// below this line pin the Twelve → Yahoo fallback chain.
-const TV_OFF = () => Promise.reject(new Error('tradingview disabled in tests'));
-tradingViewDeps.connect = TV_OFF;
+const { USER_RATE_LIMIT, oandaDeps } = await import('./index.ts');
 const {
   GLOBAL_RATE_LIMIT,
   OANDA_GLOBAL_RATE_LIMIT,
   OANDA_USER_FETCH_RATE_LIMIT,
-  TV_GLOBAL_RATE_LIMIT,
-  TV_USER_FETCH_RATE_LIMIT,
   USER_FETCH_RATE_LIMIT,
 } = await import('./providerBudget.ts');
 
@@ -259,16 +252,11 @@ Deno.test('405 on non-POST and CORS preflight is answered without auth', async (
 
 // ------------------------------------------------------------ rate limiting
 
-// The Twelve-chain buckets only: on an in-reach retry (1h) the primary sources are tried
-// first and count their own buckets, which the OANDA / TradingView tests pin.
-const PRIMARY_BUCKETS = [
-  TV_USER_FETCH_RATE_LIMIT.bucket,
-  TV_GLOBAL_RATE_LIMIT.bucket,
-  OANDA_USER_FETCH_RATE_LIMIT.bucket,
-  OANDA_GLOBAL_RATE_LIMIT.bucket,
-];
+// The Twelve-chain buckets only: OANDA, when configured, is tried first and counts
+// its own buckets, which the OANDA tests pin.
+const OANDA_BUCKETS = [OANDA_USER_FETCH_RATE_LIMIT.bucket, OANDA_GLOBAL_RATE_LIMIT.bucket];
 const buckets = (calls: RecordedCall[]) =>
-  calls.filter(isRateRpc).map(bucketOf).filter((b) => !PRIMARY_BUCKETS.includes(b));
+  calls.filter(isRateRpc).map(bucketOf).filter((b) => !OANDA_BUCKETS.includes(b));
 const globalExhausted = (c: RecordedCall) =>
   json([{ allowed: bucketOf(c) !== GLOBAL_RATE_LIMIT.bucket, retry_after_seconds: 9 }]);
 
@@ -411,110 +399,12 @@ Deno.test('global limiter RPC failure alone fails open; user bucket still enforc
   assertEquals(buckets(calls), [USER_RATE_LIMIT.bucket, ...FETCH_BUCKETS]);
 });
 
-// ------------------------------------------------------------ TradingView (primary)
-
 const FIVE_MIN = 300_000;
-/** 5-min bars for the whole test day and the day before (the cache asks for full days). */
-const TV_BARS = Array.from({ length: 576 }, (_, i) => {
-  const t = (Date.UTC(2026, 10, 17) + i * FIVE_MIN) / 1000;
-  return [t, 2400, 2401, 2399, 2400.5, 7];
-});
-
-function tvServer(bars: number[][]) {
-  const sent: string[] = [];
-  const connect = () =>
-    Promise.resolve({
-      send: (text: string) => {
-        sent.push(text);
-        return Promise.resolve();
-      },
-      async *messages() {
-        const series = { sds_1: { s: bars.map((v, i) => ({ i, v })) } };
-        yield encodeFrame('timescale_update', ['cs', series]);
-        yield encodeFrame('series_completed', ['cs', 'sds_1', 's1']);
-      },
-      close: () => {},
-    });
-  return { connect, sent };
-}
-
-async function withTradingView<T>(bars: number[][], fn: (sent: string[]) => Promise<T>) {
-  const server = tvServer(bars);
-  tradingViewDeps.connect = server.connect;
-  // The test day is weeks old; put the clock inside 5-min anonymous reach.
-  tradingViewDeps.nowMs = () => FROM + 2 * 24 * HOUR;
-  try {
-    return await fn(server.sent);
-  } finally {
-    tradingViewDeps.connect = TV_OFF;
-    delete tradingViewDeps.nowMs;
-  }
-}
 
 const upsertRows = (calls: RecordedCall[]) =>
   calls.filter((c) => isCache(c) && c.body?.startsWith('[')).flatMap((c) => JSON.parse(c.body!));
 
-Deno.test('tradingview answers first: source tradingview, no Twelve or Yahoo call', async () => {
-  await withTradingView(TV_BARS, async () => {
-    const { result, calls } = await run(post(valid()));
-    const body = await result.json();
-    assertEquals([result.status, body.source, body.candles.length], [200, 'tradingview', 49]);
-    assertEquals(calls.filter((c) => isTwelve(c) || isYahoo(c)).length, 0);
-  });
-});
-
-Deno.test('tradingview is asked for the OANDA symbol', async () => {
-  await withTradingView(TV_BARS, async (sent) => {
-    await run(post(valid()));
-    assert(sent.some((f) => f.includes('resolve_symbol') && f.includes('OANDA:XAUUSD')));
-  });
-});
-
-Deno.test('tradingview rows are cached under their own symbol key and source', async () => {
-  await withTradingView(TV_BARS, async () => {
-    const { calls } = await run(post(valid()));
-    const rows = upsertRows(calls);
-    assertEquals(rows.map((r) => [r.symbol, r.source]), [['OANDA:XAUUSD', 'tradingview']]);
-  });
-});
-
-Deno.test('a tradingview fetch counts the TV buckets, never Twelve Data\'s', async () => {
-  await withTradingView(TV_BARS, async () => {
-    const { calls } = await run(post(valid()));
-    assertEquals(calls.filter(isRateRpc).map(bucketOf), [
-      USER_RATE_LIMIT.bucket,
-      TV_USER_FETCH_RATE_LIMIT.bucket,
-      TV_GLOBAL_RATE_LIMIT.bucket,
-    ]);
-  });
-});
-
-Deno.test('spent TradingView budget: no socket, Twelve Data serves (200, not 429)', async () => {
-  await withTradingView(TV_BARS, async (sent) => {
-    const rate = (c: RecordedCall) =>
-      bucketOf(c) === TV_USER_FETCH_RATE_LIMIT.bucket
-        ? json([{ allowed: false, retry_after_seconds: 30 }])
-        : json([{ allowed: true, retry_after_seconds: 0 }]);
-    const { result } = await run(post(valid()), { rate });
-    const body = await result.json();
-    assertEquals([result.status, body.source, sent.length], [200, 'twelvedata', 0]);
-  });
-});
-
-Deno.test('a window beyond TradingView reach spends no TV budget', async () => {
-  const { calls } = await run(post(valid())); // real clock: the test day is beyond 5-min reach
-  const primary = calls.filter(isRateRpc).map(bucketOf).filter((b) => PRIMARY_BUCKETS.includes(b));
-  assertEquals(primary, []);
-});
-
-Deno.test('tradingview with no history for the window falls back to Twelve Data', async () => {
-  await withTradingView([], async () => {
-    const { result, calls } = await run(post(valid()));
-    assertEquals([(await result.json()).source, calls.filter(isTwelve).length], ['twelvedata', 1]);
-  });
-});
-
-// ------------------------------------------------------------ OANDA (first source)
+// ------------------------------------------------------------ OANDA (primary source)
 
 /** OANDA mid candles for the test day and the day before, 5-min apart. */
 const OANDA_CANDLES = Array.from({ length: 576 }, (_, i) => {
@@ -523,7 +413,7 @@ const OANDA_CANDLES = Array.from({ length: 576 }, (_, i) => {
   return { complete: true, time: `${t}.000000000`, mid };
 });
 
-/** OANDA on (token set) with `api` answering its HTTP calls; TradingView stays off. */
+/** OANDA on (token set) with `api` answering its HTTP calls. */
 async function withOanda<T>(api: (url: URL) => Response, fn: (urls: URL[]) => Promise<T>) {
   const urls: URL[] = [];
   Deno.env.set('OANDA_API_TOKEN', 'test-oanda-token');
@@ -573,16 +463,14 @@ Deno.test('an oanda fetch counts the OANDA buckets only', async () => {
   });
 });
 
-Deno.test('oanda failing falls through to TradingView, then Twelve Data', async () => {
+Deno.test('oanda failing falls back to Twelve Data', async () => {
   await withOanda(() => json({ errorMessage: 'down' }, 503), async () => {
-    await withTradingView(TV_BARS, async () => {
-      const { result } = await run(post(valid()));
-      assertEquals((await result.json()).source, 'tradingview');
-    });
+    const { result, calls } = await run(post(valid()));
+    assertEquals([(await result.json()).source, calls.filter(isTwelve).length], ['twelvedata', 1]);
   });
 });
 
-Deno.test('spent OANDA budget skips OANDA (no request), the next source serves', async () => {
+Deno.test('spent OANDA budget skips OANDA (no request), Twelve Data serves', async () => {
   await withOanda(oandaOk, async (urls) => {
     const rate = (c: RecordedCall) =>
       bucketOf(c) === OANDA_USER_FETCH_RATE_LIMIT.bucket
@@ -594,10 +482,16 @@ Deno.test('spent OANDA budget skips OANDA (no request), the next source serves',
   });
 });
 
-Deno.test('crypto never asks OANDA', async () => {
+Deno.test('crypto is asked from OANDA as BTC_USD', async () => {
   await withOanda(oandaOk, async (urls) => {
     await run(post(valid({ symbol: 'BTCUSD' })));
-    assertEquals(urls.length, 0);
+    assert(urls[0].pathname.endsWith('/v3/instruments/BTC_USD/candles'));
   });
+});
+
+Deno.test('no OANDA token: OANDA is skipped without a request or budget spend', async () => {
+  const { result, calls } = await run(post(valid()));
+  const oandaBuckets = calls.filter(isRateRpc).map(bucketOf).filter((b) => b.includes('oanda'));
+  assertEquals([(await result.json()).source, oandaBuckets], ['twelvedata', []]);
 });
 
