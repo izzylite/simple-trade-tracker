@@ -26,6 +26,9 @@ export interface CandleRequest {
   providerSymbol: string;
   /** OANDA v20 instrument (the primary source), e.g. `XAU_USD`. */
   oandaInstrument: string | null;
+  /** A live chart's poll for its newest bars: served fresh from OANDA, never from or into
+   *  the candle cache (a cached row written every few seconds would churn the database). */
+  live: boolean;
   interval: ChartInterval;
   fromMs: number;
   toMs: number;
@@ -61,6 +64,8 @@ export const MAX_WINDOW_MS_BY_INTERVAL: Record<ChartInterval, number> = {
  *  dodge the cache (every request a provider call), so it is rejected. */
 export const MAX_FROM_AHEAD_MS = 5 * MINUTE_MS;
 export const MAX_BARS = 2000;
+/** Bars a live poll may span: it asks only for the newest few, uncached. */
+export const LIVE_MAX_BARS = 50;
 
 /** ISO-8601 with an explicit zone: a zone-less string would parse in the host zone. */
 const ISO_WITH_ZONE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/;
@@ -86,7 +91,7 @@ export function parseCandleRequest(body: unknown, nowMs: number = Date.now()): P
   if (!body || typeof body !== 'object' || Array.isArray(body)) {
     return fail('Invalid request body');
   }
-  const { symbol, interval, from, to } = body as Record<string, unknown>;
+  const { symbol, interval, from, to, live } = body as Record<string, unknown>;
 
   const providerSymbol = typeof symbol === 'string' ? toProviderSymbol(symbol) : null;
   if (!providerSymbol) return fail('Unsupported symbol');
@@ -98,14 +103,19 @@ export function parseCandleRequest(body: unknown, nowMs: number = Date.now()): P
     return fail('from and to must be ISO-8601 timestamps with a time zone');
   }
   if (toMs <= fromMs) return fail('to must be after from');
+  if (live !== undefined && typeof live !== 'boolean') return fail('live must be a boolean');
   if (fromMs > nowMs + MAX_FROM_AHEAD_MS) return fail('from must not be in the future');
 
   const spanMs = toMs - fromMs;
   const maxWindowMs = MAX_WINDOW_MS_BY_INTERVAL[interval];
   if (spanMs > maxWindowMs) return fail(`Window too large (max ${maxWindowMs / DAY_MS} days)`);
   // Upper bound on bars: markets close, so real windows hold fewer.
-  if (Math.ceil(spanMs / INTERVAL_MS[interval]) > MAX_BARS) {
+  const bars = Math.ceil(spanMs / INTERVAL_MS[interval]);
+  if (bars > MAX_BARS) {
     return fail(`Too many bars (max ${MAX_BARS}); use a coarser interval or a shorter window`);
+  }
+  if (live === true && bars > LIVE_MAX_BARS) {
+    return fail(`A live request spans at most ${LIVE_MAX_BARS} bars`);
   }
 
   return {
@@ -114,6 +124,7 @@ export function parseCandleRequest(body: unknown, nowMs: number = Date.now()): P
       symbol: symbol as string,
       providerSymbol,
       oandaInstrument: toOandaInstrument(symbol as string),
+      live: live === true,
       interval,
       fromMs,
       toMs,

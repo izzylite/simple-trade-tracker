@@ -3,7 +3,7 @@
 //     --allow-net=registry.npmjs.org market-candles/request.test.ts
 import { assert, assertEquals } from 'https://deno.land/std@0.224.0/assert/mod.ts';
 import { CHART_SYMBOLS, toProviderSymbol } from '../_shared/chartSymbols.ts';
-import {
+import { LIVE_MAX_BARS,
   type ChartInterval,
   fallbackInterval,
   MAX_BARS,
@@ -87,6 +87,7 @@ Deno.test('parseCandleRequest: accepts a 1-day 5-min window, resolves both symbo
     symbol: 'EURUSD',
     providerSymbol: 'EURUSD=X',
     oandaInstrument: 'EUR_USD',
+    live: false,
     interval: '5min',
     fromMs: FROM,
     toMs: FROM + DAY,
@@ -271,4 +272,31 @@ Deno.test('toChartCandles: drops bars with non-finite prices', () => {
     candle('2026-12-01 08:45:00', 2),
   ]);
   assertEquals(out.map((c) => c.time), [1796114700]);
+});
+
+// ------------------------------------------------------------ live polls
+
+Deno.test('parseCandleRequest: live: true marks a live poll', () => {
+  const r = parseCandleRequest(body({ live: true }, 15 * 60_000));
+  assert(r.ok);
+  assertEquals(r.value.live, true);
+});
+
+Deno.test('parseCandleRequest: live defaults to false', () => {
+  const r = parseCandleRequest(body());
+  assert(r.ok);
+  assertEquals(r.value.live, false);
+});
+
+Deno.test('parseCandleRequest: a non-boolean live is rejected', () => {
+  assertEquals(parseCandleRequest(body({ live: 'yes' })), {
+    ok: false,
+    error: 'live must be a boolean',
+  });
+});
+
+Deno.test('parseCandleRequest: a live poll spans at most LIVE_MAX_BARS bars', () => {
+  // A 5-min day is 288 bars: fine for a history window, too big for an uncached poll.
+  const r = parseCandleRequest(body({ live: true }));
+  assertEquals(r, { ok: false, error: `A live request spans at most ${LIVE_MAX_BARS} bars` });
 });

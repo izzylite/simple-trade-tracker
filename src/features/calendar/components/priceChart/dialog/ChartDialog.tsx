@@ -92,6 +92,9 @@ const ChartDialog: React.FC<ChartDialogProps> = ({ request, open, onClose }) => 
       open={open}
       onClose={escape.handleClose}
       onKeyDownCapture={escape.onKeyDownCapture}
+      // Vela mounts its own dialogs (indicator settings, symbol search) on <body>, outside
+      // this one: an enforced focus trap would pull focus back and block typing in them.
+      disableEnforceFocus
       fullScreen={fullScreen}
       maxWidth={false}
       sx={{ ...dialogProps.sx, zIndex: CHART_DIALOG_Z_INDEX }}

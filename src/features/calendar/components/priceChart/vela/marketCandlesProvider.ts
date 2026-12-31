@@ -15,9 +15,11 @@
  *
  * Each call walks backward in server-sized windows (≤ 31 days intraday, ≤ 730 days daily,
  * ≤ 2000 bars) on a fixed grid, so a window already fetched is answered by the candle cache,
- * until it has `limit` bars, reaches `from`, or reaches the timeframe's depth cap. No
- * `subscribe`: the chart is not live (the workspace must keep `live` off, or Vela
- * polls getBars every 3 s).
+ * until it has `limit` bars, reaches `from`, or reaches the timeframe's depth cap.
+ *
+ * Live: `subscribe` polls the newest bars every few seconds (livePoller) with `live: true`,
+ * which the server answers fresh from OANDA and never caches. Without it Vela would poll
+ * getBars itself, and those windows come from the candle caches.
  */
 import {
   DataUnavailableError,
@@ -30,16 +32,22 @@ import {
 } from '@luxalgo/vela';
 import { getInstrumentCategory } from 'features/events/services/instrumentCatalog';
 import { loadCandlesCached } from '../../../services/candleCache';
-import type { ChartCandle } from '../../../services/candleService';
+import { fetchCandles, type ChartCandle } from '../../../services/candleService';
 import { mergeCandles } from '../../../utils/chartHistory';
 import { CHARTABLE_SYMBOLS, pricePrecision } from '../../../utils/priceChartSymbols';
-import { currentMinuteMs, type ChartInterval } from '../../../utils/priceChartWindow';
+import {
+  currentMinuteMs,
+  INTERVAL_SECONDS,
+  type ChartInterval,
+  type ChartWindow,
+} from '../../../utils/priceChartWindow';
 import {
   aggregateCandles,
   bucketEndMs,
   firstWholeBucketMs,
   type Aggregate,
 } from './barAggregation';
+import { startLivePoller } from './livePoller';
 import { clipCandles, depthFloorMs, windowEndingAt } from './providerWindows';
 import { aggregateOf, fromVelaTimeframe, toVelaBars, VELA_TIMEFRAMES } from './velaAdapter';
 
@@ -160,6 +168,42 @@ async function getBars(ticker: string, timeframe: string, range: BarRange): Prom
   return toVelaBars(clipCandles(candles, lowerMs, toMs, limit));
 }
 
+/**
+ * What one live poll asks for: the forming bar and the one before it, so a bar that just
+ * closed gets its final values. A merged timeframe asks for the base candles of the current
+ * and previous buckets (whole buckets, so a merged bar is never built from a cut one).
+ */
+export function liveWindow(
+  interval: ChartInterval,
+  agg: Aggregate | undefined,
+  nowMs: number,
+): ChartWindow {
+  if (!agg) return { interval, fromMs: nowMs - 2 * INTERVAL_SECONDS[interval] * 1000, toMs: nowMs };
+  const bucketStartMs = agg.bucketOf(Math.floor(nowMs / 1000)) * 1000;
+  return { interval, fromMs: bucketStartMs - agg.spanSeconds * 1000, toMs: nowMs };
+}
+
+/** The newest (at most two) bars in Vela's terms, fresh from the server. */
+async function latestBars(
+  symbol: string,
+  interval: ChartInterval,
+  agg: Aggregate | undefined,
+): Promise<OHLCV[]> {
+  const res = await fetchCandles(symbol, liveWindow(interval, agg, Date.now()), { live: true });
+  // A fallback interval (sub-hour answered at 1h) would splice foreign bars into the series.
+  if (res.interval !== interval) return [];
+  const candles = agg ? aggregateCandles(res.candles, agg.bucketOf) : res.candles;
+  return toVelaBars(candles.slice(-2));
+}
+
+function subscribe(ticker: string, timeframe: string, onBar: (bar: OHLCV) => void) {
+  const symbol = chartableSymbol(ticker);
+  const interval = fromVelaTimeframe(timeframe);
+  if (!symbol || !interval) return () => {};
+  const agg = aggregateOf(timeframe);
+  return startLivePoller({ fetchLatest: () => latestBars(symbol, interval, agg), onBar });
+}
+
 /** Vela's instrument class: every FX tier reads as 'forex' (it derives pip size from it). */
 function symbolType(symbol: string): string {
   const category = getInstrumentCategory(symbol);
@@ -190,11 +234,11 @@ function info(): ProviderInfo {
     name: PROVIDER_NAME,
     displayName: 'JournoTrades',
     supportedTimeframes: VELA_TIMEFRAMES,
-    capabilities: { enumerate: true, stream: false, symbolInfo: true },
+    capabilities: { enumerate: true, stream: true, symbolInfo: true },
   };
 }
 
 /** The market-candles provider. Stateless: ticker and timeframe come from each call. */
 export function createMarketCandlesProvider(): DataProvider {
-  return { getBars, listSymbols, getSymbolInfo, info };
+  return { getBars, listSymbols, getSymbolInfo, info, subscribe };
 }

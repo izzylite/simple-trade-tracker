@@ -36,11 +36,12 @@ export const USER_FETCH_RATE_LIMIT: RateLimitPolicy = {
   max: 10,
 };
 
-/** OANDA API calls per user (official API, ~120 req/s per token on OANDA's side). */
+/** OANDA API calls per user (official API, ~120 req/s per token on OANDA's side). A live
+ *  chart polls ~12/min, which leaves room to scroll history while it runs. */
 export const OANDA_USER_FETCH_RATE_LIMIT: RateLimitPolicy = {
   bucket: 'market-candles:oanda-user-fetch',
   windowSeconds: 60,
-  max: 30,
+  max: 60,
 };
 
 /** OANDA API calls across all users: one token is shared, so stay far below its limit. */

@@ -8,7 +8,10 @@ import {
   type ChartInterval,
   type ChartWindow,
 } from '../../../utils/priceChartWindow';
-import { createMarketCandlesProvider } from './marketCandlesProvider';
+import { createMarketCandlesProvider, liveWindow } from './marketCandlesProvider';
+import { aggregateOf } from './velaAdapter';
+import { POLL_MS } from './livePoller';
+import { fetchCandles } from '../../../services/candleService';
 import { DEPTH_CAP_MS } from './providerWindows';
 
 jest.mock('@luxalgo/vela', () => {
@@ -30,6 +33,8 @@ jest.mock('@luxalgo/vela', () => {
 });
 
 jest.mock('../../../services/candleCache', () => ({ loadCandlesCached: jest.fn() }));
+jest.mock('../../../services/candleService', () => ({ fetchCandles: jest.fn() }));
+const mockFetch = fetchCandles as jest.MockedFunction<typeof fetchCandles>;
 
 const mockLoad = loadCandlesCached as jest.MockedFunction<typeof loadCandlesCached>;
 
@@ -422,12 +427,79 @@ describe('symbol metadata', () => {
     expect(await createMarketCandlesProvider().getSymbolInfo!('NOPE')).toBeUndefined();
   });
 
-  it('reports no live stream', () => {
+  it('reports a live stream (polled by subscribe)', () => {
     const provider = createMarketCandlesProvider();
-    expect(provider.subscribe).toBeUndefined();
+    expect(typeof provider.subscribe).toBe('function');
     expect(provider.info!()).toMatchObject({
       supportedTimeframes: ALL_TIMEFRAMES,
-      capabilities: { enumerate: true, stream: false, symbolInfo: true },
+      capabilities: { enumerate: true, stream: true, symbolInfo: true },
     });
   });
 });
+
+describe('live updates (subscribe)', () => {
+  const NOW = Date.UTC(2026, 11, 3, 13, 30); // Thu, EST: 4h buckets at 10:00, 14:00 UTC
+  const flush = () => new Promise((r) => jest.requireActual('timers').setImmediate(r));
+
+  it('a live poll asks for the forming bar and the one before it', () => {
+    expect(liveWindow('1h', undefined, NOW)).toEqual({
+      interval: '1h',
+      fromMs: NOW - 2 * HOUR_MS,
+      toMs: NOW,
+    });
+  });
+
+  it('a merged timeframe asks for whole current and previous buckets', () => {
+    const w = liveWindow('1h', aggregateOf('240'), NOW);
+    expect([w.fromMs, w.toMs]).toEqual([Date.UTC(2026, 11, 3, 6), NOW]);
+  });
+
+  describe('polling', () => {
+    beforeEach(() => {
+      jest.useFakeTimers();
+      jest.setSystemTime(NOW);
+    });
+    afterEach(() => jest.useRealTimers());
+
+    const candle = (ms: number, close: number) => ({
+      time: ms / 1000, open: 1, high: 2, low: 0.5, close,
+    });
+
+    it('polls with live: true and hands Vela the newest bars', async () => {
+      mockFetch.mockResolvedValue({
+        candles: [
+          candle(NOW - 2 * HOUR_MS, 1),
+          candle(NOW - HOUR_MS, 2),
+          candle(NOW - 1800_000, 3),
+        ],
+        interval: '1h',
+        source: 'oanda',
+      });
+      const onBar = jest.fn();
+      const stop = createMarketCandlesProvider().subscribe!('EURUSD', '60', onBar);
+      jest.advanceTimersByTime(POLL_MS);
+      await flush();
+      stop();
+      expect(mockFetch.mock.calls[0][2]).toEqual({ live: true });
+      expect(onBar.mock.calls.map(([b]) => b.close)).toEqual([2, 3]);
+    });
+
+    it('ignores a poll answered at a fallback interval', async () => {
+      mockFetch.mockResolvedValue({ candles: [candle(NOW, 1)], interval: '1h', source: 'x' });
+      const onBar = jest.fn();
+      const stop = createMarketCandlesProvider().subscribe!('EURUSD', '5', onBar);
+      jest.advanceTimersByTime(POLL_MS);
+      await flush();
+      stop();
+      expect(onBar).not.toHaveBeenCalled();
+    });
+
+    it('does not poll a symbol it cannot chart', () => {
+      const stop = createMarketCandlesProvider().subscribe!('DOGE', '60', jest.fn());
+      jest.advanceTimersByTime(POLL_MS * 2);
+      stop();
+      expect(mockFetch).not.toHaveBeenCalled();
+    });
+  });
+});
+

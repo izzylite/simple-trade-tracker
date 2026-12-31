@@ -35,6 +35,7 @@ import HistoryLoadingPill from './HistoryLoadingPill';
 import { attachPineOpener, ensurePineAction } from './pine/pineAction';
 import PineScriptsDialog from './pine/PineScriptsDialog';
 import { createPineSession } from './pine/workspacePine';
+import { ensureVelaLayerStyles } from './velaLayers';
 import { velaTheme } from './velaTheme';
 import { createEscapeGuard, type EscapeGuard, type WorkspaceEscapeGuard } from './workspaceEscape';
 import { attachReplay, prepareReplay, ReplayStrip } from './workspaceReplay';
@@ -60,7 +61,7 @@ export interface ChartWorkspaceProps {
   onEscapeGuard?: (guard: EscapeGuard | null) => void;
 }
 
-/** Vela's default right cluster without 'alerts' (script alerts need a live chart; ours is not). */
+/** Vela's default right cluster without 'alerts' (nothing delivers script alerts here). */
 const TOPBAR_RIGHT = ['actions', 'panels', 'screenshot', 'fullscreen'];
 
 type Seed = Pick<ChartWorkspaceProps, 'symbol' | 'interval' | 'visibleRange'> & { theme: Theme };
@@ -96,8 +97,8 @@ function workspaceOptions({ symbol, interval, visibleRange, theme }: Seed): Vela
     ...(visibleRange && { visibleRange }),
     providers: { [PROVIDER_NAME]: () => createMarketCandlesProvider() },
     timeframes: [...VELA_TIMEFRAMES],
-    // The provider has no subscribe: a live chart would poll getBars every few seconds.
-    live: false,
+    // Live: the provider's subscribe polls the newest bars every few seconds (livePoller).
+    live: true,
     volume: false,
     currentPriceLine: false,
     theme: velaTheme(theme),
@@ -187,6 +188,7 @@ function useWorkspaceSession(
     if (!el) return;
     prepareReplay();
     ensurePineAction();
+    ensureVelaLayerStyles(el.ownerDocument);
     // Pine needs an account: saved scripts are per user. Rebuilt when the account changes.
     const pine = userId ? createPineSession(userId) : null;
     const ws = new VelaWorkspace(el, {
