@@ -28,6 +28,7 @@ import type { ChartInterval } from '../../../utils/priceChartWindow';
 import { getPriceChartColors } from '../priceChartStyle';
 import { createMarketCandlesProvider, PROVIDER_NAME } from './marketCandlesProvider';
 import type { ReplayController } from './replayController';
+import { showPickLook } from './replayPickLook';
 import { REPLAY_OFF, type ReplayView } from './replayState';
 import { useStableCallback } from './useStableCallback';
 import { fromVelaTimeframe, toVelaTimeframe, VELA_TIMEFRAMES } from './velaAdapter';
@@ -282,6 +283,12 @@ const ChartWorkspace: React.FC<ChartWorkspaceProps> = ({
   const userId = useAuth().user?.id ?? null;
   const { session, live } = useWorkspaceSession(container, seed, notify, userId);
   const painted = useFirstLoadEnded(chart);
+  const picking = replayView.phase === 'picking';
+  const pickBackground = theme.palette.background.paper;
+  useEffect(() => {
+    if (!picking || !live || !chart) return undefined;
+    return showPickLook(live.ws.root, chart.renderer, pickBackground);
+  }, [picking, live, chart, pickBackground]);
 
   useEffect(() => {
     const s = session.current;

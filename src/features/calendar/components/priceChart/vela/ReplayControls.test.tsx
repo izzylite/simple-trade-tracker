@@ -1,6 +1,7 @@
 import React from 'react';
 import { fireEvent, render, screen } from '@testing-library/react';
 import ReplayControls, { type ReplayControlsProps } from './ReplayControls';
+import { Z_INDEX } from 'styles/zIndex';
 import { REPLAY_OFF, type ReplayView } from './replayState';
 
 const on: ReplayView = {
@@ -59,6 +60,13 @@ describe('ReplayControls', () => {
     fireEvent.mouseDown(screen.getByRole('combobox', { name: 'Replay speed' }));
     fireEvent.click(screen.getByRole('option', { name: '4x' }));
     expect(props.onSpeed).toHaveBeenCalledWith(250);
+  });
+
+  it('opens the speed menu above the chart dialog the strip lives in', () => {
+    setup(on);
+    fireEvent.mouseDown(screen.getByRole('combobox', { name: 'Replay speed' }));
+    const menu = screen.getAllByRole('presentation')[0];
+    expect(Number(window.getComputedStyle(menu).zIndex)).toBeGreaterThan(Z_INDEX.NESTED_DIALOG);
   });
 
   it('disables play and step once every bar is revealed', () => {

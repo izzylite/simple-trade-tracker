@@ -4,6 +4,7 @@ import { ThemeProvider } from '@mui/material/styles';
 import { createAppTheme } from 'theme';
 import { getPriceChartColors } from '../priceChartStyle';
 import ChartWorkspace, { type ChartWorkspaceProps } from './ChartWorkspace';
+import { PICK_LINE_COLOR } from './replayPickLook';
 import { VELA_TIMEFRAMES } from './velaAdapter';
 
 // Jest cannot run Vela (ESM subpath + WebGL): a fake workspace records what ChartWorkspace
@@ -442,6 +443,27 @@ describe('ChartWorkspace', () => {
       act(() => screen.getByRole('button', { name: /exit replay/i }).click());
       expect(workspace().replay.stop).toHaveBeenCalled();
       expect(workspace().docked).toHaveLength(0);
+    });
+
+    it('while picking a start bar: blue line, greyed bars after it, scissors cursor', async () => {
+      render(ui());
+      press('journotrades.replay');
+      expect(workspace().root).toHaveAttribute('data-jt-replay-pick');
+      expect(workspace().chart.renderer.set).toHaveBeenLastCalledWith({
+        crosshairOverride: expect.objectContaining({
+          color: PICK_LINE_COLOR,
+          horizontal: false,
+          shadeRight: expect.objectContaining({ color: dark.palette.background.paper }),
+        }),
+      });
+    });
+
+    it("drops the pick look once a bar is picked, back to Vela's own crosshair", async () => {
+      render(ui());
+      press('journotrades.replay');
+      await act(async () => workspace().clickPlot(7_000));
+      expect(workspace().root).not.toHaveAttribute('data-jt-replay-pick');
+      expect(workspace().chart.renderer.set).toHaveBeenLastCalledWith({ crosshairOverride: null });
     });
 
     it('stops a running replay when the chart closes', async () => {

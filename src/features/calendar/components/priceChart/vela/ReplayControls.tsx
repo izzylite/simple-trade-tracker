@@ -9,6 +9,7 @@ import PlayArrowRounded from '@mui/icons-material/PlayArrowRounded';
 import PauseRounded from '@mui/icons-material/PauseRounded';
 import SkipNextRounded from '@mui/icons-material/SkipNextRounded';
 import CloseRounded from '@mui/icons-material/CloseRounded';
+import { Z_INDEX } from 'styles/zIndex';
 import { REPLAY_SPEEDS, type ReplayView } from './replayState';
 
 export interface ReplayControlsProps {
@@ -21,6 +22,13 @@ export interface ReplayControlsProps {
 }
 
 /** "2026-12-03 14:00 UTC": the chart's own display zone. */
+/**
+ * The strip lives inside the chart dialog, but MUI portals its tooltips and the speed menu
+ * to <body> at their default layers, below the dialog: lift them onto the chart's layers.
+ */
+const TOOLTIP_SLOT_PROPS = { popper: { sx: { zIndex: Z_INDEX.CHART_VELA_TOOLTIP } } };
+const SPEED_MENU_PROPS = { sx: { zIndex: Z_INDEX.CHART_VELA_MENU } };
+
 function barTime(ms: number): string {
   return `${new Date(ms).toISOString().slice(0, 16).replace('T', ' ')} UTC`;
 }
@@ -41,7 +49,7 @@ function Playback({ view, onPlay, onPause, onStep, onSpeed }: ReplayControlsProp
   const done = view.remaining === 0 && view.cursorTime !== null;
   return (
     <>
-      <Tooltip title={view.playing ? 'Pause' : 'Play'}>
+      <Tooltip title={view.playing ? 'Pause' : 'Play'} slotProps={TOOLTIP_SLOT_PROPS}>
         <span>
           <IconButton
             size="small"
@@ -57,7 +65,7 @@ function Playback({ view, onPlay, onPause, onStep, onSpeed }: ReplayControlsProp
           </IconButton>
         </span>
       </Tooltip>
-      <Tooltip title="Next bar">
+      <Tooltip title="Next bar" slotProps={TOOLTIP_SLOT_PROPS}>
         <span>
           <IconButton size="small" aria-label="Next bar" onClick={onStep} disabled={done}>
             <SkipNextRounded fontSize="small" />
@@ -71,6 +79,7 @@ function Playback({ view, onPlay, onPause, onStep, onSpeed }: ReplayControlsProp
         value={view.intervalMs}
         onChange={(e) => onSpeed(Number(e.target.value))}
         inputProps={{ 'aria-label': 'Replay speed' }}
+        MenuProps={SPEED_MENU_PROPS}
         sx={{ fontSize: 13, mx: 1 }}
       >
         {REPLAY_SPEEDS.map((s) => (
