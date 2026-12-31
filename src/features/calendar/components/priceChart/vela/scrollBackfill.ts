@@ -10,6 +10,9 @@
  * reports `'genesis'` once the provider answers empty, which it does at the timeframe's depth
  * cap (providerWindows DEPTH_CAP_MS). After a failed load (`'aborted'`) it waits for the next
  * scroll instead of retrying at once. It never deepens during a replay: a depth change ends it.
+ *
+ * `onLoading(true)` fires when a deepening starts and `onLoading(false)` when it lands, fails,
+ * the market switches, or the chart is unfollowed (the workspace shows a pill meanwhile).
  */
 import type { Vela } from '@luxalgo/vela';
 
@@ -30,21 +33,32 @@ interface Range {
 }
 
 /** Follow `chart`, deepening its history as the user scrolls left. Returns the unfollow. */
-export function followScrollBackfill(chart: Vela): () => void {
+export function followScrollBackfill(
+  chart: Vela,
+  onLoading: (loading: boolean) => void = () => {},
+): () => void {
   // null while a load is in flight (or before the first one lands): nothing to compare to.
   let loaded: Loaded | null = null;
   let exhausted = false;
+  let loading = false;
+  const setLoading = (next: boolean) => {
+    if (next === loading) return;
+    loading = next;
+    onLoading(next);
+  };
 
   const maybeDeepen = ({ from, to }: Range) => {
     if (!loaded || exhausted || chart.replay.state.active) return;
     if (from > loaded.oldestTime + (to - from) * EDGE_FRACTION) return;
     const bars = loaded.barsLoaded + STEP_BARS;
     loaded = null;
+    setLoading(true);
     void chart.setMarket({ bars });
   };
 
   const offs = [
     chart.on('history:complete', ({ reason, oldestTime, barsLoaded }) => {
+      setLoading(false);
       exhausted = reason === 'genesis';
       loaded = barsLoaded > 0 ? { oldestTime, barsLoaded } : null;
       // The user may still be at the edge (they kept scrolling while it loaded); a failed
@@ -53,10 +67,14 @@ export function followScrollBackfill(chart: Vela): () => void {
       if (range) maybeDeepen(range);
     }),
     chart.on('load:start', () => {
+      setLoading(false);
       loaded = null;
       exhausted = false;
     }),
     chart.on('viewport:changed', maybeDeepen),
   ];
-  return () => offs.forEach((off) => off());
+  return () => {
+    offs.forEach((off) => off());
+    setLoading(false);
+  };
 }

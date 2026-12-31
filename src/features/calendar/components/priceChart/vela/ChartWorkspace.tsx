@@ -17,7 +17,7 @@
  * replay stops when the component unmounts (the dialog closes). The host learns who an
  * Escape press belongs to through `onEscapeGuard` (workspaceEscape).
  */
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Box } from '@mui/material';
 import { useTheme, type Theme } from '@mui/material/styles';
 import type { Vela } from '@luxalgo/vela';
@@ -30,6 +30,7 @@ import { REPLAY_OFF, type ReplayView } from './replayState';
 import { useStableCallback } from './useStableCallback';
 import { fromVelaTimeframe, toVelaTimeframe, VELA_TIMEFRAMES } from './velaAdapter';
 import { followScrollBackfill } from './scrollBackfill';
+import HistoryLoadingPill from './HistoryLoadingPill';
 import { velaTheme } from './velaTheme';
 import { createEscapeGuard, type EscapeGuard, type WorkspaceEscapeGuard } from './workspaceEscape';
 import { attachReplay, prepareReplay, ReplayStrip } from './workspaceReplay';
@@ -117,6 +118,7 @@ function followChart(
   s: Session,
   notifyReady: (chart: Vela | null) => void,
   notifyMarket: (market: ChartMarket) => void,
+  notifyBackfilling: (loading: boolean) => void,
 ) {
   const chart = s.ws.chart;
   if (chart === s.chart) return;
@@ -135,7 +137,7 @@ function followChart(
     }),
     chart.on('market:changed', ({ symbol, timeframe }) => report(symbol, timeframe)),
     s.escape.follow(chart),
-    followScrollBackfill(chart),
+    followScrollBackfill(chart, notifyBackfilling),
   ];
   s.offChart = () => offs.forEach((off) => off());
   notifyReady(chart);
@@ -144,6 +146,8 @@ function followChart(
 interface Notify {
   ready: (chart: Vela | null) => void;
   market: (market: ChartMarket) => void;
+  /** Scrolling back is fetching older candles (the history pill shows). */
+  backfilling: (loading: boolean) => void;
   replayView: (view: ReplayView) => void;
   escapeGuard: (guard: EscapeGuard | null) => void;
 }
@@ -170,19 +174,21 @@ function useWorkspaceSession(
 ) {
   const session = useRef<Session | null>(null);
   const [live, setLive] = useState<Session | null>(null);
-  const { ready, market, replayView, escapeGuard } = notify;
+  const { ready, market, backfilling, replayView, escapeGuard } = notify;
   useEffect(() => {
     const el = container.current;
     if (!el) return;
     prepareReplay();
     const ws = new VelaWorkspace(el, workspaceOptions(seed.current));
-    const { replay, escape } = attachHelpers(ws, { ready, market, replayView, escapeGuard });
+    const { replay, escape } = attachHelpers(ws, {
+      ready, market, backfilling, replayView, escapeGuard,
+    });
     const s: Session = {
       ws, replay, escape, chart: null, offChart: () => {}, theme: seed.current.theme,
     };
     session.current = s;
     setLive(s);
-    const follow = () => followChart(s, ready, market);
+    const follow = () => followChart(s, ready, market, backfilling);
     const offs = [ws.on('cell:created', follow), ws.on('cell:active', follow)];
     follow();
     escapeGuard(escape);
@@ -198,7 +204,7 @@ function useWorkspaceSession(
       replayView(REPLAY_OFF);
       ws.destroy();
     };
-  }, [container, seed, ready, market, replayView, escapeGuard]);
+  }, [container, seed, ready, market, backfilling, replayView, escapeGuard]);
   return { session, live };
 }
 
@@ -218,12 +224,18 @@ const ChartWorkspace: React.FC<ChartWorkspaceProps> = ({
   const notifyMarket = useStableCallback(onMarketChange);
   const notifyEscapeGuard = useStableCallback(onEscapeGuard);
   const [replayView, setReplayView] = useState<ReplayView>(REPLAY_OFF);
-  const { session, live } = useWorkspaceSession(container, seed, {
-    ready: notifyReady,
-    market: notifyMarket,
-    replayView: setReplayView,
-    escapeGuard: notifyEscapeGuard,
-  });
+  const [backfilling, setBackfilling] = useState(false);
+  const notify = useMemo(
+    () => ({
+      ready: notifyReady,
+      market: notifyMarket,
+      backfilling: setBackfilling,
+      replayView: setReplayView,
+      escapeGuard: notifyEscapeGuard,
+    }),
+    [notifyReady, notifyMarket, notifyEscapeGuard],
+  );
+  const { session, live } = useWorkspaceSession(container, seed, notify);
 
   useEffect(() => {
     const s = session.current;
@@ -236,7 +248,10 @@ const ChartWorkspace: React.FC<ChartWorkspaceProps> = ({
 
   return (
     <>
-      <Box ref={container} sx={{ width: '100%', height: '100%', minWidth: 0, minHeight: 0 }} />
+      <Box sx={{ position: 'relative', width: '100%', height: '100%', minWidth: 0, minHeight: 0 }}>
+        <Box ref={container} sx={{ width: '100%', height: '100%', minWidth: 0, minHeight: 0 }} />
+        <HistoryLoadingPill visible={backfilling} />
+      </Box>
       <ReplayStrip ws={live?.ws ?? null} controller={live?.replay ?? null} view={replayView} />
     </>
   );
