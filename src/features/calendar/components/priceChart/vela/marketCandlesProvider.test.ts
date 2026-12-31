@@ -9,6 +9,7 @@ import {
   type ChartWindow,
 } from '../../../utils/priceChartWindow';
 import { createMarketCandlesProvider } from './marketCandlesProvider';
+import { DEPTH_CAP_MS } from './providerWindows';
 
 jest.mock('@luxalgo/vela', () => {
   // Mirrors Vela's DataUnavailableError / isDataUnavailableError (name + fields).
@@ -80,7 +81,7 @@ describe('getBars over closed-market gaps', () => {
     const bars = await createMarketCandlesProvider().getBars('EURUSD', '1', { limit: 500 });
 
     expect(bars).toEqual([]);
-    expect(Math.min(...windows().map((w) => w.fromMs))).toBe(SUNDAY_NOON - 7 * DAY_MS);
+    expect(Math.min(...windows().map((w) => w.fromMs))).toBe(SUNDAY_NOON - DEPTH_CAP_MS['1min']);
   });
 });
 
@@ -107,12 +108,13 @@ describe('getBars windows repeat (candle cache keys)', () => {
 });
 
 describe('getBars credit bounds', () => {
-  it('limit 50 000 on 1m stays within 7 days in at most 6 requests', async () => {
+  it('limit 50 000 on 1m stays within the 1m depth cap, 2000 bars per request', async () => {
     mockLoad.mockImplementation(fakeServer());
     const bars = await createMarketCandlesProvider().getBars('EURUSD', '1', { limit: 50_000 });
 
-    const floor = SUNDAY_NOON - 7 * DAY_MS;
-    expect(mockLoad.mock.calls.length).toBeLessThanOrEqual(Math.ceil((7 * 1440) / 2000));
+    const floor = SUNDAY_NOON - DEPTH_CAP_MS['1min'];
+    const capBars = DEPTH_CAP_MS['1min'] / 60_000;
+    expect(mockLoad.mock.calls.length).toBeLessThanOrEqual(Math.ceil(capBars / SERVER_MAX_BARS));
     expect(bars.length).toBeGreaterThan(0);
     bars.forEach((b) => expect(b.time).toBeGreaterThanOrEqual(floor));
     windows().forEach((w) => expect(w.fromMs).toBeGreaterThanOrEqual(floor));
@@ -143,7 +145,7 @@ describe('getBars credit bounds', () => {
   });
 
   it('asks nothing for a range entirely older than the depth cap', async () => {
-    const to = SUNDAY_NOON - 8 * DAY_MS;
+    const to = SUNDAY_NOON - DEPTH_CAP_MS['1min'] - DAY_MS;
     const bars = await createMarketCandlesProvider().getBars('EURUSD', '1', { to, limit: 100 });
 
     expect(bars).toEqual([]);
@@ -258,12 +260,12 @@ describe('merged timeframes (range chips 6M, 5Y, ALL)', () => {
       limit: 1_000_000,
     });
 
-    // The floor (Wed 2025-12-03 13:30) cuts a 4h bucket: its bar would stay partial, as
-    // Vela never repairs its oldest bar, so history starts at the next whole one (14:00 on
-    // the EST session grid).
-    const floor = now - 365 * DAY_MS;
+    // The floor (2021-12-04 13:30, the 5-year 1h cap) is a Saturday: no bucket is cut, and
+    // history starts at the first whole bucket with candles, the Sunday 17:00 New York open
+    // (22:00 UTC on the EST session grid).
+    const floor = now - DEPTH_CAP_MS['1h'];
     windows().forEach((w) => expect(w.fromMs).toBeGreaterThanOrEqual(floor));
-    expect(bars[0].time).toBe(Date.UTC(2025, 11, 3, 14));
+    expect(bars[0].time).toBe(Date.UTC(2021, 11, 5, 22));
   });
 
   it('W stops at the daily depth cap on a whole week, never a partial one', async () => {
@@ -272,7 +274,7 @@ describe('merged timeframes (range chips 6M, 5Y, ALL)', () => {
       limit: 1_000_000,
     });
 
-    const floor = SUNDAY_NOON - 3650 * DAY_MS;
+    const floor = SUNDAY_NOON - DEPTH_CAP_MS['1day'];
     expect(bars[0].time).toBeGreaterThanOrEqual(floor);
     expect(bars[0].time - floor).toBeLessThan(7 * DAY_MS);
     expect(new Date(bars[0].time).getUTCDay()).toBe(1);

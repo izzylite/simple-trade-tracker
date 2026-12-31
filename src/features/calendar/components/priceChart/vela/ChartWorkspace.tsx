@@ -29,6 +29,7 @@ import type { ReplayController } from './replayController';
 import { REPLAY_OFF, type ReplayView } from './replayState';
 import { useStableCallback } from './useStableCallback';
 import { fromVelaTimeframe, toVelaTimeframe, VELA_TIMEFRAMES } from './velaAdapter';
+import { followScrollBackfill } from './scrollBackfill';
 import { velaTheme } from './velaTheme';
 import { createEscapeGuard, type EscapeGuard, type WorkspaceEscapeGuard } from './workspaceEscape';
 import { attachReplay, prepareReplay, ReplayStrip } from './workspaceReplay';
@@ -75,10 +76,9 @@ function candleColorOptions(theme: Theme) {
 }
 
 /**
- * Bars each chart loads. Vela loads a fixed depth (`bars`, default 500) and never fetches
- * more when the user scrolls left; only the range chips ask for deeper loads. 500 bars is
- * about five trading days at 15m, so older history looked missing. 5000 is Vela's largest
- * single load: ~52 days at 15m, ~7 months at 1h, the depth cap at daily.
+ * Bars each chart loads first. Vela loads a fixed depth (`bars`, default 500: about five
+ * trading days at 15m) and never fetches more on its own; scrollBackfill deepens it as the
+ * user scrolls left. 5000 is Vela's largest single load: ~52 days at 15m, ~7 months at 1h.
  */
 export const DEFAULT_BARS = 5000;
 
@@ -135,6 +135,7 @@ function followChart(
     }),
     chart.on('market:changed', ({ symbol, timeframe }) => report(symbol, timeframe)),
     s.escape.follow(chart),
+    followScrollBackfill(chart),
   ];
   s.offChart = () => offs.forEach((off) => off());
   notifyReady(chart);

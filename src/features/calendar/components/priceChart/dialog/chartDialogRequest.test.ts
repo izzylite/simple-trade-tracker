@@ -110,7 +110,7 @@ describe('initialView', () => {
       exit_time: new Date(entry + 2 * HOUR_MS),
     });
     const view = initialView(resolved(tradeChartWindow(trade, NOW)), NOW);
-    expect(view.interval).toBe('1h');
+    expect(view.interval).toBe('5min');
     expect(NOW - DEPTH_CAP_MS[view.interval]).toBeLessThan(view.visibleRange!.from);
     expect(view.visibleRange!.from).toBeLessThan(entry);
     expect(view.visibleRange!.to).toBeGreaterThan(entry + 2 * HOUR_MS);
@@ -127,17 +127,17 @@ describe('framedRange', () => {
   });
 
   it("never starts before the candle size's depth cap", () => {
-    const fromMs = NOW - 6 * DAY_MS;
+    const fromMs = NOW - 30 * DAY_MS;
     const focus = { fromMs, toMs: fromMs + HOUR_MS, interval: '1h' as const };
-    // 60 one-minute bars around a focus 6 days back fit; a wide one would cross 7 days.
-    const wide = { ...focus, fromMs: NOW - 8 * DAY_MS };
+    // 60 one-minute bars around a focus 30 days back fit; a wide one would cross 31 days.
+    const wide = { ...focus, fromMs: NOW - 32 * DAY_MS };
     expect(framedRange(focus, '1min', NOW).from).toBe(fromMs);
     const range = framedRange(wide, '1min', NOW);
     expect(range.from).toBe(NOW - DEPTH_CAP_MS['1min']);
   });
 
   it('frames the oldest reachable bars, never an inverted range, for a focus past the cap', () => {
-    const fromMs = NOW - 4000 * DAY_MS;
+    const fromMs = NOW - 8000 * DAY_MS; // past the 20-year daily cap
     const focus = { fromMs, toMs: fromMs + HOUR_MS, interval: '1day' as const };
     const range = framedRange(focus, '1day', NOW);
     expect(range.from).toBe(NOW - DEPTH_CAP_MS['1day']);

@@ -16,6 +16,8 @@ export function fakeVelaChart() {
   });
   /** Epoch-ms visible range; null (no data) unless a test sets it. */
   const getVisibleRange = jest.fn((): { from: number; to: number } | null => null);
-  const chart = { on, getVisibleRange } as unknown as Vela;
-  return { chart, emit, getVisibleRange };
+  const setMarket = jest.fn((_next: { bars?: number }) => Promise.resolve());
+  const replay = { state: { active: false } };
+  const chart = { on, getVisibleRange, setMarket, replay } as unknown as Vela;
+  return { chart, emit, getVisibleRange, setMarket, replay };
 }

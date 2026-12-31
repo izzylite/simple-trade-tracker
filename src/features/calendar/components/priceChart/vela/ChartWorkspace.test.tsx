@@ -13,17 +13,24 @@ jest.mock(
   () => {
     const instances: unknown[] = [];
     class FakeChart {
-      handlers = new Map<string, (mockPayload: unknown) => void>();
+      // Several subscribers per event, as in Vela (the workspace and scrollBackfill both
+      // follow `load:start`).
+      handlers = new Map<string, Set<(mockPayload: unknown) => void>>();
       offs: jest.Mock[] = [];
       renderer = { set: jest.fn() };
+      replay = { state: { active: false } };
+      setMarket = jest.fn(() => Promise.resolve());
+      getVisibleRange = jest.fn(() => null);
       on = jest.fn((event: string, handler: (mockPayload: unknown) => void) => {
-        this.handlers.set(event, handler);
-        const off = jest.fn(() => this.handlers.delete(event));
+        const set = this.handlers.get(event) ?? new Set();
+        set.add(handler);
+        this.handlers.set(event, set);
+        const off = jest.fn(() => set.delete(handler));
         this.offs.push(off);
         return off;
       });
       emit(event: string, payload: unknown) {
-        this.handlers.get(event)?.(payload);
+        Array.from(this.handlers.get(event) ?? []).forEach((handler) => handler(payload));
       }
     }
     class FakeWorkspace {

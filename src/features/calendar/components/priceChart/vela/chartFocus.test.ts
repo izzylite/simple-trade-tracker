@@ -9,11 +9,11 @@ describe('pickFocusTimeframe', () => {
     const start = NOW - 243 * DAY_MS;
     const interval = pickFocusTimeframe(start, NOW);
     expect(DEPTH_CAP_MS[interval]).toBeGreaterThanOrEqual(NOW - start + DAY_MS);
-    expect(interval).toBe('1h');
+    expect(interval).toBe('5min');
   });
 
-  it('keeps a day of margin: 6.5 days back is past 1m depth, so 5m', () => {
-    expect(pickFocusTimeframe(NOW - 6.5 * DAY_MS, NOW)).toBe('5min');
+  it('keeps a day of margin: 30.5 days back is past 1m depth (31 days), so 5m', () => {
+    expect(pickFocusTimeframe(NOW - 30.5 * DAY_MS, NOW)).toBe('5min');
   });
 
   it('uses 1m for a recent short trade', () => {
@@ -29,12 +29,12 @@ describe('pickFocusTimeframe', () => {
   });
 
   it('picks the coarser of depth and span', () => {
-    const start = NOW - 100 * DAY_MS; // depth needs 30m
-    expect(pickFocusTimeframe(start, NOW, start + 2 * HOUR_MS)).toBe('30min');
+    const start = NOW - 400 * DAY_MS; // depth needs 15m (5m reaches 365 days)
+    expect(pickFocusTimeframe(start, NOW, start + 2 * HOUR_MS)).toBe('15min');
     expect(pickFocusTimeframe(start, NOW, start + 10 * DAY_MS)).toBe('1h');
   });
 
-  it('falls back to daily beyond every depth cap', () => {
+  it('falls back to daily beyond every intraday depth cap', () => {
     expect(pickFocusTimeframe(NOW - 4000 * DAY_MS, NOW)).toBe('1day');
   });
 
