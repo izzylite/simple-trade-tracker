@@ -286,7 +286,7 @@ describe('ChartWorkspace', () => {
     expect(onMarketChange).toHaveBeenLastCalledWith({ symbol: 'GBPUSD', interval: '15min' });
   });
 
-  it('shows the history pill while scrolling back loads older candles', async () => {
+  it('shows the history card while scrolling back loads older candles', async () => {
     render(ui());
     const chart = workspace().chart;
     const oldest = Date.UTC(2026, 10, 1);

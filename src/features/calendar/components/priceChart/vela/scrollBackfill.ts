@@ -12,7 +12,7 @@
  * scroll instead of retrying at once. It never deepens during a replay: a depth change ends it.
  *
  * `onLoading(true)` fires when a deepening starts and `onLoading(false)` when it lands, fails,
- * the market switches, or the chart is unfollowed (the workspace shows a pill meanwhile).
+ * the market switches, or the chart is unfollowed (the workspace shows a loading card meanwhile).
  */
 import type { Vela } from '@luxalgo/vela';
 

@@ -1,11 +1,11 @@
 /**
  * The chart's loading placeholder: shimmer blocks laid out like Vela's workspace (topbar,
- * drawing-tool rail, price pane with its legend, candles and axes, and the range-chip bar),
- * so the first paint lands where the eye already is. Shown while the toolbar picks its
+ * drawing-tool rail, price pane with its legend and axes, and the range-chip bar) around
+ * faint, still placeholder candles, so the first paint lands where the eye already is. Shown while the toolbar picks its
  * symbol and over the workspace until its first load ends.
  */
 import React from 'react';
-import { Box } from '@mui/material';
+import { alpha, Box } from '@mui/material';
 import Shimmer from 'components/Shimmer';
 
 /** Vela's bar sizes, read off the live workspace. */
@@ -16,6 +16,8 @@ const TIME_AXIS_PX = 24;
 const BOTTOM_BAR_PX = 36;
 
 const CANDLES = 64;
+/** The candles stay still (no shimmer), just visible behind the moving blocks. */
+const CANDLE_ALPHA = 0.06;
 const PRICE_LABELS = 8;
 const TIME_LABELS = 5;
 const RANGE_CHIPS = 9;
@@ -71,9 +73,8 @@ const Candles: React.FC = () => (
       const { top, height } = candleAt(i);
       return (
         <Box key={i} sx={{ position: 'absolute', left: `${(i / CANDLES) * 100}%`,
-          top: `${top}%`, height: `${height}%`, width: `${60 / CANDLES}%` }}>
-          <Block w="100%" h="100%" r={1} />
-        </Box>
+          top: `${top}%`, height: `${height}%`, width: `${60 / CANDLES}%`, borderRadius: '1px',
+          bgcolor: (theme) => alpha(theme.palette.text.primary, CANDLE_ALPHA) }} />
       );
     })}
   </Box>
