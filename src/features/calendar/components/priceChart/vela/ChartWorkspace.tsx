@@ -34,7 +34,7 @@ import { fromVelaTimeframe, toVelaTimeframe, VELA_TIMEFRAMES } from './velaAdapt
 import { FIRST_LOAD_BARS } from './providerWindows';
 import { followScrollBackfill } from './scrollBackfill';
 import ChartSkeleton from './ChartSkeleton';
-import HistoryLoadingPill from './HistoryLoadingPill';
+import HistoryLoadingCard from './HistoryLoadingCard';
 import { attachPineOpener, ensurePineAction } from './pine/pineAction';
 import PineScriptsDialog from './pine/PineScriptsDialog';
 import { createPineSession } from './pine/workspacePine';
@@ -149,7 +149,7 @@ function followChart(
 interface Notify {
   ready: (chart: Vela | null) => void;
   market: (market: ChartMarket) => void;
-  /** Scrolling back is fetching older candles (the history pill shows). */
+  /** Scrolling back is fetching older candles (the history card shows). */
   backfilling: (loading: boolean) => void;
   /** The topbar Pine button was pressed. */
   openPine: () => void;
@@ -296,7 +296,7 @@ const ChartWorkspace: React.FC<ChartWorkspaceProps> = ({
     <>
       <Box sx={{ position: 'relative', width: '100%', height: '100%', minWidth: 0, minHeight: 0 }}>
         <Box ref={container} sx={{ width: '100%', height: '100%', minWidth: 0, minHeight: 0 }} />
-        <HistoryLoadingPill visible={backfilling} />
+        <HistoryLoadingCard visible={backfilling} />
         <Fade in={!painted} appear={false} timeout={{ exit: SKELETON_FADE_MS }} unmountOnExit>
           <Box sx={{ position: 'absolute', inset: 0, zIndex: SKELETON_Z }}>
             <ChartSkeleton />
