@@ -152,6 +152,9 @@ interface FakeWorkspace {
   swapChart: () => void;
 }
 
+// The signed-in account (Pine scripts are saved per user).
+jest.mock('contexts/SupabaseAuthContext', () => ({ useAuth: () => ({ user: { id: 'user-1' } }) }));
+
 // Vela's icon registry (the Pine button's icon).
 jest.mock(
   '@luxalgo/vela/ui',
@@ -297,7 +300,7 @@ describe('ChartWorkspace', () => {
 
   it('gives each chart a Pine engine and lists saved Pine scripts in the picker', async () => {
     window.localStorage.setItem(
-      'journotrades:pine-scripts:v1',
+      'journotrades:pine-scripts:v2:user-1',
       JSON.stringify([
         { id: 'a', name: 'EMA ribbon', source: 'indicator("EMA ribbon")', updatedAt: 1 },
       ]),

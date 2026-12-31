@@ -9,6 +9,10 @@
  * Vela calls only `prepare` and `execute` on a scripting engine, and always `prepare`
  * first (it executes a prepared script; @luxalgo/vela 0.11.1), so the real engine exists
  * by the time `execute` runs.
+ *
+ * Every script must declare `//@version=5` or later. PineTS runs a source WITHOUT that
+ * marker as raw JavaScript (vela-pinets does not expose PineTS's `pineOnly`), so a markerless
+ * script is refused here, before the engine even loads: whatever reaches the worker is Pine.
  */
 import type {
   EngineCapabilities,
@@ -43,6 +47,19 @@ export const PINE_CAPABILITIES: EngineCapabilities = {
   props: true,
 };
 
+/** PineTS's own version detector (pinets 0.13.2). */
+const VERSION_MARKER = /^\s*\/\/\s*@version\s*=\s*(\d+)\s*$/im;
+const MIN_VERSION = 5;
+
+/** Throw unless `source` declares Pine v5+ (see the header: markerless means JavaScript). */
+export function assertPineSource(source: string): void {
+  const version = Number(VERSION_MARKER.exec(source)?.[1]);
+  if (!version) throw new Error('Add //@version=5 or //@version=6 as the first line.');
+  if (version < MIN_VERSION) {
+    throw new Error(`Pine Script v${version} is not supported. Use v5 or v6.`);
+  }
+}
+
 export class LazyPineEngine implements ScriptingEngine {
   readonly language = 'pine';
   readonly capabilities = PINE_CAPABILITIES;
@@ -53,6 +70,7 @@ export class LazyPineEngine implements ScriptingEngine {
   constructor(private readonly load: PineEngineLoader = loadPineWorker) {}
 
   async prepare(source: string, instanceId: string): Promise<PreparedScript> {
+    assertPineSource(source);
     const engine = await this.real();
     return engine.prepare(source, instanceId);
   }

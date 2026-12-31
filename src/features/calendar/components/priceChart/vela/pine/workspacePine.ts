@@ -21,9 +21,9 @@ export interface PineSession {
 }
 
 /** The manifest Vela resolves once per workspace. Rows go by name: repeats get a suffix. */
-export function pineManifest(): IndicatorManifestEntry[] {
+export function pineManifest(userId: string): IndicatorManifestEntry[] {
   const seen = new Map<string, number>();
-  return loadPineScripts().map((script) => {
+  return loadPineScripts(userId).map((script) => {
     const count = (seen.get(script.name) ?? 0) + 1;
     seen.set(script.name, count);
     return {
@@ -36,7 +36,8 @@ export function pineManifest(): IndicatorManifestEntry[] {
   });
 }
 
-export function createPineSession(): PineSession {
+/** Pine for one workspace, listing `userId`'s saved scripts. */
+export function createPineSession(userId: string): PineSession {
   const created: LazyPineEngine[] = [];
   return {
     engines: {
@@ -46,7 +47,7 @@ export function createPineSession(): PineSession {
         return engine;
       },
     },
-    indicators: async () => pineManifest(),
+    indicators: async () => pineManifest(userId),
     terminate: () => created.forEach((engine) => engine.terminate()),
   };
 }

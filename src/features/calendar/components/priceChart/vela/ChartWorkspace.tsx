@@ -20,6 +20,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Box } from '@mui/material';
 import { useTheme, type Theme } from '@mui/material/styles';
+import { useAuth } from 'contexts/SupabaseAuthContext';
 import type { Vela } from '@luxalgo/vela';
 import { VelaWorkspace, type VelaWorkspaceOptions } from '@luxalgo/vela/workspace';
 import type { ChartInterval } from '../../../utils/priceChartWindow';
@@ -176,6 +177,7 @@ function useWorkspaceSession(
   container: React.RefObject<HTMLDivElement | null>,
   seed: React.RefObject<Seed>,
   notify: Notify,
+  userId: string | null,
 ) {
   const session = useRef<Session | null>(null);
   const [live, setLive] = useState<Session | null>(null);
@@ -185,13 +187,13 @@ function useWorkspaceSession(
     if (!el) return;
     prepareReplay();
     ensurePineAction();
-    const pine = createPineSession();
+    // Pine needs an account: saved scripts are per user. Rebuilt when the account changes.
+    const pine = userId ? createPineSession(userId) : null;
     const ws = new VelaWorkspace(el, {
       ...workspaceOptions(seed.current),
-      engines: pine.engines,
-      indicators: pine.indicators,
+      ...(pine && { engines: pine.engines, indicators: pine.indicators }),
     });
-    const detachPine = attachPineOpener(ws.root, openPine);
+    const detachPine = pine ? attachPineOpener(ws.root, openPine) : () => {};
     const { replay, escape } = attachHelpers(ws, {
       ready, market, backfilling, openPine, replayView, escapeGuard,
     });
@@ -216,9 +218,9 @@ function useWorkspaceSession(
       replayView(REPLAY_OFF);
       detachPine();
       ws.destroy();
-      pine.terminate();
+      pine?.terminate();
     };
-  }, [container, seed, ready, market, backfilling, openPine, replayView, escapeGuard]);
+  }, [container, seed, userId, ready, market, backfilling, openPine, replayView, escapeGuard]);
   return { session, live };
 }
 
@@ -260,7 +262,8 @@ const ChartWorkspace: React.FC<ChartWorkspaceProps> = ({
     }),
     [ready, notifyMarket, openPine, notifyEscapeGuard],
   );
-  const { session, live } = useWorkspaceSession(container, seed, notify);
+  const userId = useAuth().user?.id ?? null;
+  const { session, live } = useWorkspaceSession(container, seed, notify, userId);
 
   useEffect(() => {
     const s = session.current;
@@ -278,7 +281,14 @@ const ChartWorkspace: React.FC<ChartWorkspaceProps> = ({
         <HistoryLoadingPill visible={backfilling} />
       </Box>
       <ReplayStrip ws={live?.ws ?? null} controller={live?.replay ?? null} view={replayView} />
-      <PineScriptsDialog open={pineOpen} onClose={() => setPineOpen(false)} chart={chart} />
+      {userId && (
+        <PineScriptsDialog
+          open={pineOpen}
+          onClose={() => setPineOpen(false)}
+          chart={chart}
+          userId={userId}
+        />
+      )}
     </>
   );
 };
