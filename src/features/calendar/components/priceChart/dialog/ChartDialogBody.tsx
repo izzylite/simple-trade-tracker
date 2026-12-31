@@ -1,6 +1,7 @@
 /**
- * The chart dialog's body: the Vela workspace filling the space (or a cover while the
- * toolbar's default symbol loads, or a hint when there is nothing to chart), and a footer
+ * The chart dialog's body: the Vela workspace filling the space (left blank while the
+ * toolbar's default symbol loads: the chart shows its own loader once it mounts; or a hint
+ * when there is nothing to chart), and a footer
  * with the price caveat and any trouble marking the trades.
  *
  * Vela owns history, the candle size and its own errors (an unavailable timeframe falls
@@ -9,7 +10,6 @@
 import React from 'react';
 import { Box, Typography } from '@mui/material';
 import InfoStrip from 'components/common/InfoStrip';
-import Shimmer from 'components/Shimmer';
 import { SAFE_AREA_BOTTOM } from 'components/common/useFullScreenDialog';
 import { BROKER_CAVEAT, NO_SYMBOL_HINT } from '../chartCaptions';
 import ChartWorkspace from '../vela/ChartWorkspace';
@@ -19,10 +19,7 @@ import type { ChartDialogState } from './useChartDialogState';
 const PICK_SYMBOL_HINT = 'Pick a symbol to see its chart';
 
 /** Over the chart area; opaque so nothing shows through. */
-const Cover: React.FC<{ children: React.ReactNode; padded?: boolean }> = ({
-  children,
-  padded = true,
-}) => (
+const Cover: React.FC<{ children: React.ReactNode }> = ({ children }) => (
   <Box
     sx={{
       position: 'absolute',
@@ -31,7 +28,7 @@ const Cover: React.FC<{ children: React.ReactNode; padded?: boolean }> = ({
       alignItems: 'center',
       justifyContent: 'center',
       bgcolor: 'background.paper',
-      p: padded ? 2 : 0,
+      p: 2,
     }}
   >
     {children}
@@ -45,7 +42,7 @@ interface ChartAreaProps {
 }
 
 const ChartArea: React.FC<ChartAreaProps> = ({ state, noSymbolHint, onEscapeGuard }) => {
-  if (state.awaitingSymbol) return <Cover padded={false}><Shimmer /></Cover>;
+  if (state.awaitingSymbol) return null;
   if (state.symbol === null) return <Cover><InfoStrip>{noSymbolHint}</InfoStrip></Cover>;
   return (
     <Box sx={{ position: 'absolute', inset: 0 }}>

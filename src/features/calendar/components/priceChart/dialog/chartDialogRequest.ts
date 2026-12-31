@@ -14,7 +14,7 @@ import {
   type ChartWindow,
 } from '../../../utils/priceChartWindow';
 import { pickFocusTimeframe } from '../vela/chartFocus';
-import { DEPTH_CAP_MS } from '../vela/providerWindows';
+import { firstLoadReachMs } from '../vela/providerWindows';
 
 export interface ResolvedChartRequest {
   /** Null when the request has no chartable symbol (or the toolbar default is not known). */
@@ -84,9 +84,9 @@ export function resolveChartRequest(
 
 /**
  * The focus centred in at least MIN_FRAME_BARS bars of `interval`, ending no later than now
- * and starting no earlier than the interval's depth cap. A range cut short by either keeps
- * its width by reaching the other way, so a focus older than the cap (a daily trade over ten
- * years back) frames the oldest bars there are, never an inverted range.
+ * and starting no earlier than the chart's first load reaches (`firstLoadReachMs`). A range
+ * cut short by either keeps its width by reaching the other way, so a focus older than that
+ * (a daily trade decades back) frames the oldest bars loaded, never an inverted range.
  */
 export function framedRange(
   focus: ChartWindow,
@@ -96,8 +96,8 @@ export function framedRange(
   const minSpan = MIN_FRAME_BARS * INTERVAL_SECONDS[interval] * 1000;
   const span = Math.max(focus.toMs - focus.fromMs, minSpan);
   const centre = (focus.fromMs + focus.toMs) / 2;
-  // Never before the history this candle size can reach.
-  const floor = nowMs - DEPTH_CAP_MS[interval];
+  // Never before the bars the first load brings: Vela frames only what it has.
+  const floor = nowMs - firstLoadReachMs(interval);
   const to = Math.min(Math.max(centre + span / 2, floor + span), nowMs);
   return { from: Math.max(to - span, floor), to };
 }
