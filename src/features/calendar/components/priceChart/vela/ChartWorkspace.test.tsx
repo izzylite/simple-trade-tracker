@@ -73,6 +73,8 @@ jest.mock(
       };
       plotClick: ((e: { time: number | null; paneKind: string | null }) => void) | null = null;
       active = {
+        rehydrate: jest.fn(),
+        dehydrate: jest.fn(() => ({ indicators: { manifest: [], natives: [] } })),
         chart: {
           renderer: {
             onClick: (cb: (e: { time: number | null; paneKind: string | null }) => void) => {
@@ -146,6 +148,7 @@ interface FakeWorkspace {
   refreshActions: jest.Mock;
   docked: HTMLElement[];
   replay: { state: { active: boolean }; stop: jest.Mock };
+  active: { rehydrate: jest.Mock };
   clickPlot: (time: number) => void;
   destroy: jest.Mock;
   handlers: Map<string, unknown>;
@@ -332,6 +335,14 @@ describe('ChartWorkspace', () => {
     await expect(indicators()).resolves.toEqual([
       expect.objectContaining({ name: 'EMA ribbon', enabled: false }),
     ]);
+    window.localStorage.clear();
+  });
+
+  it("brings back the account's remembered indicators", () => {
+    const ledger = { manifest: ['Liquidity & Sessions'], natives: [] };
+    window.localStorage.setItem('journotrades:chart-indicators:v1:user-1', JSON.stringify(ledger));
+    render(ui());
+    expect(workspace().active.rehydrate).toHaveBeenCalledWith({ indicators: ledger });
     window.localStorage.clear();
   });
 

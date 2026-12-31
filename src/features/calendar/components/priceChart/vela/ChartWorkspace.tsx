@@ -5,8 +5,9 @@
  * the bottom bar's range chips, clock and time zone. Replay is ours (see workspaceReplay):
  * the open-source shell has the replay API but no button for it.
  *
- * Read-only preview of past trades, so nothing is kept: `persist` is off (the workspace
- * then never touches storage), and closing discards every drawing, indicator and setting.
+ * Read-only preview of past trades, so almost nothing is kept: `persist` is off (the
+ * workspace then never touches storage), and closing discards every drawing and setting.
+ * The one exception is the indicator list, remembered per account (indicatorMemory).
  * The chart is live (the provider polls the newest bars) and marks the latest price with a
  * dashed line and axis label. The topbar is Vela's default minus the alerts bell (nothing
  * delivers script alerts); the layout picker is already gone with `layout: false`. Until
@@ -36,6 +37,7 @@ import { FIRST_LOAD_BARS } from './providerWindows';
 import { followScrollBackfill } from './scrollBackfill';
 import ChartSkeleton from './ChartSkeleton';
 import HistoryLoadingCard from './HistoryLoadingCard';
+import { rememberIndicators } from './indicatorMemory';
 import { attachPineOpener, ensurePineAction } from './pine/pineAction';
 import PineScriptsDialog from './pine/PineScriptsDialog';
 import { createPineSession, type PineSession } from './pine/workspacePine';
@@ -196,6 +198,8 @@ function useWorkspaceSession(
       ...workspaceOptions(seed.current),
       ...(pine && { engines: pine.engines, indicators: pine.indicators }),
     });
+    // Indicators are per account too: the last chart's come back on this one.
+    const forgetIndicators = userId ? rememberIndicators(ws, userId) : () => {};
     // Opening the Pine panel means a script is coming: boot the worker meanwhile.
     const detachPine = pine
       ? attachPineOpener(ws.root, () => {
@@ -226,6 +230,7 @@ function useWorkspaceSession(
       replay.destroy();
       replayView(REPLAY_OFF);
       detachPine();
+      forgetIndicators();
       ws.destroy();
       pine?.terminate();
     };
