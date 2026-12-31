@@ -10,6 +10,9 @@
  * first (it executes a prepared script; @luxalgo/vela 0.11.1), so the real engine exists
  * by the time `execute` runs.
  *
+ * The real engine comes from the warm-worker pool (pineWorkerPool) and goes back to it when
+ * the chart closes, so the next chart's scripts skip the download and the worker's boot.
+ *
  * Every script must declare `//@version=5` or later. PineTS runs a source WITHOUT that
  * marker as raw JavaScript (vela-pinets does not expose PineTS's `pineOnly`), so a markerless
  * script is refused here, before the engine even loads: whatever reaches the worker is Pine.
@@ -22,6 +25,7 @@ import type {
   PreparedScript,
   ScriptingEngine,
 } from '@luxalgo/vela';
+import { acquirePineWorker, releasePineWorker } from './pineWorkerPool';
 
 /** What this wrapper needs of the real engine. */
 export interface PineWorker extends ScriptingEngine {
@@ -31,7 +35,7 @@ export interface PineWorker extends ScriptingEngine {
 /** Loads the real engine (tests inject a fake). */
 export type PineEngineLoader = () => Promise<PineWorker>;
 
-const loadPineWorker: PineEngineLoader = async () => {
+export const loadPineWorker: PineEngineLoader = async () => {
   const { PineWorkerEngine } = await import('@luxalgo/vela-pinets');
   return new PineWorkerEngine();
 };
@@ -80,19 +84,30 @@ export class LazyPineEngine implements ScriptingEngine {
     return this.engine.execute(req, handlers);
   }
 
-  /** Stop every script and the worker (the chart closed). A later run reloads it. */
+  /**
+   * The chart closed (Vela has stopped its scripts): hand the worker back to the pool, now
+   * or once it finishes loading. A later run takes a worker again.
+   */
   terminate(): void {
     this.terminated = true;
-    this.engine?.terminate();
+    this.handBack();
+  }
+
+  private handBack(): void {
+    const { engine } = this;
+    if (!engine) return;
+    this.engine = null;
+    this.loading = null;
+    releasePineWorker(engine);
   }
 
   private real(): Promise<PineWorker> {
     this.terminated = false;
-    this.loading ??= this.load().then(
+    this.loading ??= acquirePineWorker(this.load).then(
       (engine) => {
         this.engine = engine;
-        // The chart closed while the engine was downloading: stop it straight away.
-        if (this.terminated) engine.terminate();
+        // The chart closed while the engine was loading: hand it straight back.
+        if (this.terminated) this.handBack();
         return engine;
       },
       (err: unknown) => {

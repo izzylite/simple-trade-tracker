@@ -6,6 +6,7 @@ import {
   type PineEngineLoader,
   type PineWorker,
 } from './lazyPineEngine';
+import { acquirePineWorker, resetPineWorkerPool } from './pineWorkerPool';
 
 /** A loader resolving to `worker` (a test fake standing in for the real engine). */
 const loaderOf = (worker: unknown): PineEngineLoader => async () => worker as PineWorker;
@@ -24,6 +25,8 @@ function fakeWorker() {
     terminate: jest.fn(),
   };
 }
+
+afterEach(resetPineWorkerPool);
 
 const req = {} as ExecutionRequest;
 const handlers = {} as ExecutionHandlers;
@@ -77,15 +80,28 @@ describe('LazyPineEngine', () => {
     await expect(engine.prepare(PINE, '2')).resolves.toBe(PREPARED);
   });
 
-  it('terminate stops the loaded engine', async () => {
+  it('closing hands the worker back warm: the next chart takes it without loading', async () => {
     const worker = fakeWorker();
     const engine = new LazyPineEngine(loaderOf(worker));
     await engine.prepare(PINE, 'id');
     engine.terminate();
-    expect(worker.terminate).toHaveBeenCalled();
+    const load = jest.fn();
+    await expect(acquirePineWorker(asLoader(load))).resolves.toBe(worker);
+    expect(load).not.toHaveBeenCalled();
   });
 
-  it('an engine that finishes downloading after the chart closed is stopped at once', async () => {
+  it('a new chart engine reuses the worker the last chart handed back', async () => {
+    const worker = fakeWorker();
+    const first = new LazyPineEngine(loaderOf(worker));
+    await first.prepare(PINE, 'id');
+    first.terminate();
+    const load = jest.fn();
+    const second = new LazyPineEngine(asLoader(load));
+    await second.prepare(PINE, 'id');
+    expect(load).not.toHaveBeenCalled();
+  });
+
+  it('a worker that finishes loading after the chart closed is handed back at once', async () => {
     const worker = fakeWorker();
     let resolveLoad: (w: PineWorker) => void = () => {};
     const engine = new LazyPineEngine(
@@ -98,7 +114,7 @@ describe('LazyPineEngine', () => {
     engine.terminate();
     resolveLoad(worker as unknown as PineWorker);
     await preparing;
-    expect(worker.terminate).toHaveBeenCalled();
+    await expect(acquirePineWorker(asLoader(jest.fn()))).resolves.toBe(worker);
   });
 
   it('refuses a script without a //@version line before loading anything (raw JS)', async () => {

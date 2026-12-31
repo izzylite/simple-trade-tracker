@@ -1,6 +1,12 @@
 import { savePineScript } from './pineLibrary';
-import { LazyPineEngine } from './lazyPineEngine';
+import { LazyPineEngine, loadPineWorker } from './lazyPineEngine';
+import { prewarmPineWorker } from './pineWorkerPool';
 import { createPineSession, PINE_CATEGORY, pineManifest } from './workspacePine';
+
+jest.mock('./pineWorkerPool', () => ({
+  ...jest.requireActual('./pineWorkerPool'),
+  prewarmPineWorker: jest.fn(),
+}));
 
 const U = 'user-1';
 
@@ -47,5 +53,21 @@ describe('createPineSession', () => {
     savePineScript(U, 'indicator("EMA ribbon")');
     const manifest = await createPineSession(U).indicators();
     expect(manifest.map((e) => e.name)).toEqual(['EMA ribbon']);
+  });
+
+  it('prewarms the Pine worker for someone with saved scripts', () => {
+    savePineScript(U, 'indicator("EMA ribbon")');
+    createPineSession(U).prewarm();
+    expect(prewarmPineWorker).toHaveBeenCalledWith(loadPineWorker);
+  });
+
+  it('skips the prewarm for someone without saved scripts', () => {
+    createPineSession(U).prewarm();
+    expect(prewarmPineWorker).not.toHaveBeenCalled();
+  });
+
+  it('prewarms regardless when asked to (the Pine panel opened)', () => {
+    createPineSession(U).prewarm(true);
+    expect(prewarmPineWorker).toHaveBeenCalled();
   });
 });

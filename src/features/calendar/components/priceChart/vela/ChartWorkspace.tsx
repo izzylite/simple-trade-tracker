@@ -38,7 +38,7 @@ import ChartSkeleton from './ChartSkeleton';
 import HistoryLoadingCard from './HistoryLoadingCard';
 import { attachPineOpener, ensurePineAction } from './pine/pineAction';
 import PineScriptsDialog from './pine/PineScriptsDialog';
-import { createPineSession } from './pine/workspacePine';
+import { createPineSession, type PineSession } from './pine/workspacePine';
 import { ensureVelaLayerStyles } from './velaLayers';
 import { velaTheme } from './velaTheme';
 import { createEscapeGuard, type EscapeGuard, type WorkspaceEscapeGuard } from './workspaceEscape';
@@ -78,6 +78,8 @@ interface Session {
   /** Unsubscribes the current chart's listeners. */
   offChart: () => void;
   theme: Theme;
+  /** Pine for this workspace; null signed out. */
+  pine: PineSession | null;
 }
 
 function candleColorOptions(theme: Theme) {
@@ -194,12 +196,18 @@ function useWorkspaceSession(
       ...workspaceOptions(seed.current),
       ...(pine && { engines: pine.engines, indicators: pine.indicators }),
     });
-    const detachPine = pine ? attachPineOpener(ws.root, openPine) : () => {};
+    // Opening the Pine panel means a script is coming: boot the worker meanwhile.
+    const detachPine = pine
+      ? attachPineOpener(ws.root, () => {
+        pine.prewarm(true);
+        openPine();
+      })
+      : () => {};
     const { replay, escape } = attachHelpers(ws, {
       ready, market, backfilling, openPine, replayView, escapeGuard,
     });
     const s: Session = {
-      ws, replay, escape, chart: null, offChart: () => {}, theme: seed.current.theme,
+      ws, replay, escape, chart: null, offChart: () => {}, theme: seed.current.theme, pine,
     };
     session.current = s;
     setLive(s);
@@ -283,6 +291,10 @@ const ChartWorkspace: React.FC<ChartWorkspaceProps> = ({
   const userId = useAuth().user?.id ?? null;
   const { session, live } = useWorkspaceSession(container, seed, notify, userId);
   const painted = useFirstLoadEnded(chart);
+  // Once the candles are up, boot the Pine worker for someone with saved scripts.
+  useEffect(() => {
+    if (painted) live?.pine?.prewarm();
+  }, [painted, live]);
   const picking = replayView.phase === 'picking';
   const pickBackground = theme.palette.background.paper;
   useEffect(() => {
