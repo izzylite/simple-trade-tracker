@@ -11,3 +11,11 @@ declare module '@luxalgo/vela/workspace' {
 declare module '@luxalgo/vela/plugin' {
   export * from '@luxalgo/vela/dist/plugin';
 }
+
+declare module '@luxalgo/vela/ui' {
+  export * from '@luxalgo/vela/dist/ui';
+}
+
+declare module '@luxalgo/vela/widget' {
+  export * from '@luxalgo/vela/dist/widget';
+}

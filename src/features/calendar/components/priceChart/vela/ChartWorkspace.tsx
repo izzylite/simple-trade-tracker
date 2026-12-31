@@ -17,7 +17,7 @@
  * replay stops when the component unmounts (the dialog closes). The host learns who an
  * Escape press belongs to through `onEscapeGuard` (workspaceEscape).
  */
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Box } from '@mui/material';
 import { useTheme, type Theme } from '@mui/material/styles';
 import type { Vela } from '@luxalgo/vela';
@@ -31,6 +31,9 @@ import { useStableCallback } from './useStableCallback';
 import { fromVelaTimeframe, toVelaTimeframe, VELA_TIMEFRAMES } from './velaAdapter';
 import { followScrollBackfill } from './scrollBackfill';
 import HistoryLoadingPill from './HistoryLoadingPill';
+import { attachPineOpener, ensurePineAction } from './pine/pineAction';
+import PineScriptsDialog from './pine/PineScriptsDialog';
+import { createPineSession } from './pine/workspacePine';
 import { velaTheme } from './velaTheme';
 import { createEscapeGuard, type EscapeGuard, type WorkspaceEscapeGuard } from './workspaceEscape';
 import { attachReplay, prepareReplay, ReplayStrip } from './workspaceReplay';
@@ -56,7 +59,7 @@ export interface ChartWorkspaceProps {
   onEscapeGuard?: (guard: EscapeGuard | null) => void;
 }
 
-/** Vela's default right cluster without 'alerts' (script alerts only; no engine here). */
+/** Vela's default right cluster without 'alerts' (script alerts need a live chart; ours is not). */
 const TOPBAR_RIGHT = ['actions', 'panels', 'screenshot', 'fullscreen'];
 
 type Seed = Pick<ChartWorkspaceProps, 'symbol' | 'interval' | 'visibleRange'> & { theme: Theme };
@@ -148,6 +151,8 @@ interface Notify {
   market: (market: ChartMarket) => void;
   /** Scrolling back is fetching older candles (the history pill shows). */
   backfilling: (loading: boolean) => void;
+  /** The topbar Pine button was pressed. */
+  openPine: () => void;
   replayView: (view: ReplayView) => void;
   escapeGuard: (guard: EscapeGuard | null) => void;
 }
@@ -174,14 +179,21 @@ function useWorkspaceSession(
 ) {
   const session = useRef<Session | null>(null);
   const [live, setLive] = useState<Session | null>(null);
-  const { ready, market, backfilling, replayView, escapeGuard } = notify;
+  const { ready, market, backfilling, openPine, replayView, escapeGuard } = notify;
   useEffect(() => {
     const el = container.current;
     if (!el) return;
     prepareReplay();
-    const ws = new VelaWorkspace(el, workspaceOptions(seed.current));
+    ensurePineAction();
+    const pine = createPineSession();
+    const ws = new VelaWorkspace(el, {
+      ...workspaceOptions(seed.current),
+      engines: pine.engines,
+      indicators: pine.indicators,
+    });
+    const detachPine = attachPineOpener(ws.root, openPine);
     const { replay, escape } = attachHelpers(ws, {
-      ready, market, backfilling, replayView, escapeGuard,
+      ready, market, backfilling, openPine, replayView, escapeGuard,
     });
     const s: Session = {
       ws, replay, escape, chart: null, offChart: () => {}, theme: seed.current.theme,
@@ -202,9 +214,11 @@ function useWorkspaceSession(
       escape.destroy();
       replay.destroy();
       replayView(REPLAY_OFF);
+      detachPine();
       ws.destroy();
+      pine.terminate();
     };
-  }, [container, seed, ready, market, backfilling, replayView, escapeGuard]);
+  }, [container, seed, ready, market, backfilling, openPine, replayView, escapeGuard]);
   return { session, live };
 }
 
@@ -225,15 +239,26 @@ const ChartWorkspace: React.FC<ChartWorkspaceProps> = ({
   const notifyEscapeGuard = useStableCallback(onEscapeGuard);
   const [replayView, setReplayView] = useState<ReplayView>(REPLAY_OFF);
   const [backfilling, setBackfilling] = useState(false);
+  const [pineOpen, setPineOpen] = useState(false);
+  const [chart, setChart] = useState<Vela | null>(null);
+  const ready = useCallback(
+    (next: Vela | null) => {
+      setChart(next);
+      notifyReady(next);
+    },
+    [notifyReady],
+  );
+  const openPine = useCallback(() => setPineOpen(true), []);
   const notify = useMemo(
     () => ({
-      ready: notifyReady,
+      ready,
       market: notifyMarket,
       backfilling: setBackfilling,
+      openPine,
       replayView: setReplayView,
       escapeGuard: notifyEscapeGuard,
     }),
-    [notifyReady, notifyMarket, notifyEscapeGuard],
+    [ready, notifyMarket, openPine, notifyEscapeGuard],
   );
   const { session, live } = useWorkspaceSession(container, seed, notify);
 
@@ -253,6 +278,7 @@ const ChartWorkspace: React.FC<ChartWorkspaceProps> = ({
         <HistoryLoadingPill visible={backfilling} />
       </Box>
       <ReplayStrip ws={live?.ws ?? null} controller={live?.replay ?? null} view={replayView} />
+      <PineScriptsDialog open={pineOpen} onClose={() => setPineOpen(false)} chart={chart} />
     </>
   );
 };

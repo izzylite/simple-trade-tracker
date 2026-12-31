@@ -152,6 +152,13 @@ interface FakeWorkspace {
   swapChart: () => void;
 }
 
+// Vela's icon registry (the Pine button's icon).
+jest.mock(
+  '@luxalgo/vela/ui',
+  () => ({ registerIcon: jest.fn(), svg16: (body: string) => `<svg>${body}</svg>` }),
+  { virtual: true },
+);
+
 const instances: FakeWorkspace[] = jest.requireMock('@luxalgo/vela/workspace').__instances;
 const workspace = (): FakeWorkspace => instances[instances.length - 1];
 
@@ -288,6 +295,34 @@ describe('ChartWorkspace', () => {
     await waitForElementToBeRemoved(() => screen.queryByRole('status'));
   });
 
+  it('gives each chart a Pine engine and lists saved Pine scripts in the picker', async () => {
+    window.localStorage.setItem(
+      'journotrades:pine-scripts:v1',
+      JSON.stringify([
+        { id: 'a', name: 'EMA ribbon', source: 'indicator("EMA ribbon")', updatedAt: 1 },
+      ]),
+    );
+    render(ui());
+    const { engines, indicators } = workspace().options as {
+      engines: { pine: () => { language: string } };
+      indicators: () => Promise<{ name: string; enabled: boolean }[]>;
+    };
+    expect(engines.pine().language).toBe('pine');
+    await expect(indicators()).resolves.toEqual([
+      expect.objectContaining({ name: 'EMA ribbon', enabled: false }),
+    ]);
+    window.localStorage.clear();
+  });
+
+  it('opens the Pine panel from the topbar Pine button', () => {
+    render(ui());
+    const actions: { id: string; run: (ctx: unknown) => void }[] =
+      jest.requireMock('@luxalgo/vela/plugin').__actions;
+    const pine = actions.find((a) => a.id === 'journotrades.pine')!;
+    act(() => pine.run({ host: workspace().root }));
+    expect(screen.getByLabelText('Pine script source')).toBeInTheDocument();
+  });
+
   it('ignores a market change to a timeframe the app does not serve', () => {
     const onMarketChange = jest.fn();
     render(ui({ onMarketChange }));
@@ -366,10 +401,9 @@ describe('ChartWorkspace', () => {
 
     it('offers Replay on the workspace once it is up', () => {
       render(ui());
-      expect(actions.map((a) => a.id)).toEqual([
-        'journotrades.replay',
-        'journotrades.replay-here',
-      ]);
+      expect(actions.map((a) => a.id)).toEqual(
+        expect.arrayContaining(['journotrades.replay', 'journotrades.replay-here']),
+      );
       expect(workspace().refreshActions).toHaveBeenCalled();
     });
 

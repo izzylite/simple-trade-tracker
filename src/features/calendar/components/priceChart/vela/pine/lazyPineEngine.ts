@@ -1,0 +1,87 @@
+/**
+ * The chart's Pine Script engine, loaded on first use.
+ *
+ * `@luxalgo/vela-pinets` (PineTS, AGPL-3.0) is ~1 MB plus the PineTS runtime, so it is
+ * imported only when a chart first prepares a Pine script; a chart without Pine never
+ * downloads it. Scripts then run in the package's Web Worker (`PineWorkerEngine`), so a
+ * heavy indicator does not freeze the chart.
+ *
+ * Vela calls only `prepare` and `execute` on a scripting engine, and always `prepare`
+ * first (it executes a prepared script; @luxalgo/vela 0.11.1), so the real engine exists
+ * by the time `execute` runs.
+ */
+import type {
+  EngineCapabilities,
+  ExecutionHandlers,
+  ExecutionRequest,
+  ExecutionSession,
+  PreparedScript,
+  ScriptingEngine,
+} from '@luxalgo/vela';
+
+/** What this wrapper needs of the real engine. */
+export interface PineWorker extends ScriptingEngine {
+  terminate(): void;
+}
+
+/** Loads the real engine (tests inject a fake). */
+export type PineEngineLoader = () => Promise<PineWorker>;
+
+const loadPineWorker: PineEngineLoader = async () => {
+  const { PineWorkerEngine } = await import('@luxalgo/vela-pinets');
+  return new PineWorkerEngine();
+};
+
+/**
+ * The capabilities `PineWorkerEngine` declares (vela-pinets 0.3.10). Vela reads them before
+ * the engine is loaded, so they are copied here; keep them in step on upgrade.
+ */
+export const PINE_CAPABILITIES: EngineCapabilities = {
+  streaming: true,
+  visibleRange: true,
+  inputs: true,
+  props: true,
+};
+
+export class LazyPineEngine implements ScriptingEngine {
+  readonly language = 'pine';
+  readonly capabilities = PINE_CAPABILITIES;
+  private engine: PineWorker | null = null;
+  private loading: Promise<PineWorker> | null = null;
+  private terminated = false;
+
+  constructor(private readonly load: PineEngineLoader = loadPineWorker) {}
+
+  async prepare(source: string, instanceId: string): Promise<PreparedScript> {
+    const engine = await this.real();
+    return engine.prepare(source, instanceId);
+  }
+
+  execute(req: ExecutionRequest, handlers: ExecutionHandlers): ExecutionSession {
+    if (!this.engine) throw new Error('Pine engine: execute before prepare');
+    return this.engine.execute(req, handlers);
+  }
+
+  /** Stop every script and the worker (the chart closed). A later run reloads it. */
+  terminate(): void {
+    this.terminated = true;
+    this.engine?.terminate();
+  }
+
+  private real(): Promise<PineWorker> {
+    this.terminated = false;
+    this.loading ??= this.load().then(
+      (engine) => {
+        this.engine = engine;
+        // The chart closed while the engine was downloading: stop it straight away.
+        if (this.terminated) engine.terminate();
+        return engine;
+      },
+      (err: unknown) => {
+        this.loading = null; // a failed download (offline) retries on the next script
+        throw err;
+      },
+    );
+    return this.loading;
+  }
+}
