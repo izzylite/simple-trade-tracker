@@ -1,7 +1,14 @@
 import type { ChartCandle } from '../../../services/candleService';
 import { chunkSpanMs, maxWindowMs, SERVER_MAX_BARS } from '../../../utils/chartHistory';
 import { DAY_MS, INTERVAL_SECONDS, type ChartInterval } from '../../../utils/priceChartWindow';
-import { clipCandles, DEPTH_CAP_MS, depthFloorMs, windowEndingAt } from './providerWindows';
+import {
+  clipCandles,
+  DEPTH_CAP_MS,
+  depthFloorMs,
+  FIRST_LOAD_BARS,
+  firstLoadReachMs,
+  windowEndingAt,
+} from './providerWindows';
 
 const INTERVALS: ChartInterval[] = ['1min', '5min', '15min', '30min', '1h', '1day'];
 const NOW = Date.UTC(2026, 11, 6, 12, 0);
@@ -22,6 +29,16 @@ describe('DEPTH_CAP_MS', () => {
 
   it('gives the floor as now minus the cap', () => {
     expect(depthFloorMs('1min', NOW)).toBe(NOW - 31 * DAY_MS);
+  });
+});
+
+describe('firstLoadReachMs', () => {
+  it('is FIRST_LOAD_BARS bars end to end: about 17 days at 5m', () => {
+    expect(firstLoadReachMs('5min')).toBe(FIRST_LOAD_BARS * 5 * 60_000);
+  });
+
+  it('never passes the depth cap', () => {
+    expect(firstLoadReachMs('1day')).toBe(Math.min(DEPTH_CAP_MS['1day'], FIRST_LOAD_BARS * DAY_MS));
   });
 });
 

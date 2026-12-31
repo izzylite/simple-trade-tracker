@@ -1,19 +1,22 @@
 import { DAY_MS, HOUR_MS, MINUTE_MS } from '../../../utils/priceChartWindow';
 import { pickFocusTimeframe } from './chartFocus';
-import { DEPTH_CAP_MS } from './providerWindows';
+import { firstLoadReachMs } from './providerWindows';
 
 const NOW = Date.UTC(2026, 11, 6, 12);
 
 describe('pickFocusTimeframe', () => {
-  it('opens a trade 8 months old on a timeframe whose depth reaches it (Review Focus 3)', () => {
-    const start = NOW - 243 * DAY_MS;
+  it('opens a trade 5 months old on a timeframe whose first load reaches it', () => {
+    const start = NOW - 150 * DAY_MS;
     const interval = pickFocusTimeframe(start, NOW);
-    expect(DEPTH_CAP_MS[interval]).toBeGreaterThanOrEqual(NOW - start + DAY_MS);
-    expect(interval).toBe('5min');
+    expect(firstLoadReachMs(interval)).toBeGreaterThanOrEqual(NOW - start + DAY_MS);
   });
 
-  it('keeps a day of margin: 30.5 days back is past 1m depth (31 days), so 5m', () => {
-    expect(pickFocusTimeframe(NOW - 30.5 * DAY_MS, NOW)).toBe('5min');
+  it('opens a trade 5 months old on 1h: 5m and 30m first loads stop short of it', () => {
+    expect(pickFocusTimeframe(NOW - 150 * DAY_MS, NOW)).toBe('1h');
+  });
+
+  it('keeps a day of margin: 2.6 days back is past the 1m first load (~3.5 days), so 5m', () => {
+    expect(pickFocusTimeframe(NOW - 2.6 * DAY_MS, NOW)).toBe('5min');
   });
 
   it('uses 1m for a recent short trade', () => {
@@ -29,12 +32,12 @@ describe('pickFocusTimeframe', () => {
   });
 
   it('picks the coarser of depth and span', () => {
-    const start = NOW - 400 * DAY_MS; // depth needs 15m (5m reaches 365 days)
-    expect(pickFocusTimeframe(start, NOW, start + 2 * HOUR_MS)).toBe('15min');
+    const start = NOW - 60 * DAY_MS; // the reach needs 30m (15m's first load is ~52 days)
+    expect(pickFocusTimeframe(start, NOW, start + 2 * HOUR_MS)).toBe('30min');
     expect(pickFocusTimeframe(start, NOW, start + 10 * DAY_MS)).toBe('1h');
   });
 
-  it('falls back to daily beyond every intraday depth cap', () => {
+  it('falls back to daily beyond every intraday first load', () => {
     expect(pickFocusTimeframe(NOW - 4000 * DAY_MS, NOW)).toBe('1day');
   });
 

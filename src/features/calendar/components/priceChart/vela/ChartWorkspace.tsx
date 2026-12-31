@@ -30,6 +30,7 @@ import type { ReplayController } from './replayController';
 import { REPLAY_OFF, type ReplayView } from './replayState';
 import { useStableCallback } from './useStableCallback';
 import { fromVelaTimeframe, toVelaTimeframe, VELA_TIMEFRAMES } from './velaAdapter';
+import { FIRST_LOAD_BARS } from './providerWindows';
 import { followScrollBackfill } from './scrollBackfill';
 import HistoryLoadingPill from './HistoryLoadingPill';
 import { attachPineOpener, ensurePineAction } from './pine/pineAction';
@@ -81,19 +82,13 @@ function candleColorOptions(theme: Theme) {
   return { upColor: colors.upCandle, downColor: colors.downCandle };
 }
 
-/**
- * Bars each chart loads first. Vela loads a fixed depth (`bars`, default 500: about five
- * trading days at 15m) and never fetches more on its own; scrollBackfill deepens it as the
- * user scrolls left. 5000 is Vela's largest single load: ~52 days at 15m, ~7 months at 1h.
- */
-export const DEFAULT_BARS = 5000;
-
 function workspaceOptions({ symbol, interval, visibleRange, theme }: Seed): VelaWorkspaceOptions {
   return {
     layout: false,
     symbol,
     timeframe: toVelaTimeframe(interval),
-    bars: DEFAULT_BARS,
+    // Vela loads a fixed depth and never fetches more on its own; scrollBackfill deepens it.
+    bars: FIRST_LOAD_BARS,
     ...(visibleRange && { visibleRange }),
     providers: { [PROVIDER_NAME]: () => createMarketCandlesProvider() },
     timeframes: [...VELA_TIMEFRAMES],

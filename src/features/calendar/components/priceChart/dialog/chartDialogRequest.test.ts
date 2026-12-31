@@ -6,7 +6,7 @@ import {
   MINUTE_MS,
   tradeChartWindow,
 } from '../../../utils/priceChartWindow';
-import { DEPTH_CAP_MS } from '../vela/providerWindows';
+import { firstLoadReachMs } from '../vela/providerWindows';
 import { MAX_DRAWN_TRADES } from '../vela/tradeDrawings';
 import { chartDialogDrawings, chartDialogTrades } from './chartDialogData';
 import { frameSpan } from './useChartSpan';
@@ -96,22 +96,27 @@ describe('initialView', () => {
   });
 
   it('frames a recent trade on fine candles', () => {
-    const focus = tradeChartWindow(timed(['Asset:EURUSD']), NOW);
+    const entry = NOW - DAY_MS;
+    const trade = timed(['Asset:EURUSD'], {
+      entry_time: new Date(entry),
+      exit_time: new Date(entry + 35 * MINUTE_MS),
+    });
+    const focus = tradeChartWindow(trade, NOW);
     const view = initialView(resolved(focus), NOW);
     expect(view.interval).toBe('1min');
     expect(view.visibleRange!.from).toBeLessThanOrEqual(focus.fromMs);
     expect(view.visibleRange!.to).toBeGreaterThanOrEqual(focus.toMs);
   });
 
-  it('opens a trade 8 months old on candles whose depth reaches it, framing the trade', () => {
-    const entry = NOW - 240 * DAY_MS;
+  it('opens a trade 5 months old on candles whose first load reaches it, framing it', () => {
+    const entry = NOW - 150 * DAY_MS;
     const trade = timed(['Asset:EURUSD'], {
       entry_time: new Date(entry),
       exit_time: new Date(entry + 2 * HOUR_MS),
     });
     const view = initialView(resolved(tradeChartWindow(trade, NOW)), NOW);
-    expect(view.interval).toBe('5min');
-    expect(NOW - DEPTH_CAP_MS[view.interval]).toBeLessThan(view.visibleRange!.from);
+    expect(view.interval).toBe('1h');
+    expect(NOW - firstLoadReachMs(view.interval)).toBeLessThan(view.visibleRange!.from);
     expect(view.visibleRange!.from).toBeLessThan(entry);
     expect(view.visibleRange!.to).toBeGreaterThan(entry + 2 * HOUR_MS);
   });
@@ -126,21 +131,23 @@ describe('framedRange', () => {
     expect((range.from + range.to) / 2).toBe((focus.fromMs + focus.toMs) / 2);
   });
 
-  it("never starts before the candle size's depth cap", () => {
-    const fromMs = NOW - 30 * DAY_MS;
+  it('frames a focus inside the first load as it is', () => {
+    const fromMs = NOW - 2 * DAY_MS;
     const focus = { fromMs, toMs: fromMs + HOUR_MS, interval: '1h' as const };
-    // 60 one-minute bars around a focus 30 days back fit; a wide one would cross 31 days.
-    const wide = { ...focus, fromMs: NOW - 32 * DAY_MS };
     expect(framedRange(focus, '1min', NOW).from).toBe(fromMs);
-    const range = framedRange(wide, '1min', NOW);
-    expect(range.from).toBe(NOW - DEPTH_CAP_MS['1min']);
+  });
+
+  it("never starts before the candle size's first load reaches (~3.5 days at 1m)", () => {
+    const fromMs = NOW - 4 * DAY_MS;
+    const wide = { fromMs, toMs: fromMs + HOUR_MS, interval: '1h' as const };
+    expect(framedRange(wide, '1min', NOW).from).toBe(NOW - firstLoadReachMs('1min'));
   });
 
   it('frames the oldest reachable bars, never an inverted range, for a focus past the cap', () => {
-    const fromMs = NOW - 8000 * DAY_MS; // past the 20-year daily cap
+    const fromMs = NOW - 8000 * DAY_MS; // past the daily first load (5000 days)
     const focus = { fromMs, toMs: fromMs + HOUR_MS, interval: '1day' as const };
     const range = framedRange(focus, '1day', NOW);
-    expect(range.from).toBe(NOW - DEPTH_CAP_MS['1day']);
+    expect(range.from).toBe(NOW - firstLoadReachMs('1day'));
     expect(range.to - range.from).toBe(MIN_FRAME_BARS * DAY_MS);
   });
 

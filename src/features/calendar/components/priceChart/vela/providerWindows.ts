@@ -8,7 +8,12 @@
  */
 import type { ChartCandle } from '../../../services/candleService';
 import { chunkSpanMs, SERVER_MAX_BARS } from '../../../utils/chartHistory';
-import { DAY_MS, type ChartInterval, type ChartWindow } from '../../../utils/priceChartWindow';
+import {
+  DAY_MS,
+  INTERVAL_SECONDS,
+  type ChartInterval,
+  type ChartWindow,
+} from '../../../utils/priceChartWindow';
 
 /**
  * How far back from now one chart may fetch, per candle size: where scrolling left stops
@@ -24,6 +29,21 @@ export const DEPTH_CAP_MS: Record<ChartInterval, number> = {
   '1h': 5 * 365 * DAY_MS,
   '1day': 20 * 365 * DAY_MS,
 };
+
+/**
+ * Bars a chart loads first (ChartWorkspace's `bars`), counted back from now: Vela's largest
+ * single load. Scrolling left deepens it (scrollBackfill); nothing older is loaded before.
+ */
+export const FIRST_LOAD_BARS = 5000;
+
+/**
+ * How far back from now a chart's first load surely reaches: FIRST_LOAD_BARS bars of
+ * `interval` end to end, within the depth cap. Markets close at weekends, so the real reach
+ * is longer; a view framed inside this one always has its bars loaded.
+ */
+export function firstLoadReachMs(interval: ChartInterval): number {
+  return Math.min(DEPTH_CAP_MS[interval], FIRST_LOAD_BARS * INTERVAL_SECONDS[interval] * 1000);
+}
 
 /** The oldest time a chart of `interval` may fetch. */
 export function depthFloorMs(interval: ChartInterval, nowMs: number): number {
