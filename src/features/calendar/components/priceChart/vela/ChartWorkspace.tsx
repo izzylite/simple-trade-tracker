@@ -6,10 +6,11 @@
  * the open-source shell has the replay API but no button for it.
  *
  * Read-only preview of past trades, so nothing is kept: `persist` is off (the workspace
- * then never touches storage), the chart is not live, and closing discards every drawing,
- * indicator and setting. The topbar is Vela's default minus the alerts bell (alerts come
- * from script indicators, and there is no scripting engine); the layout picker is already
- * gone with `layout: false`.
+ * then never touches storage), and closing discards every drawing, indicator and setting.
+ * The chart is live (the provider polls the newest bars) and marks the latest price with a
+ * dashed line and axis label. The topbar is Vela's default minus the alerts bell (nothing
+ * delivers script alerts); the layout picker is already gone with `layout: false`. Until
+ * the first load ends, a skeleton of the workspace covers it (ChartSkeleton).
  *
  * `symbol`, `interval` and `visibleRange` only seed the chart: the workspace is created
  * once per mount and the user drives it from there (remount with a `key` to start over).
@@ -18,7 +19,7 @@
  * Escape press belongs to through `onEscapeGuard` (workspaceEscape).
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Box } from '@mui/material';
+import { Box, Fade } from '@mui/material';
 import { useTheme, type Theme } from '@mui/material/styles';
 import { useAuth } from 'contexts/SupabaseAuthContext';
 import type { Vela } from '@luxalgo/vela';
@@ -32,6 +33,7 @@ import { useStableCallback } from './useStableCallback';
 import { fromVelaTimeframe, toVelaTimeframe, VELA_TIMEFRAMES } from './velaAdapter';
 import { FIRST_LOAD_BARS } from './providerWindows';
 import { followScrollBackfill } from './scrollBackfill';
+import ChartSkeleton from './ChartSkeleton';
 import HistoryLoadingPill from './HistoryLoadingPill';
 import { attachPineOpener, ensurePineAction } from './pine/pineAction';
 import PineScriptsDialog from './pine/PineScriptsDialog';
@@ -95,7 +97,8 @@ function workspaceOptions({ symbol, interval, visibleRange, theme }: Seed): Vela
     // Live: the provider's subscribe polls the newest bars every few seconds (livePoller).
     live: true,
     volume: false,
-    currentPriceLine: false,
+    // The dashed line and axis label at the latest price.
+    currentPriceLine: true,
     theme: velaTheme(theme),
     ...candleColorOptions(theme),
     autofocus: false,
@@ -221,6 +224,23 @@ function useWorkspaceSession(
   return { session, live };
 }
 
+/** Over Vela's own DOM (its rails and loader) until the first bars land. */
+const SKELETON_Z = 20;
+const SKELETON_FADE_MS = 150;
+
+/**
+ * True once the chart's first load has ended (Vela emits `load:end` however it ended, so a
+ * failed load lifts the skeleton too and Vela's own message shows).
+ */
+function useFirstLoadEnded(chart: Vela | null): boolean {
+  const [ended, setEnded] = useState(false);
+  useEffect(() => {
+    if (!chart || ended) return undefined;
+    return chart.on('load:end', () => setEnded(true));
+  }, [chart, ended]);
+  return ended;
+}
+
 const ChartWorkspace: React.FC<ChartWorkspaceProps> = ({
   symbol,
   interval,
@@ -261,6 +281,7 @@ const ChartWorkspace: React.FC<ChartWorkspaceProps> = ({
   );
   const userId = useAuth().user?.id ?? null;
   const { session, live } = useWorkspaceSession(container, seed, notify, userId);
+  const painted = useFirstLoadEnded(chart);
 
   useEffect(() => {
     const s = session.current;
@@ -276,6 +297,11 @@ const ChartWorkspace: React.FC<ChartWorkspaceProps> = ({
       <Box sx={{ position: 'relative', width: '100%', height: '100%', minWidth: 0, minHeight: 0 }}>
         <Box ref={container} sx={{ width: '100%', height: '100%', minWidth: 0, minHeight: 0 }} />
         <HistoryLoadingPill visible={backfilling} />
+        <Fade in={!painted} appear={false} timeout={{ exit: SKELETON_FADE_MS }} unmountOnExit>
+          <Box sx={{ position: 'absolute', inset: 0, zIndex: SKELETON_Z }}>
+            <ChartSkeleton />
+          </Box>
+        </Fade>
       </Box>
       <ReplayStrip ws={live?.ws ?? null} controller={live?.replay ?? null} view={replayView} />
       {userId && (

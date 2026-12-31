@@ -1,7 +1,6 @@
 /**
- * The chart dialog's body: the Vela workspace filling the space (left blank while the
- * toolbar's default symbol loads: the chart shows its own loader once it mounts; or a hint
- * when there is nothing to chart), and a footer
+ * The chart dialog's body: the Vela workspace filling the space (its loading skeleton while
+ * the toolbar's default symbol loads, or a hint when there is nothing to chart), and a footer
  * with the price caveat and any trouble marking the trades.
  *
  * Vela owns history, the candle size and its own errors (an unavailable timeframe falls
@@ -12,6 +11,7 @@ import { Box, Typography } from '@mui/material';
 import InfoStrip from 'components/common/InfoStrip';
 import { SAFE_AREA_BOTTOM } from 'components/common/useFullScreenDialog';
 import { BROKER_CAVEAT, NO_SYMBOL_HINT } from '../chartCaptions';
+import ChartSkeleton from '../vela/ChartSkeleton';
 import ChartWorkspace from '../vela/ChartWorkspace';
 import type { EscapeGuard } from '../vela/workspaceEscape';
 import type { ChartDialogState } from './useChartDialogState';
@@ -42,7 +42,7 @@ interface ChartAreaProps {
 }
 
 const ChartArea: React.FC<ChartAreaProps> = ({ state, noSymbolHint, onEscapeGuard }) => {
-  if (state.awaitingSymbol) return null;
+  if (state.awaitingSymbol) return <ChartSkeleton />;
   if (state.symbol === null) return <Cover><InfoStrip>{noSymbolHint}</InfoStrip></Cover>;
   return (
     <Box sx={{ position: 'absolute', inset: 0 }}>
