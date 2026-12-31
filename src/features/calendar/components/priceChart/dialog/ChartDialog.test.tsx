@@ -281,6 +281,12 @@ describe('ChartDialog during a symbol switch', () => {
 });
 
 describe('ChartDialog opened from the toolbar or a day', () => {
+  it('shows the chart skeleton while the default symbol loads', () => {
+    getRecentTradeTags.mockReturnValue(new Promise(() => {}));
+    openWith({ calendarId: 'cal-7' });
+    expect(screen.getByRole('status', { name: 'Loading chart' })).toBeInTheDocument();
+  });
+
   it("opens on the calendar's 90-day most-traded symbol, 1h at the latest bars", async () => {
     openWith({ calendarId: 'cal-7' });
     expect(screen.queryByTestId('chart-workspace')).not.toBeInTheDocument();

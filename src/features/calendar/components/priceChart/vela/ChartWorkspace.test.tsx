@@ -194,6 +194,7 @@ describe('ChartWorkspace', () => {
       visibleRange: range,
       timeframes: [...VELA_TIMEFRAMES],
       live: true,
+      currentPriceLine: true,
       autofocus: false,
       symbolMenuFromKey: false,
       persist: false,
@@ -293,9 +294,25 @@ describe('ChartWorkspace', () => {
     act(() => chart.emit('history:complete', { reason: 'depth', ...loaded }));
     expect(screen.queryByText('Loading older candles…')).toBeNull();
     act(() => chart.emit('viewport:changed', { from: oldest, to: oldest + 86_400_000 }));
-    expect(screen.getByRole('status')).toHaveTextContent('Loading older candles…');
+    expect(screen.getByText('Loading older candles…')).toBeInTheDocument();
     act(() => chart.emit('history:complete', { reason: 'depth', ...loaded }));
-    await waitForElementToBeRemoved(() => screen.queryByRole('status'));
+    await waitForElementToBeRemoved(() => screen.queryByText('Loading older candles…'));
+  });
+
+  it('covers the workspace with the loading skeleton until the first load ends', async () => {
+    render(ui());
+    expect(screen.getByRole('status', { name: 'Loading chart' })).toBeInTheDocument();
+    act(() => workspace().chart.emit('load:end', { symbol: 'EURUSD', timeframe: '60', bars: 0 }));
+    await waitForElementToBeRemoved(() => screen.queryByRole('status', { name: 'Loading chart' }));
+  });
+
+  it('does not bring the skeleton back for later loads', async () => {
+    render(ui());
+    const chart = workspace().chart;
+    act(() => chart.emit('load:end', { symbol: 'EURUSD', timeframe: '60', bars: 500 }));
+    await waitForElementToBeRemoved(() => screen.queryByRole('status', { name: 'Loading chart' }));
+    act(() => chart.emit('load:start', { symbol: 'GBPUSD', timeframe: '60', firstLoad: false }));
+    expect(screen.queryByRole('status', { name: 'Loading chart' })).toBeNull();
   });
 
   it('gives each chart a Pine engine and lists saved Pine scripts in the picker', async () => {
