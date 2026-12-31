@@ -46,6 +46,8 @@
     "xlsx": "^0.18.5"
   },
   "scripts": {
+    "postinstall": "node tools/patch-vela-pinets.js",
+    "prebuild": "node tools/patch-vela-pinets.js",
     "predeploy": "npm run build",
     "deploy": "gh-pages -d build",
     "start": "react-scripts start",
