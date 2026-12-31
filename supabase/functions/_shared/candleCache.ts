@@ -51,7 +51,7 @@ export type { CandleSource };
 export interface CandleHistoryRequest {
   /** Yahoo-format symbol (the wrapper translates internally). With
    *  `fetchCandles` it is only the cache key, so use a key no other source
-   *  writes (e.g. the TradingView symbol). */
+   *  writes (e.g. the OANDA instrument). */
   symbol: string;
   interval: CandleInterval;
   startDate?: string;

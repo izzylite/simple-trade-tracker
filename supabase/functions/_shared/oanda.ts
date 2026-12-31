@@ -1,13 +1,13 @@
 /**
- * OANDA v20 REST candles: the chart's primary feed for FX, metals and indices.
+ * OANDA v20 REST candles: the chart's primary feed (every chartable symbol).
  *
  * Official API (GET /v3/instruments/{instrument}/candles), authenticated with a
  * personal access token in OANDA_API_TOKEN. OANDA_API_HOST picks the server:
  * practice (default) and live serve the same prices.
  *
- * Mid prices (`price=M`): TradingView's OANDA symbols chart mid; checked
- * 2026-12-30, mid matched TradingView candle-for-candle (96-99% exact, the rest
- * sub-pip rounding), bid and ask did not. Daily candles align to the 17:00 New
+ * Mid prices (`price=M`), as OANDA's charts on TradingView draw them: checked
+ * 2026-12-30, mid matched candle-for-candle (96-99% exact, the rest sub-pip
+ * rounding), bid and ask did not. Daily candles align to the 17:00 New
  * York close and are relabelled to their trading day (candleTime.ts).
  *
  * Any failure (no token, HTTP error, timeout, bad body) is `null`, so the caller
@@ -23,6 +23,8 @@ export const OANDA_MAX_CANDLES = 5000;
 /** A window needing more requests than this falls back (cache windows need 1-2). */
 const MAX_REQUESTS = 4;
 const TIMEOUT_MS = 8_000;
+/** How far behind now `to` stays (OANDA's clock can trail ours by a moment). */
+const CLOCK_MARGIN_MS = 5_000;
 
 const MINUTE_MS = 60_000;
 const HALF_DAY_MS = 12 * 60 * MINUTE_MS;
@@ -85,8 +87,9 @@ async function requestCandles(
   url.search = new URLSearchParams({
     granularity,
     price: "M",
-    from: (fromMs / 1000).toFixed(0),
-    to: (toMs / 1000).toFixed(0),
+    // Whole seconds, rounded down: rounding up could push `to` past OANDA's clock.
+    from: String(Math.floor(fromMs / 1000)),
+    to: String(Math.floor(toMs / 1000)),
     alignmentTimezone: "America/New_York",
     dailyAlignment: "17",
   }).toString();
@@ -120,12 +123,14 @@ export async function fetchOandaCandles(
   const spec = GRANULARITIES[interval];
   const token = deps.token ?? Deno.env.get("OANDA_API_TOKEN");
   if (!spec || !token) return null;
-  // `to` is exclusive on OANDA's side (+1 s keeps a bar opening at endMs) and
-  // must not be in the future.
-  const toMs = Math.min(endMs + 1000, (deps.nowMs ?? Date.now)());
+  // `to` is exclusive on OANDA's side (+1 s keeps a bar opening at endMs). OANDA
+  // rejects a `to` even a moment past ITS clock ("Time is in the future"), so a
+  // window reaching now stops CLOCK_MARGIN_MS short of it; the bar that opened in
+  // those seconds arrives with the next fetch.
+  const toMs = Math.min(endMs + 1000, (deps.nowMs ?? Date.now)() - CLOCK_MARGIN_MS);
   // A daily bar opens the evening before the trading day it is labelled with.
   const fromMs = interval === "1day" ? startMs - HALF_DAY_MS : startMs;
-  if (!(toMs > fromMs)) return null;
+  if (!(toMs > fromMs)) return []; // nothing can have opened yet
 
   // Chunks of at most OANDA_MAX_CANDLES candle slots each.
   const chunkMs = (OANDA_MAX_CANDLES - 1) * spec.ms;

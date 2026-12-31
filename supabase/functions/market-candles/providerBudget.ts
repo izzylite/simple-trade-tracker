@@ -12,9 +12,8 @@
  *  - Global bucket: caps total provider spend. Max is env-configurable via
  *    MARKET_CANDLES_PROVIDER_BUDGET_PER_MIN (default 1200 / 60 s).
  *
- * TradingView (TV_*) and OANDA (OANDA_*) have their own pairs of buckets: they
- * cost no Twelve credits, but an uncapped stream of calls would get our egress
- * IPs blocked (TradingView) or the shared API token throttled (OANDA).
+ * OANDA has its own pair of buckets (OANDA_*): it costs no Twelve credits, but an
+ * uncapped stream of calls would get the shared API token throttled.
  *
  * The per-request user bucket (index.ts) is separate and counts every request.
  */
@@ -35,20 +34,6 @@ export const USER_FETCH_RATE_LIMIT: RateLimitPolicy = {
   bucket: 'market-candles:user-fetch',
   windowSeconds: 60,
   max: 10,
-};
-
-/** TradingView sockets per user: generous, one chart open is a handful of windows. */
-export const TV_USER_FETCH_RATE_LIMIT: RateLimitPolicy = {
-  bucket: 'market-candles:tv-user-fetch',
-  windowSeconds: 60,
-  max: 20,
-};
-
-/** TradingView sockets across all users: keeps our egress well under a blocking rate. */
-export const TV_GLOBAL_RATE_LIMIT: RateLimitPolicy = {
-  bucket: 'market-candles:tv-all',
-  windowSeconds: 60,
-  max: 300,
 };
 
 /** OANDA API calls per user (official API, ~120 req/s per token on OANDA's side). */
@@ -117,7 +102,7 @@ async function spendOrThrow(admin: RateLimitClient, policy: RateLimitPolicy, sub
  * Hook for CandleHistoryRequest.beforeProviderFetch: count one provider call
  * against the caller's per-user bucket, then the global one. A spent per-user
  * bucket throws before the global bucket is counted. Defaults are the Twelve
- * Data buckets; pass the TV_* pair for TradingView.
+ * Data buckets; pass the OANDA_* pair for OANDA.
  */
 export function providerBudgetGate(
   admin: RateLimitClient,

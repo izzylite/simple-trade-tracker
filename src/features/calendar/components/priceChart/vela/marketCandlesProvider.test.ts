@@ -232,11 +232,11 @@ describe('merged timeframes (range chips 6M, 5Y, ALL)', () => {
     expect(bars[0]).toMatchObject({ open: 1, high: 2, low: 0, close: 1.5 });
   });
 
-  it('serves 240 for crypto on the UTC grid (Coinbase is 24x7 UTC)', async () => {
+  it('serves 240 for crypto on the same session grid (OANDA keeps forex hours)', async () => {
     mockLoad.mockImplementation(fakeServer());
     const bars = await createMarketCandlesProvider().getBars('BTCUSD', '240', { limit: 30 });
 
-    bars.forEach((b) => expect(b.time % (4 * HOUR_MS)).toBe(0));
+    bars.forEach((b) => expect(b.time % (4 * HOUR_MS)).toBe(2 * HOUR_MS));
   });
 
   it('a 6M chip request (1150 bars at 240) is served, not refused', async () => {

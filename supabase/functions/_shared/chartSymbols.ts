@@ -40,38 +40,16 @@ export const CHART_SYMBOLS: Record<string, string> = {
 };
 
 /**
- * Broker instrument → TradingView symbol: the chart's primary feed. OANDA's CFD
- * feed for FX, metals and indices (one retail broker's prices, sessions and
- * 17:00 New York daily close); Coinbase for crypto. To match a different
- * broker, change the prefixes here. Keys must equal CHART_SYMBOLS' keys.
- */
-export const TRADINGVIEW_SYMBOLS: Record<string, string> = {
-  ...Object.fromEntries(FX_PAIRS.map((pair) => [pair, `OANDA:${pair}`])),
-  XAUUSD: 'OANDA:XAUUSD',
-  XAGUSD: 'OANDA:XAGUSD',
-  BTCUSD: 'COINBASE:BTCUSD',
-  ETHUSD: 'COINBASE:ETHUSD',
-  NAS100: 'OANDA:NAS100USD',
-  US30: 'OANDA:US30USD',
-  SPX500: 'OANDA:SPX500USD',
-  US2000: 'OANDA:US2000USD',
-  GER40: 'OANDA:DE30EUR',
-  EU50: 'OANDA:EU50EUR',
-  UK100: 'OANDA:UK100GBP',
-  JP225: 'OANDA:JP225USD',
-  AUS200: 'OANDA:AU200AUD',
-};
-
-/**
- * Broker instrument → OANDA v20 instrument (the primary feed, see _shared/oanda.ts).
- * Same prices as TRADINGVIEW_SYMBOLS' OANDA entries. Crypto is deliberately absent:
- * it charts from Coinbase via TradingView (the client's 4h grid assumes a 24x7 UTC
- * feed for crypto).
+ * Broker instrument → OANDA v20 instrument: the chart's primary feed (_shared/oanda.ts).
+ * Every chartable symbol has one. OANDA's crypto CFDs keep forex hours (closed Fri 17:00
+ * → Sun 17:00 New York), so crypto charts have no weekend candles.
  */
 export const OANDA_INSTRUMENTS: Record<string, string> = {
   ...Object.fromEntries(FX_PAIRS.map((pair) => [pair, `${pair.slice(0, 3)}_${pair.slice(3)}`])),
   XAUUSD: 'XAU_USD',
   XAGUSD: 'XAG_USD',
+  BTCUSD: 'BTC_USD',
+  ETHUSD: 'ETH_USD',
   NAS100: 'NAS100_USD',
   US30: 'US30_USD',
   SPX500: 'SPX500_USD',
@@ -83,14 +61,9 @@ export const OANDA_INSTRUMENTS: Record<string, string> = {
   AUS200: 'AU200_AUD',
 };
 
-/** OANDA v20 instrument for a broker instrument, or null when it has none (crypto). */
+/** OANDA v20 instrument for a broker instrument, or null when it has none. */
 export function toOandaInstrument(broker: string): string | null {
   return Object.hasOwn(OANDA_INSTRUMENTS, broker) ? OANDA_INSTRUMENTS[broker] : null;
-}
-
-/** TradingView symbol for a broker instrument, or null when it has none. */
-export function toTradingViewSymbol(broker: string): string | null {
-  return Object.hasOwn(TRADINGVIEW_SYMBOLS, broker) ? TRADINGVIEW_SYMBOLS[broker] : null;
 }
 
 /** Provider symbol for a broker instrument, or null when it has no chart mapping. */

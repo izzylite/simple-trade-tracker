@@ -3,13 +3,11 @@
  * 4 hours from 1h candles and 1 week from daily candles (ISO weeks, Monday 00:00 UTC; the
  * server labels each daily bar with its trading day). Pure: no Vela runtime and no I/O.
  *
- * 4h buckets follow the chart feed's session, as TradingView draws them:
- *  - OANDA (FX, metals, indices): 4h from the 17:00 New York session open, so 22/02/06/10/
- *    14/18 UTC in winter and 21/01/05/09/13/17 UTC in summer. The DST switch (Sunday 02:00
- *    New York) falls while the market is shut, so no tradable bucket straddles it.
- *  - Coinbase (crypto, 24x7): 00/04/08/12/16/20 UTC.
- * Verified 2026-12-30 against TradingView's own 4h bars: merging its 1h bars on these
- * grids reproduced every 4h bar (~1250 per symbol, EURUSD / NAS100 / BTCUSD).
+ * 4h buckets follow OANDA's session (the chart feed for every symbol, crypto included):
+ * 4h from the 17:00 New York session open, so 22/02/06/10/14/18 UTC in winter and
+ * 21/01/05/09/13/17 UTC in summer. The DST switch (Sunday 02:00 New York) falls while the
+ * market is shut, so no tradable bucket straddles it. Verified 2026-12-30: merging 1h bars
+ * on this grid reproduced every OANDA 4h bar as charted on TradingView (~1250 per symbol).
  */
 import type { ChartCandle } from '../../../services/candleService';
 import { INTERVAL_SECONDS, type ChartInterval } from '../../../utils/priceChartWindow';
@@ -39,12 +37,6 @@ function make(base: ChartInterval, spanSeconds: number, offset = 0): Aggregate {
     bucketOf: (s) => Math.floor((s - offset) / spanSeconds) * spanSeconds + offset,
   };
 }
-
-/** By Vela timeframe, on UTC grids (the 4h one is crypto's; see aggregateFor). */
-export const AGGREGATES: Readonly<Record<string, Aggregate>> = {
-  '240': make('1h', FOUR_HOURS),
-  W: make('1day', WEEK_SECONDS, FIRST_MONDAY),
-};
 
 const NEW_YORK = new Intl.DateTimeFormat('en-US', {
   timeZone: 'America/New_York',
@@ -97,14 +89,11 @@ export const SESSION_FOUR_HOURS: Aggregate = {
   bucketOf: newYorkSessionBucket,
 };
 
-/**
- * How a merged timeframe is built for a feed: `sessionAnchored` (OANDA) puts 4h on the
- * New York session grid, otherwise (crypto) on UTC. Undefined for a served timeframe.
- */
-export function aggregateFor(timeframe: string, sessionAnchored: boolean): Aggregate | undefined {
-  if (!Object.prototype.hasOwnProperty.call(AGGREGATES, timeframe)) return undefined;
-  return timeframe === '240' && sessionAnchored ? SESSION_FOUR_HOURS : AGGREGATES[timeframe];
-}
+/** By Vela timeframe: 4h on the session grid, weeks from Monday 00:00 UTC. */
+export const AGGREGATES: Readonly<Record<string, Aggregate>> = {
+  '240': SESSION_FOUR_HOURS,
+  W: make('1day', WEEK_SECONDS, FIRST_MONDAY),
+};
 
 /** The last millisecond of the bucket that holds `ms`. */
 export function bucketEndMs(agg: Aggregate, ms: number): number {

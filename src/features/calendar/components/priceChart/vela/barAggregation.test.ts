@@ -1,6 +1,5 @@
 import {
   aggregateCandles,
-  aggregateFor,
   AGGREGATES,
   bucketEndMs,
   firstWholeBucketMs,
@@ -18,15 +17,11 @@ const c = (time: number, open: number, high: number, low: number, close: number)
   close,
 });
 
-describe('4h buckets (UTC grid: crypto)', () => {
+describe('4h buckets', () => {
   const four = AGGREGATES['240'];
 
-  it('align to UTC 00/04/08/12/16/20', () => {
-    const base = Date.UTC(2026, 11, 3) / 1000;
-    expect(four.bucketOf(base)).toBe(base);
-    expect(four.bucketOf(base + 3 * HOUR)).toBe(base);
-    expect(four.bucketOf(base + 4 * HOUR)).toBe(base + 4 * HOUR);
-    expect(four.bucketOf(base + 23 * HOUR)).toBe(base + 20 * HOUR);
+  it('are the 17:00 New York session grid for every symbol', () => {
+    expect(four).toBe(SESSION_FOUR_HOURS);
   });
 
   it('read from 1h candles, four per bar', () => {
@@ -74,12 +69,6 @@ describe('4h buckets (17:00 New York session grid: OANDA)', () => {
     ]);
   });
 
-  it('aggregateFor picks the session grid only for a session-anchored 4h', () => {
-    expect(aggregateFor('240', true)).toBe(SESSION_FOUR_HOURS);
-    expect(aggregateFor('240', false)).toBe(AGGREGATES['240']);
-    expect(aggregateFor('W', true)).toBe(AGGREGATES.W);
-    expect(aggregateFor('60', true)).toBeUndefined();
-  });
 });
 
 describe('weekly buckets', () => {
@@ -103,7 +92,7 @@ describe('weekly buckets', () => {
 
 describe('aggregateCandles', () => {
   it('first open, highest high, lowest low, last close per bucket', () => {
-    const t0 = Date.UTC(2026, 11, 3) / 1000;
+    const t0 = Date.UTC(2026, 11, 3, 2) / 1000; // a winter session bucket start
     const candles = [
       c(t0, 1.0, 1.2, 0.9, 1.1),
       c(t0 + HOUR, 1.1, 1.5, 1.0, 1.4),
@@ -118,7 +107,7 @@ describe('aggregateCandles', () => {
   });
 
   it('a bucket with missing candles still opens at the bucket start', () => {
-    const t0 = Date.UTC(2026, 11, 3) / 1000;
+    const t0 = Date.UTC(2026, 11, 3, 2) / 1000;
     const out = aggregateCandles([c(t0 + 2 * HOUR, 1, 2, 0, 1.5)], AGGREGATES['240'].bucketOf);
     expect(out).toEqual([c(t0, 1, 2, 0, 1.5)]);
   });
@@ -130,7 +119,7 @@ describe('aggregateCandles', () => {
 
 describe('bucketEndMs', () => {
   it('is the last millisecond of the bucket holding the time', () => {
-    const t0 = Date.UTC(2026, 11, 3);
+    const t0 = Date.UTC(2026, 11, 3, 2);
     expect(bucketEndMs(AGGREGATES['240'], t0 + 1000)).toBe(t0 + 4 * HOUR * 1000 - 1);
   });
 });
@@ -139,15 +128,15 @@ describe('firstWholeBucketMs', () => {
   const MS_HOUR = HOUR * 1000;
 
   it('keeps a time already on a bucket start', () => {
-    const start = Date.UTC(2026, 11, 3, 8);
+    const start = Date.UTC(2026, 11, 3, 6);
     expect(firstWholeBucketMs(AGGREGATES['240'], start)).toBe(start);
   });
 
   it('moves a mid-bucket time up to the next 4h bucket', () => {
-    const at = Date.UTC(2026, 11, 3, 9, 30);
-    expect(firstWholeBucketMs(AGGREGATES['240'], at)).toBe(Date.UTC(2026, 11, 3, 12));
-    expect(firstWholeBucketMs(AGGREGATES['240'], Date.UTC(2026, 11, 3, 8) + 1)).toBe(
-      Date.UTC(2026, 11, 3, 8) + 4 * MS_HOUR,
+    const at = Date.UTC(2026, 11, 3, 7, 30);
+    expect(firstWholeBucketMs(AGGREGATES['240'], at)).toBe(Date.UTC(2026, 11, 3, 10));
+    expect(firstWholeBucketMs(AGGREGATES['240'], Date.UTC(2026, 11, 3, 6) + 1)).toBe(
+      Date.UTC(2026, 11, 3, 6) + 4 * MS_HOUR,
     );
   });
 

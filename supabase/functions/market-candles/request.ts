@@ -3,11 +3,7 @@
  * validation, interval fallback, and provider-candle → chart-candle mapping.
  * No I/O, so everything here is unit-testable without a network.
  */
-import {
-  toOandaInstrument,
-  toProviderSymbol,
-  toTradingViewSymbol,
-} from '../_shared/chartSymbols.ts';
+import { toOandaInstrument, toProviderSymbol } from '../_shared/chartSymbols.ts';
 import { candleTimeMs } from '../_shared/candleCache.ts';
 import type { Candle } from '../_shared/twelvedata.ts';
 
@@ -28,10 +24,8 @@ export interface CandleRequest {
   symbol: string;
   /** Yahoo-format symbol the data layer expects, e.g. `XAUUSD=X`. */
   providerSymbol: string;
-  /** OANDA v20 instrument (first source), e.g. `XAU_USD`; null for crypto. */
+  /** OANDA v20 instrument (the primary source), e.g. `XAU_USD`. */
   oandaInstrument: string | null;
-  /** TradingView symbol (second source), e.g. `OANDA:XAUUSD`. */
-  tvSymbol: string | null;
   interval: ChartInterval;
   fromMs: number;
   toMs: number;
@@ -120,7 +114,6 @@ export function parseCandleRequest(body: unknown, nowMs: number = Date.now()): P
       symbol: symbol as string,
       providerSymbol,
       oandaInstrument: toOandaInstrument(symbol as string),
-      tvSymbol: toTradingViewSymbol(symbol as string),
       interval,
       fromMs,
       toMs,
