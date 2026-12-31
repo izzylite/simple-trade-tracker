@@ -44,6 +44,7 @@ import {
 import {
   historyWindow,
   loadFromSource,
+  loadLive,
   oandaDeps,
   oandaSource,
   type ProviderGate,
@@ -118,8 +119,8 @@ function loadHistory(
 }
 
 /**
- * Requested interval first: OANDA, then Twelve/Yahoo; when neither answers
- * (null), one retry at the fallback interval. A non-null result,
+ * Requested interval first: OANDA (uncached for a live poll), then Twelve/Yahoo;
+ * when neither answers (null), one retry at the fallback interval. A non-null result,
  * including zero candles, is final. A spent Twelve Data budget, per-user or
  * global (thrown by the pre-fetch hook, on either attempt), is a 429, not a
  * 502; a spent OANDA budget only skips OANDA.
@@ -139,7 +140,9 @@ async function respondWithCandles(
   const oanda = oandaSource(r, oandaGate);
   try {
     for (const interval of intervals) {
-      const result = (oanda && (await loadFromSource(admin, r, interval, oanda))) ??
+      const fresh = oanda && r.live ? await loadLive(r, interval, oanda) : null;
+      const result = fresh ??
+        (oanda && (await loadFromSource(admin, r, interval, oanda))) ??
         (await loadHistory(admin, r, interval, gate));
       if (result) {
         return json({ candles: toChartCandles(result.candles), interval, source: result.source });

@@ -495,3 +495,23 @@ Deno.test('no OANDA token: OANDA is skipped without a request or budget spend', 
   assertEquals([(await result.json()).source, oandaBuckets], ['twelvedata', []]);
 });
 
+// ------------------------------------------------------------ live polls
+
+const livePoll = () => valid({ live: true, to: new Date(FROM + 30 * 60_000).toISOString() });
+
+Deno.test('a live poll is served from OANDA without touching the candle cache', async () => {
+  await withOanda(oandaOk, async (urls) => {
+    const { result, calls } = await run(post(livePoll()));
+    const body = await result.json();
+    assertEquals([result.status, body.source, urls.length], [200, 'oanda', 1]);
+    assertEquals(calls.filter(isCache).length, 0);
+  });
+});
+
+Deno.test('a live poll OANDA cannot answer falls back to the cached path', async () => {
+  await withOanda(() => json({ errorMessage: 'down' }, 503), async () => {
+    const { result, calls } = await run(post(livePoll()));
+    assertEquals([result.status, calls.some(isCache)], [200, true]);
+  });
+});
+

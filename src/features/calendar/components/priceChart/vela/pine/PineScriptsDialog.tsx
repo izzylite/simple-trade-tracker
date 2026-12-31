@@ -10,6 +10,7 @@ import { Code as CodeIcon } from '@mui/icons-material';
 import type { Vela } from '@luxalgo/vela';
 import BaseDialog from 'components/common/BaseDialog';
 import { EYEBROW_SX, MONO_FONT } from 'styles/designTokens';
+import { Z_INDEX } from 'styles/zIndex';
 import PineScriptList from './PineScriptList';
 import { deletePineScript, loadPineScripts, savePineScript, type PineScript } from './pineLibrary';
 
@@ -94,6 +95,8 @@ const PineScriptsDialog: React.FC<PineScriptsDialogProps> = ({ open, onClose, ch
       subtitle={SUBTITLE}
       maxWidth="md"
       fullWidth
+      // Opened from the chart, which sits above the app's dialog layer.
+      sx={{ zIndex: Z_INDEX.CHART_OVERLAY }}
       cancelButtonText="Close"
       primaryButtonText={editing ? 'Save and add to chart' : 'Add to chart'}
       primaryButtonAction={() => run(draft.source, draft.id)}

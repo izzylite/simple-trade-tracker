@@ -5,6 +5,7 @@ import type { Vela } from '@luxalgo/vela';
 import { createAppTheme } from 'theme';
 import { loadPineScripts, savePineScript } from './pineLibrary';
 import PineScriptsDialog from './PineScriptsDialog';
+import { Z_INDEX } from 'styles/zIndex';
 
 const EMA = '//@version=6\nindicator("EMA ribbon", overlay=true)\nplot(ta.ema(close, 20))';
 const U = 'user-1';
@@ -82,5 +83,12 @@ describe('PineScriptsDialog', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Delete EMA ribbon' }));
     expect(screen.queryByText('EMA ribbon')).toBeNull();
     expect(loadPineScripts(U)).toEqual([]);
+  });
+
+  it('opens above the chart dialog it is launched from (NESTED_DIALOG)', () => {
+    setup();
+    const root = screen.getAllByRole('presentation')[0];
+    expect(Number(window.getComputedStyle(root).zIndex)).toBe(Z_INDEX.CHART_OVERLAY);
+    expect(Z_INDEX.CHART_OVERLAY).toBeGreaterThan(Z_INDEX.NESTED_DIALOG_POPUP);
   });
 });

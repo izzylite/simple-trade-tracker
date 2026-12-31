@@ -181,7 +181,7 @@ beforeEach(() => {
 });
 
 describe('ChartWorkspace', () => {
-  it('mounts one single-chart workspace with the read-only options', () => {
+  it('mounts one single-chart workspace with the chart options', () => {
     const range = { from: 1_000, to: 2_000 };
     render(ui({ symbol: 'GBPUSD', interval: '15min', visibleRange: range }));
 
@@ -193,7 +193,7 @@ describe('ChartWorkspace', () => {
       timeframe: '15',
       visibleRange: range,
       timeframes: [...VELA_TIMEFRAMES],
-      live: false,
+      live: true,
       autofocus: false,
       symbolMenuFromKey: false,
       persist: false,

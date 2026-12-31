@@ -76,6 +76,24 @@ function cacheFetcher(src: PrimarySource) {
   };
 }
 
+/**
+ * A live poll's newest bars straight from the primary source: no candle_cache read or
+ * write. Null (failure, or its budget spent) means fall back to the cached path.
+ */
+export async function loadLive(
+  r: CandleRequest,
+  interval: ChartInterval,
+  src: PrimarySource,
+): Promise<CandleHistoryResult | null> {
+  try {
+    const candles = await src.fetch(interval, r.fromMs, r.toMs);
+    return candles === null ? null : { candles, source: src.source };
+  } catch (err) {
+    if (err instanceof ProviderBudgetExceededError) return null;
+    throw err;
+  }
+}
+
 /** Candles for `r` at `interval` from the primary source (cached), or null to fall back. */
 export async function loadFromSource(
   admin: HistoryClient,

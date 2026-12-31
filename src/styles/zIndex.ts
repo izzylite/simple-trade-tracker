@@ -39,6 +39,14 @@ export const Z_INDEX = {
   // Poppers (autocomplete dropdowns, menus) inside a NESTED_DIALOG.
   NESTED_DIALOG_POPUP: 1660,
 
+  // The price chart dialog sits at NESTED_DIALOG. What opens FROM the chart must clear it:
+  // our own dialogs (the Pine panel), then Vela's floating layers, which Vela mounts on
+  // <body> (its dialogs, menus, tooltips; see vela/velaLayers.ts). All below SNACKBAR.
+  CHART_OVERLAY: 1670,
+  CHART_VELA_DIALOG: 1680,
+  CHART_VELA_MENU: 1690,
+  CHART_VELA_TOOLTIP: 1695,
+
   // Tooltip layer (tooltips inside dialogs need higher z-index)
   TOOLTIP: 1750,
 
