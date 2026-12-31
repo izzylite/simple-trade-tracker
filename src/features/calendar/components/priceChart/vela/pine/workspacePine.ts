@@ -1,12 +1,13 @@
 /**
  * Pine Script for one workspace: the engine factory and indicator manifest its options
- * take, and the teardown that stops the engines' workers when the chart closes (Vela never
- * terminates a scripting engine itself).
+ * take, the teardown that hands the engines' workers back when the chart closes (Vela never
+ * terminates a scripting engine itself), and the prewarm that boots a worker ahead of need.
  */
 import type { ScriptingEngine } from '@luxalgo/vela';
 import type { IndicatorManifestEntry } from '@luxalgo/vela/widget';
-import { LazyPineEngine } from './lazyPineEngine';
+import { LazyPineEngine, loadPineWorker } from './lazyPineEngine';
 import { loadPineScripts } from './pineLibrary';
+import { prewarmPineWorker } from './pineWorkerPool';
 
 /** The Indicators-picker group the saved scripts are listed under. */
 export const PINE_CATEGORY = 'My Pine scripts';
@@ -16,8 +17,13 @@ export interface PineSession {
   engines: Record<string, () => ScriptingEngine>;
   /** `indicators` workspace option: the saved scripts, picker-only (never auto-added). */
   indicators: () => Promise<IndicatorManifestEntry[]>;
-  /** Stop every engine this workspace created. */
+  /** Hand back every engine this workspace created (the chart closed). */
   terminate: () => void;
+  /**
+   * Boot the Pine worker ahead of need, when Pine is likely: `always` (the Pine panel
+   * opened), or else only for someone with saved scripts (a chart opened).
+   */
+  prewarm: (always?: boolean) => void;
 }
 
 /** The manifest Vela resolves once per workspace. Rows go by name: repeats get a suffix. */
@@ -49,5 +55,8 @@ export function createPineSession(userId: string): PineSession {
     },
     indicators: async () => pineManifest(userId),
     terminate: () => created.forEach((engine) => engine.terminate()),
+    prewarm: (always = false) => {
+      if (always || loadPineScripts(userId).length > 0) prewarmPineWorker(loadPineWorker);
+    },
   };
 }
