@@ -414,6 +414,8 @@ describe('symbol metadata', () => {
     const info = await createMarketCandlesProvider().getSymbolInfo!('usdjpy');
     expect(info).toEqual({
       ticker: 'USDJPY',
+      tickerid: 'journotrades:USDJPY',
+      prefix: 'journotrades',
       type: 'forex',
       timezone: 'Etc/UTC',
       timeframes: { finest: '1', default: '60', list: ALL_TIMEFRAMES },
