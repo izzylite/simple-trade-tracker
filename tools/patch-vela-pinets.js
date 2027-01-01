@@ -2,7 +2,7 @@
 /**
  * Patches the Pine runtime that @luxalgo/vela-pinets bundles into its Web Worker (pinets),
  * run on `postinstall` and `prebuild` so every install and build (local and Vercel) gets it.
- * Three bugs, each fixed by one patch:
+ * Four problems, each fixed by one patch:
  *
  * 1. `var-fn-thunk`. Pine runs a `var` declaration's initializer once, on the first bar.
  *    pinets defers it only when it is a direct drawing call (`var b = box.new(...)`). An
@@ -28,6 +28,15 @@
  *    taking the whole indicator down. Fix: such a request returns na, as one with no data
  *    already does, and the rest of the script runs. (TradingView would compute it anyway; a
  *    request at the script's top level works here too.)
+ *
+ * 4. `tz-formatter-cache`. Reading the hour, day, etc. of a bar in a named time zone (every
+ *    `time("", session, "America/New_York")` session check, and `timestamp(zone, …)`) built a
+ *    new Intl.DateTimeFormat on every call, ~0.2 ms each: 20 session checks per bar made
+ *    that half of the ICT script's run time. Fix: one formatter per zone, reused.
+ *
+ * 5. `tz-parts-memo`. Those 20 session checks all ask for the same bar's date parts in the
+ *    same zone: the formatted parts of the last (timestamp, zone) are kept and reused, so a
+ *    bar formats once. (Callers only read the parts.) Applied after, and on, patch 4's code.
  *
  * Idempotent. Fails the install if the code it patches is not found, so an upgrade of
  * @luxalgo/vela-pinets is re-checked instead of silently shipping the bugs again.
@@ -74,9 +83,34 @@ const PATCHES = [
     marker: '/*jt-unreached-request*/',
     sites: 2,
     // `if(Ys==-1)return NaN;let pi=Yi.params[k][Ys];` (the cached and the first-run read)
-    anchor: /if\(([\w$]+)==-1\)return NaN;let ([\w$]+)=([\w$]+)\.params\[([\w$]+)\]\[\1\];/g,
-    rewrite: (marker, idx, value, ctx, name) =>
-      `if(${idx}==-1||${marker}!${ctx}.params[${name}])return NaN;let ${value}=${ctx}.params[${name}][${idx}];`,
+    anchor: /if\(([\w$]+)==-1\)return NaN;(let|const) ([\w$]+)=([\w$]+)\.params\[([\w$]+)\]\[\1\];/g,
+    rewrite: (marker, idx, decl, value, ctx, name) =>
+      `if(${idx}==-1||${marker}!${ctx}.params[${name}])return NaN;` +
+      `${decl} ${value}=${ctx}.params[${name}][${idx}];`,
+  },
+  {
+    name: 'tz-formatter-cache',
+    marker: '/*jt-tz-formatter-cache*/',
+    sites: 2,
+    // `new Intl.DateTimeFormat("en-US",{timeZone:e,year:"numeric",…,hour12:!1})`: the date-parts
+    // helper (with weekday) and timestamp() (without); the options are fixed at each site.
+    anchor: /new Intl\.DateTimeFormat\("en-US",\{timeZone:([\w$]+),(year:"numeric",month:"numeric",day:"numeric",hour:"numeric",minute:"numeric",second:"numeric"(?:,weekday:"short")?,hour12:!1)\}\)/g,
+    rewrite: (marker, zone, options) => {
+      const key = `"${options.includes('weekday') ? 'w' : 'n'}:"+${zone}`;
+      const cache = '(globalThis.__jtTzFormatters||(globalThis.__jtTzFormatters=new Map()))';
+      const make = `new Intl.DateTimeFormat("en-US",{timeZone:${zone},${options}})`;
+      return `${marker}(${cache}.get(${key})||${cache}.set(${key},${make}).get(${key}))`;
+    },
+  },
+  {
+    name: 'tz-parts-memo',
+    marker: '/*jt-tz-parts-memo*/',
+    // The date-parts helper's `<cached "w:" formatter>.formatToParts(new Date(t))`.
+    anchor: /(\/\*jt-tz-formatter-cache\*\/\(.*?\.get\("w:"\+([\w$]+)\)\))\.formatToParts\(new Date\(([\w$]+)\)\)/g,
+    rewrite: (marker, formatter, zone, time) =>
+      `${marker}((f,ts,z)=>{const m=globalThis.__jtTzLastParts;if(m&&m.t===ts&&m.z===z)return m.p;` +
+      'const p=f.formatToParts(new Date(ts));globalThis.__jtTzLastParts={t:ts,z:z,p:p};return p})' +
+      `(${formatter},${time},${zone})`,
   },
 ];
 
