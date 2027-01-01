@@ -90,6 +90,39 @@ describe('weekly buckets', () => {
   });
 });
 
+describe('monthly and yearly buckets', () => {
+  const month = AGGREGATES.M;
+  const year = AGGREGATES['12M'];
+  const at = (y: number, m: number, d: number, h = 0) => Date.UTC(y, m, d, h) / 1000;
+
+  it('months start on the 1st, 00:00 UTC, whatever their length', () => {
+    expect(month.bucketOf(at(2026, 1, 28, 23))).toBe(at(2026, 1, 1));
+    expect(month.bucketOf(at(2026, 2, 1))).toBe(at(2026, 2, 1));
+    expect(month.nextBucket(at(2026, 1, 1))).toBe(at(2026, 2, 1));
+    expect(month.nextBucket(at(2026, 11, 1))).toBe(at(2027, 0, 1));
+  });
+
+  it('years start on 1 January, 00:00 UTC', () => {
+    expect(year.bucketOf(at(2026, 11, 31, 23))).toBe(at(2026, 0, 1));
+    expect(year.nextBucket(at(2026, 0, 1))).toBe(at(2027, 0, 1));
+  });
+
+  it('read from daily candles, a month of them per monthly bar at most', () => {
+    expect([month.base, month.factor]).toEqual(['1day', 31]);
+    expect([year.base, year.factor]).toEqual(['1day', 372]);
+  });
+
+  it('end on the last millisecond of their own month', () => {
+    expect(bucketEndMs(month, Date.UTC(2026, 1, 10))).toBe(Date.UTC(2026, 2, 1) - 1);
+    expect(bucketEndMs(month, Date.UTC(2026, 3, 10))).toBe(Date.UTC(2026, 4, 1) - 1);
+  });
+
+  it('round a mid-month time up to the next month for whole buckets', () => {
+    expect(firstWholeBucketMs(month, Date.UTC(2026, 1, 10))).toBe(Date.UTC(2026, 2, 1));
+    expect(firstWholeBucketMs(month, Date.UTC(2026, 2, 1))).toBe(Date.UTC(2026, 2, 1));
+  });
+});
+
 describe('aggregateCandles', () => {
   it('first open, highest high, lowest low, last close per bucket', () => {
     const t0 = Date.UTC(2026, 11, 3, 2) / 1000; // a winter session bucket start

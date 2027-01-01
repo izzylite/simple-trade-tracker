@@ -1,7 +1,8 @@
 /**
  * Timeframes the server does not serve, built by merging the candles of one it does:
- * 4 hours from 1h candles and 1 week from daily candles (ISO weeks, Monday 00:00 UTC; the
- * server labels each daily bar with its trading day). Pure: no Vela runtime and no I/O.
+ * 4 hours from 1h candles; 1 week, 1 month and 1 year from daily candles (ISO weeks from
+ * Monday 00:00 UTC, calendar months and years in UTC; the server labels each daily bar with
+ * its trading day). Pure: no Vela runtime and no I/O.
  *
  * 4h buckets follow OANDA's session (the chart feed for every symbol, crypto included):
  * 4h from the 17:00 New York session open, so 22/02/06/10/14/18 UTC in winter and
@@ -17,8 +18,8 @@ export interface Aggregate {
   base: ChartInterval;
   /** Unix seconds of the bucket that holds `seconds`. */
   bucketOf: (seconds: number) => number;
-  /** Bucket length in seconds. */
-  spanSeconds: number;
+  /** Unix seconds of the bucket after the one starting at `start` (months vary in length). */
+  nextBucket: (start: number) => number;
   /** Base candles per bucket at most: a bar budget in this timeframe times this. */
   factor: number;
 }
@@ -32,9 +33,29 @@ const FIRST_MONDAY = 4 * DAY_SECONDS;
 function make(base: ChartInterval, spanSeconds: number, offset = 0): Aggregate {
   return {
     base,
-    spanSeconds,
     factor: spanSeconds / INTERVAL_SECONDS[base],
     bucketOf: (s) => Math.floor((s - offset) / spanSeconds) * spanSeconds + offset,
+    nextBucket: (start) => start + spanSeconds,
+  };
+}
+
+/** Days in the longest month: a bar budget in months or years times this many daily candles. */
+const LONGEST_MONTH_DAYS = 31;
+
+/** Calendar buckets of `months` months in UTC (1: months, 12: years), from daily candles. */
+function calendarMonths(months: number): Aggregate {
+  const startOf = (year: number, month: number) => Date.UTC(year, month, 1) / 1000;
+  return {
+    base: '1day',
+    factor: months * LONGEST_MONTH_DAYS,
+    bucketOf: (s) => {
+      const d = new Date(s * 1000);
+      return startOf(d.getUTCFullYear(), Math.floor(d.getUTCMonth() / months) * months);
+    },
+    nextBucket: (start) => {
+      const d = new Date(start * 1000);
+      return startOf(d.getUTCFullYear(), d.getUTCMonth() + months);
+    },
   };
 }
 
@@ -84,26 +105,28 @@ function newYorkSessionBucket(s: number): number {
 /** 4h on OANDA's 17:00 New York session grid. */
 export const SESSION_FOUR_HOURS: Aggregate = {
   base: '1h',
-  spanSeconds: FOUR_HOURS,
   factor: 4,
   bucketOf: newYorkSessionBucket,
+  nextBucket: (start) => start + FOUR_HOURS,
 };
 
-/** By Vela timeframe: 4h on the session grid, weeks from Monday 00:00 UTC. */
+/** By Vela timeframe: 4h on the session grid, weeks from Monday 00:00 UTC, UTC months/years. */
 export const AGGREGATES: Readonly<Record<string, Aggregate>> = {
   '240': SESSION_FOUR_HOURS,
   W: make('1day', WEEK_SECONDS, FIRST_MONDAY),
+  M: calendarMonths(1),
+  '12M': calendarMonths(12),
 };
 
 /** The last millisecond of the bucket that holds `ms`. */
 export function bucketEndMs(agg: Aggregate, ms: number): number {
-  return (agg.bucketOf(Math.floor(ms / 1000)) + agg.spanSeconds) * 1000 - 1;
+  return agg.nextBucket(agg.bucketOf(Math.floor(ms / 1000))) * 1000 - 1;
 }
 
 /** The start of the first whole bucket at or after `ms` (epoch ms in and out). */
 export function firstWholeBucketMs(agg: Aggregate, ms: number): number {
-  const startMs = agg.bucketOf(Math.floor(ms / 1000)) * 1000;
-  return startMs < ms ? startMs + agg.spanSeconds * 1000 : startMs;
+  const start = agg.bucketOf(Math.floor(ms / 1000));
+  return start * 1000 < ms ? agg.nextBucket(start) * 1000 : start * 1000;
 }
 
 /**
