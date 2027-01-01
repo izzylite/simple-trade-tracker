@@ -4,6 +4,7 @@ import { ThemeProvider } from '@mui/material/styles';
 import { createAppTheme } from 'theme';
 import { getPriceChartColors } from '../priceChartStyle';
 import ChartWorkspace, { type ChartWorkspaceProps } from './ChartWorkspace';
+import { FIRST_LOAD_BARS, FIRST_LOAD_MAX_BARS } from './providerWindows';
 import { PICK_LINE_COLOR } from './replayPickLook';
 import { VELA_TIMEFRAMES } from './velaAdapter';
 
@@ -18,7 +19,7 @@ jest.mock(
       // follow `load:start`).
       handlers = new Map<string, Set<(mockPayload: unknown) => void>>();
       offs: jest.Mock[] = [];
-      renderer = { set: jest.fn() };
+      renderer = { set: jest.fn(), applyConfig: jest.fn() };
       replay = { state: { active: false } };
       setMarket = jest.fn(() => Promise.resolve());
       getVisibleRange = jest.fn(() => null);
@@ -135,7 +136,7 @@ jest.mock('./marketCandlesProvider', () => ({
 interface FakeChart {
   handlers: Map<string, unknown>;
   offs: jest.Mock[];
-  renderer: { set: jest.Mock };
+  renderer: { set: jest.Mock; applyConfig: jest.Mock };
   emit: (event: string, payload: unknown) => void;
 }
 
@@ -208,6 +209,24 @@ describe('ChartWorkspace', () => {
     const colors = getPriceChartColors(dark);
     expect(o.upColor).toBe(colors.upCandle);
     expect(o.downColor).toBe(colors.downCandle);
+  });
+
+  it('loads FIRST_LOAD_BARS candles first for a chart on recent candles', () => {
+    render(ui());
+    expect(workspace().options.bars).toBe(FIRST_LOAD_BARS);
+  });
+
+  it('loads further back, within the maximum, to reach an old framed trade', () => {
+    const from = Date.now() - 250 * 24 * 3_600_000;
+    render(ui({ interval: '1h', visibleRange: { from, to: from + 3_600_000 } }));
+    expect(workspace().options.bars).toBe(FIRST_LOAD_MAX_BARS);
+  });
+
+  it('fits the price axis to the candles, not to indicator levels', () => {
+    render(ui());
+    expect(workspace().chart.renderer.applyConfig).toHaveBeenCalledWith({
+      priceScale: { priceOnly: true },
+    });
   });
 
   it('registers the market-candles provider as a factory', () => {

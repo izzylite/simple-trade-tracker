@@ -33,7 +33,7 @@ import { showPickLook } from './replayPickLook';
 import { REPLAY_OFF, type ReplayView } from './replayState';
 import { useStableCallback } from './useStableCallback';
 import { fromVelaTimeframe, toVelaTimeframe, VELA_TIMEFRAMES } from './velaAdapter';
-import { FIRST_LOAD_BARS } from './providerWindows';
+import { firstLoadBars } from './providerWindows';
 import { followScrollBackfill } from './scrollBackfill';
 import ChartSkeleton from './ChartSkeleton';
 import HistoryLoadingCard from './HistoryLoadingCard';
@@ -58,7 +58,7 @@ export interface ChartWorkspaceProps {
   symbol: string;
   /** Initial candle size. */
   interval: ChartInterval;
-  /** Initial window to frame (epoch ms); Vela loads the depth it needs in one pass. */
+  /** Initial window to frame (epoch ms); the first load reaches back to it (firstLoadBars). */
   visibleRange?: { from: number; to: number };
   /** The chart once the workspace is up (again if it changes), and null when destroyed. */
   onChartReady?: (chart: Vela | null) => void;
@@ -85,6 +85,9 @@ interface Session {
   pine: PineSession | null;
 }
 
+/** The autoscale keeps to the candles; indicators no longer widen it. */
+const CANDLES_ONLY_SCALE = { priceScale: { priceOnly: true } };
+
 function candleColorOptions(theme: Theme) {
   const colors = getPriceChartColors(theme);
   return { upColor: colors.upCandle, downColor: colors.downCandle };
@@ -96,7 +99,8 @@ function workspaceOptions({ symbol, interval, visibleRange, theme }: Seed): Vela
     symbol,
     timeframe: toVelaTimeframe(interval),
     // Vela loads a fixed depth and never fetches more on its own; scrollBackfill deepens it.
-    bars: FIRST_LOAD_BARS,
+    // Kept short (Pine scripts run over every bar), longer only to reach an older framed trade.
+    bars: firstLoadBars(interval, visibleRange?.from, Date.now()),
     ...(visibleRange && { visibleRange }),
     providers: { [PROVIDER_NAME]: () => createMarketCandlesProvider() },
     timeframes: [...VELA_TIMEFRAMES],
@@ -133,6 +137,10 @@ function followChart(
   if (chart === s.chart) return;
   s.offChart();
   s.chart = chart;
+  // The price axis fits the candles, as TradingView's "Scale price chart only": an
+  // indicator's far-off levels (last year's high, a monthly low) draw where they fall
+  // instead of squashing the candles into a strip. The chart's settings can turn it off.
+  chart.renderer.applyConfig(CANDLES_ONLY_SCALE);
   const report = (symbol: string, timeframe: string) => {
     const market = toChartMarket(symbol, timeframe);
     if (market) notifyMarket(market);
