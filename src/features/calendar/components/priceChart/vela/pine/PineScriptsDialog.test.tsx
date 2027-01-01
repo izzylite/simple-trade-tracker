@@ -1,7 +1,6 @@
 import React from 'react';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { ThemeProvider } from '@mui/material/styles';
-import type { Vela } from '@luxalgo/vela';
 import { createAppTheme } from 'theme';
 import { loadPineScripts, savePineScript } from './pineLibrary';
 import PineScriptsDialog from './PineScriptsDialog';
@@ -9,17 +8,23 @@ import { Z_INDEX } from 'styles/zIndex';
 
 const EMA = '//@version=6\nindicator("EMA ribbon", overlay=true)\nplot(ta.ema(close, 20))';
 const U = 'user-1';
-const OK = { ok: true, handle: {}, error: null, context: null };
+const OK = { ok: true, error: null };
 
-function setup(run: jest.Mock = jest.fn(async () => OK), chart: Vela | null = null) {
+function setup(run: jest.Mock = jest.fn(async () => OK)) {
   const onClose = jest.fn();
-  const fake = chart ?? ({ runIndicator: run } as unknown as Vela);
+  const onLibraryChange = jest.fn();
   render(
     <ThemeProvider theme={createAppTheme('dark')}>
-      <PineScriptsDialog open onClose={onClose} chart={fake} userId={U} />
+      <PineScriptsDialog
+        open
+        onClose={onClose}
+        runScript={run}
+        userId={U}
+        onLibraryChange={onLibraryChange}
+      />
     </ThemeProvider>,
   );
-  return { run, onClose };
+  return { run, onClose, onLibraryChange };
 }
 
 const editor = () => screen.getByLabelText('Pine script source');
@@ -34,16 +39,14 @@ describe('PineScriptsDialog', () => {
     paste(EMA);
     fireEvent.click(footerAdd());
     await waitFor(() => expect(onClose).toHaveBeenCalled());
-    expect(run).toHaveBeenCalledWith(EMA, { language: 'pine' });
+    expect(run).toHaveBeenCalledWith(EMA);
     expect(loadPineScripts(U).map((s) => s.name)).toEqual(['EMA ribbon']);
   });
 
   it('shows the first line of a script error, saves nothing, and stays open', async () => {
     const run = jest.fn(async () => ({
       ok: false,
-      handle: null,
       error: new Error('line 3: undeclared identifier "foo"\n    at transpile…'),
-      context: null,
     }));
     const { onClose } = setup(run);
     paste(EMA);
@@ -62,7 +65,7 @@ describe('PineScriptsDialog', () => {
     savePineScript(U, EMA);
     const { run } = setup();
     fireEvent.click(screen.getAllByRole('button', { name: 'Add to chart' })[0]);
-    await waitFor(() => expect(run).toHaveBeenCalledWith(EMA, { language: 'pine' }));
+    await waitFor(() => expect(run).toHaveBeenCalledWith(EMA));
   });
 
   it('edits a saved script in place', async () => {
@@ -75,6 +78,24 @@ describe('PineScriptsDialog', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save and add to chart' }));
     await waitFor(() => expect(onClose).toHaveBeenCalled());
     expect(loadPineScripts(U).map((s) => [s.id, s.name])).toEqual([[id, 'EMA ribbon v2']]);
+  });
+
+  it('tells the chart the library changed once a script is saved', async () => {
+    const { onLibraryChange } = setup();
+    paste(EMA);
+    fireEvent.click(footerAdd());
+    await waitFor(() => expect(onLibraryChange).toHaveBeenCalledTimes(1));
+  });
+
+  it('asks to wait while the chart is not ready', async () => {
+    render(
+      <ThemeProvider theme={createAppTheme('dark')}>
+        <PineScriptsDialog open onClose={jest.fn()} runScript={null} userId={U} />
+      </ThemeProvider>,
+    );
+    paste(EMA);
+    fireEvent.click(footerAdd());
+    expect(await screen.findByRole('alert')).toHaveTextContent('The chart is still loading');
   });
 
   it('deletes a saved script', () => {

@@ -2,25 +2,28 @@
  * The Pine panel: paste one of your TradingView indicators (or strategies) and run it on
  * the chart, or re-add / edit / delete a saved one. A script is saved only once it runs,
  * so the library never holds a script that cannot compile. Saved scripts also appear in
- * Vela's own Indicators picker on the next chart opened (the workspace manifest).
+ * Vela's own Indicators picker (the workspace manifest). Scripts run through the workspace's
+ * indicator list (workspacePineRun), so the chart remembers them like any other indicator.
  */
 import React, { useCallback, useEffect, useState } from 'react';
 import { Alert, Box, Stack, TextField, Typography } from '@mui/material';
 import { Code as CodeIcon } from '@mui/icons-material';
-import type { Vela } from '@luxalgo/vela';
 import BaseDialog from 'components/common/BaseDialog';
 import { EYEBROW_SX, MONO_FONT } from 'styles/designTokens';
 import { Z_INDEX } from 'styles/zIndex';
 import PineScriptList from './PineScriptList';
 import { deletePineScript, loadPineScripts, savePineScript, type PineScript } from './pineLibrary';
+import type { RunPineScript } from './workspacePineRun';
 
 interface PineScriptsDialogProps {
   open: boolean;
   onClose: () => void;
-  /** The chart scripts run on; null while it is not ready. */
-  chart: Vela | null;
+  /** Runs a script on the chart; null while the chart is not ready. */
+  runScript: RunPineScript | null;
   /** Whose saved scripts to list and save. */
   userId: string;
+  /** The saved scripts changed (one saved or deleted). */
+  onLibraryChange?: () => void;
 }
 
 const SUBTITLE =
@@ -42,7 +45,13 @@ interface Draft {
 
 const EMPTY_DRAFT: Draft = { id: null, source: '' };
 
-const PineScriptsDialog: React.FC<PineScriptsDialogProps> = ({ open, onClose, chart, userId }) => {
+const PineScriptsDialog: React.FC<PineScriptsDialogProps> = ({
+  open,
+  onClose,
+  runScript,
+  userId,
+  onLibraryChange,
+}) => {
   const [scripts, setScripts] = useState<PineScript[]>([]);
   const [draft, setDraft] = useState<Draft>(EMPTY_DRAFT);
   const [running, setRunning] = useState(false);
@@ -58,14 +67,15 @@ const PineScriptsDialog: React.FC<PineScriptsDialogProps> = ({ open, onClose, ch
   /** Run `source` on the chart; on success save it (as `id` when editing) and close. */
   const run = useCallback(
     async (source: string, id: string | null) => {
-      if (!chart) return setError('The chart is still loading. Try again in a moment.');
+      if (!runScript) return setError('The chart is still loading. Try again in a moment.');
       setRunning(true);
       setError(null);
       try {
-        const result = await chart.runIndicator(source, { language: 'pine' });
+        const result = await runScript(source);
         if (!result.ok) return setError(errorText(result.error));
         const saved = savePineScript(userId, source, id);
         if (!saved.ok) return setError(`Added to the chart, but not saved: ${saved.error}`);
+        onLibraryChange?.();
         onClose();
       } catch (err) {
         setError(errorText(err));
@@ -73,7 +83,7 @@ const PineScriptsDialog: React.FC<PineScriptsDialogProps> = ({ open, onClose, ch
         setRunning(false);
       }
     },
-    [chart, onClose, userId],
+    [runScript, onClose, userId, onLibraryChange],
   );
 
   const remove = (script: PineScript) => {
@@ -81,6 +91,7 @@ const PineScriptsDialog: React.FC<PineScriptsDialogProps> = ({ open, onClose, ch
       return setError('Could not update this browser’s storage.');
     }
     setScripts(loadPineScripts(userId));
+    onLibraryChange?.();
     if (draft.id === script.id) setDraft(EMPTY_DRAFT);
   };
 

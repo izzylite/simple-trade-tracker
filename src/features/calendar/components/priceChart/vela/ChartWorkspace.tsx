@@ -41,6 +41,7 @@ import { rememberIndicators } from './indicatorMemory';
 import { attachPineOpener, ensurePineAction } from './pine/pineAction';
 import PineScriptsDialog from './pine/PineScriptsDialog';
 import { createPineSession, type PineSession } from './pine/workspacePine';
+import { refreshPineManifest, runPineOnWorkspace } from './pine/workspacePineRun';
 import { ensureVelaLayerStyles } from './velaLayers';
 import { velaTheme } from './velaTheme';
 import { createEscapeGuard, type EscapeGuard, type WorkspaceEscapeGuard } from './workspaceEscape';
@@ -300,6 +301,14 @@ const ChartWorkspace: React.FC<ChartWorkspaceProps> = ({
   useEffect(() => {
     if (painted) live?.pine?.prewarm();
   }, [painted, live]);
+  const ws = chart ? live?.ws ?? null : null;
+  const runPine = useMemo(
+    () => (ws ? (source: string) => runPineOnWorkspace(ws, source) : null),
+    [ws],
+  );
+  const refreshPicker = useCallback(() => {
+    if (ws && userId) refreshPineManifest(ws, userId);
+  }, [ws, userId]);
   const picking = replayView.phase === 'picking';
   const pickBackground = theme.palette.background.paper;
   useEffect(() => {
@@ -332,8 +341,9 @@ const ChartWorkspace: React.FC<ChartWorkspaceProps> = ({
         <PineScriptsDialog
           open={pineOpen}
           onClose={() => setPineOpen(false)}
-          chart={chart}
+          runScript={runPine}
           userId={userId}
+          onLibraryChange={refreshPicker}
         />
       )}
     </>
