@@ -78,6 +78,15 @@ function save(ws: VelaWorkspace, key: string, storage: Storage): void {
   }
 }
 
+/** The names of `userId`'s remembered manifest indicators (their Pine scripts), in order. */
+export function rememberedScriptNames(
+  userId: string,
+  storage: Storage = window.localStorage,
+): string[] {
+  const saved = parseLedger(read(indicatorStorageKey(userId), storage));
+  return (saved?.manifest ?? []).map((entry) => (typeof entry === 'string' ? entry : entry.name));
+}
+
 /**
  * Put `userId`'s remembered indicators on the workspace's chart and keep the memory up to
  * date as they change. The returned detach saves one last time (a change made just before

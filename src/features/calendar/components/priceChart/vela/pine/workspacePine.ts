@@ -5,7 +5,7 @@
  */
 import type { ScriptingEngine } from '@luxalgo/vela';
 import type { IndicatorManifestEntry } from '@luxalgo/vela/widget';
-import { LazyPineEngine, loadPineWorker } from './lazyPineEngine';
+import { assertPineSource, LazyPineEngine, loadPineWorker } from './lazyPineEngine';
 import { loadPineScripts } from './pineLibrary';
 import { prewarmPineWorker } from './pineWorkerPool';
 
@@ -24,7 +24,31 @@ export interface PineSession {
    * opened), or else only for someone with saved scripts (a chart opened).
    */
   prewarm: (always?: boolean) => void;
+  /**
+   * The chart is about to restore the saved scripts named `names`: boot the worker now, while
+   * the candles load, and compile those scripts on it, so they run as soon as the candles are
+   * in. Once done, the chart's own later `prewarm()` is skipped: its worker is this one.
+   */
+  precompile: (names: readonly string[]) => void;
 }
+
+/** The sources of `userId`'s saved scripts listed by `names` (as pineManifest names them). */
+function scriptSources(userId: string, names: readonly string[]): string[] {
+  const wanted = new Set(names);
+  return pineManifest(userId)
+    .filter((entry) => wanted.has(entry.name) && isPine(entry.script))
+    .map((entry) => entry.script as string);
+}
+
+const isPine = (source: unknown): source is string => {
+  if (typeof source !== 'string') return false;
+  try {
+    assertPineSource(source);
+    return true;
+  } catch {
+    return false;
+  }
+};
 
 /** The manifest Vela resolves once per workspace. Rows go by name: repeats get a suffix. */
 export function pineManifest(userId: string): IndicatorManifestEntry[] {
@@ -45,6 +69,7 @@ export function pineManifest(userId: string): IndicatorManifestEntry[] {
 /** Pine for one workspace, listing `userId`'s saved scripts. */
 export function createPineSession(userId: string): PineSession {
   const created: LazyPineEngine[] = [];
+  let precompiled = false;
   return {
     engines: {
       pine: () => {
@@ -56,7 +81,14 @@ export function createPineSession(userId: string): PineSession {
     indicators: async () => pineManifest(userId),
     terminate: () => created.forEach((engine) => engine.terminate()),
     prewarm: (always = false) => {
+      if (!always && precompiled) return;
       if (always || loadPineScripts(userId).length > 0) prewarmPineWorker(loadPineWorker);
+    },
+    precompile: (names) => {
+      const sources = scriptSources(userId, names);
+      if (sources.length === 0) return;
+      precompiled = true;
+      prewarmPineWorker(loadPineWorker, sources);
     },
   };
 }

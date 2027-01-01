@@ -70,4 +70,35 @@ describe('createPineSession', () => {
     createPineSession(U).prewarm(true);
     expect(prewarmPineWorker).toHaveBeenCalled();
   });
+  describe('precompile', () => {
+    const EMA = '//@version=6\nindicator("EMA ribbon")\nplot(close)';
+    const RSI = '//@version=6\nindicator("RSI bands")\nplot(close)';
+
+    it('boots the worker with the sources of the remembered saved scripts', () => {
+      savePineScript(U, EMA, null, window.localStorage, 1);
+      savePineScript(U, RSI, null, window.localStorage, 2);
+      createPineSession(U).precompile(['RSI bands']);
+      expect(prewarmPineWorker).toHaveBeenCalledWith(loadPineWorker, [RSI]);
+    });
+
+    it('does nothing when no remembered name is a saved script', () => {
+      savePineScript(U, EMA);
+      createPineSession(U).precompile(['Deleted script']);
+      expect(prewarmPineWorker).not.toHaveBeenCalled();
+    });
+
+    it('leaves out a saved script without a version marker (it would run as JavaScript)', () => {
+      savePineScript(U, 'indicator("Old")');
+      createPineSession(U).precompile(['Old']);
+      expect(prewarmPineWorker).not.toHaveBeenCalled();
+    });
+
+    it("skips the chart's later prewarm: the precompiled worker is the chart's", () => {
+      savePineScript(U, EMA);
+      const session = createPineSession(U);
+      session.precompile(['EMA ribbon']);
+      session.prewarm();
+      expect(prewarmPineWorker).toHaveBeenCalledTimes(1);
+    });
+  });
 });

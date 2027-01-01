@@ -8,7 +8,7 @@ import {
 } from './pineWorkerPool';
 
 function fakeWorker() {
-  return { prepare: jest.fn(async () => ({})), terminate: jest.fn() };
+  return { prepare: jest.fn<Promise<unknown>, [string, string]>(async () => ({})), terminate: jest.fn() };
 }
 type Fake = ReturnType<typeof fakeWorker>;
 
@@ -77,5 +77,30 @@ describe('pineWorkerPool', () => {
     prewarmPineWorker(jest.fn(async () => Promise.reject(new Error('offline'))));
     const worker = fakeWorker();
     await expect(acquirePineWorker(loaderOf(worker))).resolves.toBe(worker);
+  });
+  it('prewarm prepares the scripts a chart is about to restore, after the warm-up', async () => {
+    const worker = fakeWorker();
+    prewarmPineWorker(loaderOf(worker), ['A', 'B']);
+    await acquirePineWorker(loaderOf(fakeWorker()));
+    expect(worker.prepare.mock.calls.map((c) => c[0])).toEqual([WARMUP_SOURCE, 'A', 'B']);
+  });
+
+  it('prewarm prepares the scripts on a worker that is already warm', async () => {
+    const worker = fakeWorker();
+    releasePineWorker(worker);
+    prewarmPineWorker(loaderOf(fakeWorker()), ['A']);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(worker.prepare).toHaveBeenCalledWith('A', expect.any(String));
+  });
+
+  it('a script that fails to prepare does not stop the ones after it', async () => {
+    const worker = fakeWorker();
+    worker.prepare.mockImplementation(async (source: string) => {
+      if (source === 'bad') throw new Error('syntax');
+      return {};
+    });
+    prewarmPineWorker(loaderOf(worker), ['bad', 'good']);
+    await acquirePineWorker(loaderOf(fakeWorker()));
+    expect(worker.prepare).toHaveBeenCalledWith('good', expect.any(String));
   });
 });
