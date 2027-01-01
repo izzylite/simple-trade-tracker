@@ -6,6 +6,9 @@ import {
   DEPTH_CAP_MS,
   depthFloorMs,
   FIRST_LOAD_BARS,
+  FIRST_LOAD_LEAD_BARS,
+  FIRST_LOAD_MAX_BARS,
+  firstLoadBars,
   firstLoadReachMs,
   windowEndingAt,
 } from './providerWindows';
@@ -33,12 +36,12 @@ describe('DEPTH_CAP_MS', () => {
 });
 
 describe('firstLoadReachMs', () => {
-  it('is FIRST_LOAD_BARS bars end to end: about 17 days at 5m', () => {
-    expect(firstLoadReachMs('5min')).toBe(FIRST_LOAD_BARS * 5 * 60_000);
+  it('is FIRST_LOAD_MAX_BARS bars end to end: about 17 days at 5m', () => {
+    expect(firstLoadReachMs('5min')).toBe(FIRST_LOAD_MAX_BARS * 5 * 60_000);
   });
 
   it('never passes the depth cap', () => {
-    expect(firstLoadReachMs('1day')).toBe(Math.min(DEPTH_CAP_MS['1day'], FIRST_LOAD_BARS * DAY_MS));
+    expect(firstLoadReachMs('1day')).toBe(Math.min(DEPTH_CAP_MS['1day'], FIRST_LOAD_MAX_BARS * DAY_MS));
   });
 });
 
@@ -91,5 +94,24 @@ describe('clipCandles', () => {
 
   it('keeps the newest `limit` candles', () => {
     expect(clipCandles(candles, undefined, 400_000, 2).map((c) => c.time)).toEqual([300, 400]);
+  });
+});
+
+describe('firstLoadBars', () => {
+  it('loads FIRST_LOAD_BARS for a chart that opens on recent candles', () => {
+    expect(firstLoadBars('1h', undefined, NOW)).toBe(FIRST_LOAD_BARS);
+  });
+
+  it('keeps FIRST_LOAD_BARS when they already reach the framed window', () => {
+    expect(firstLoadBars('1h', NOW - 30 * DAY_MS, NOW)).toBe(FIRST_LOAD_BARS);
+  });
+
+  it('loads back to an older framed window, with a lead-in before it', () => {
+    const bars = firstLoadBars('1h', NOW - 150 * DAY_MS, NOW);
+    expect(bars).toBe(150 * 24 + FIRST_LOAD_LEAD_BARS);
+  });
+
+  it('never asks for more than FIRST_LOAD_MAX_BARS', () => {
+    expect(firstLoadBars('1h', NOW - 400 * DAY_MS, NOW)).toBe(FIRST_LOAD_MAX_BARS);
   });
 });

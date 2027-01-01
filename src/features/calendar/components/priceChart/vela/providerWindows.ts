@@ -31,18 +31,40 @@ export const DEPTH_CAP_MS: Record<ChartInterval, number> = {
 };
 
 /**
- * Bars a chart loads first (ChartWorkspace's `bars`), counted back from now: Vela's largest
- * single load. Scrolling left deepens it (scrollBackfill); nothing older is loaded before.
+ * Vela's largest single load, and so the furthest back a chart's first load can reach: the
+ * focus picks its candle size within it (chartFocus), and firstLoadBars never asks for more.
  */
-export const FIRST_LOAD_BARS = 5000;
+export const FIRST_LOAD_MAX_BARS = 5000;
 
 /**
- * How far back from now a chart's first load surely reaches: FIRST_LOAD_BARS bars of
+ * Bars a chart loads first when it opens on recent candles, counted back from now. A Pine
+ * script runs over every loaded bar, so this sets how long a chart's scripts take to draw
+ * (the ICT sessions script: ~2 s for 2500 bars, ~4 s for 5000). Scrolling left deepens it
+ * (scrollBackfill); nothing older is loaded before.
+ */
+export const FIRST_LOAD_BARS = 2500;
+
+/** Bars loaded before a framed window's start, so indicators have history leading into it. */
+export const FIRST_LOAD_LEAD_BARS = 500;
+
+/**
+ * How far back from now a chart's first load can surely reach: FIRST_LOAD_MAX_BARS bars of
  * `interval` end to end, within the depth cap. Markets close at weekends, so the real reach
- * is longer; a view framed inside this one always has its bars loaded.
+ * is longer; a view framed inside this one always has its bars loaded (see firstLoadBars).
  */
 export function firstLoadReachMs(interval: ChartInterval): number {
-  return Math.min(DEPTH_CAP_MS[interval], FIRST_LOAD_BARS * INTERVAL_SECONDS[interval] * 1000);
+  return Math.min(DEPTH_CAP_MS[interval], FIRST_LOAD_MAX_BARS * INTERVAL_SECONDS[interval] * 1000);
+}
+
+/**
+ * Bars a chart's first load asks for: FIRST_LOAD_BARS, or enough more to reach `fromMs` (the
+ * start of the window it opens framed on) plus FIRST_LOAD_LEAD_BARS, up to FIRST_LOAD_MAX_BARS.
+ * Counted end to end in time, so weekends only make the reach longer.
+ */
+export function firstLoadBars(interval: ChartInterval, fromMs: number | undefined, nowMs: number): number {
+  if (fromMs === undefined) return FIRST_LOAD_BARS;
+  const toReach = Math.ceil(Math.max(nowMs - fromMs, 0) / (INTERVAL_SECONDS[interval] * 1000));
+  return Math.min(Math.max(toReach + FIRST_LOAD_LEAD_BARS, FIRST_LOAD_BARS), FIRST_LOAD_MAX_BARS);
 }
 
 /** The oldest time a chart of `interval` may fetch. */
