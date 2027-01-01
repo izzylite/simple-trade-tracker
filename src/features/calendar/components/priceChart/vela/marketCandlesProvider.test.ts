@@ -59,7 +59,7 @@ function fakeServer(opts: { served?: ChartInterval; closedBefore?: number } = {}
   };
 }
 
-const ALL_TIMEFRAMES = ['1', '5', '15', '30', '60', '240', 'D', 'W'];
+const ALL_TIMEFRAMES = ['1', '5', '15', '30', '60', '240', 'D', 'W', 'M', '12M'];
 const HOUR_MS = 3_600_000;
 
 const windows = () => mockLoad.mock.calls.map(([, w]) => w);
@@ -327,6 +327,32 @@ describe('merged timeframes (range chips 6M, 5Y, ALL)', () => {
   });
 });
 
+describe('getBars monthly and yearly (Pine requests)', () => {
+  it('serves M from daily candles in calendar months (UTC)', async () => {
+    mockLoad.mockImplementation(fakeServer());
+    const bars = await createMarketCandlesProvider().getBars('EURUSD', 'M', { limit: 24 });
+
+    windows().forEach((w) => expect(w.interval).toBe('1day'));
+    expect(bars).toHaveLength(24);
+    bars.forEach((b) => {
+      const d = new Date(b.time);
+      expect([d.getUTCDate(), d.getUTCHours()]).toEqual([1, 0]);
+    });
+    expect(bars[bars.length - 1].time).toBe(Date.UTC(2026, 11, 1));
+  });
+
+  it('serves 12M from daily candles in calendar years (UTC)', async () => {
+    mockLoad.mockImplementation(fakeServer());
+    const bars = await createMarketCandlesProvider().getBars('EURUSD', '12M', { limit: 3 });
+
+    expect(bars.map((b) => b.time)).toEqual([
+      Date.UTC(2024, 0, 1),
+      Date.UTC(2025, 0, 1),
+      Date.UTC(2026, 0, 1),
+    ]);
+  });
+});
+
 describe('getBars refusals and failures', () => {
   it('a sub-hour request served as 1h is DataUnavailableError with finest 60', async () => {
     mockLoad.mockImplementation(fakeServer({ served: '1h' }));
@@ -454,6 +480,11 @@ describe('live updates (subscribe)', () => {
   it('a merged timeframe asks for whole current and previous buckets', () => {
     const w = liveWindow('1h', aggregateOf('240'), NOW);
     expect([w.fromMs, w.toMs]).toEqual([Date.UTC(2026, 11, 3, 6), NOW]);
+  });
+
+  it('a monthly poll reads from the start of the previous month', () => {
+    const w = liveWindow('1day', aggregateOf('M'), NOW);
+    expect([w.fromMs, w.toMs]).toEqual([Date.UTC(2026, 10, 1), NOW]);
   });
 
   describe('polling', () => {

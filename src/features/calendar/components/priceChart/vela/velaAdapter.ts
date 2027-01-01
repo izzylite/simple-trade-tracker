@@ -36,29 +36,35 @@ export function toVelaBars(candles: ChartCandle[]): VelaBar[] {
 
 /**
  * The timeframes the chart offers, finest first, in Vela's notation: what the
- * market-candles server serves, plus 4h and 1W merged from its 1h and daily candles.
+ * market-candles server serves, plus 4h merged from its 1h candles and 1W, 1M and 12M merged
+ * from its daily ones (Pine scripts ask for these too, e.g. `request.security(…, "12M", …)`).
  */
-export const VELA_TIMEFRAMES: readonly string[] = ['1', '5', '15', '30', '60', '240', 'D', 'W'];
+export const VELA_TIMEFRAMES: readonly string[] = [
+  '1', '5', '15', '30', '60', '240', 'D', 'W', 'M', '12M',
+];
 
 export function toVelaTimeframe(interval: ChartInterval): string {
   return TIMEFRAME_BY_INTERVAL[interval];
 }
 
-/** How a merged timeframe ('240', 'W') is built; undefined for a served one. */
+/** Pine's spellings of Vela's day, week and month ('1D', '1W', '1M'); Pine passes them as is. */
+const SPELLINGS: Readonly<Record<string, string>> = { '1D': 'D', '1W': 'W', '1M': 'M' };
+const canonical = (timeframe: string) => SPELLINGS[timeframe] ?? timeframe;
+
+/** How a merged timeframe ('240', 'W', 'M', '12M') is built; undefined for a served one. */
 export function aggregateOf(timeframe: string): Aggregate | undefined {
-  return Object.prototype.hasOwnProperty.call(AGGREGATES, timeframe)
-    ? AGGREGATES[timeframe]
-    : undefined;
+  const tf = canonical(timeframe);
+  return Object.prototype.hasOwnProperty.call(AGGREGATES, tf) ? AGGREGATES[tf] : undefined;
 }
 
 /**
- * Inverse of toVelaTimeframe (also reads the '1D' spelling of a day). A merged timeframe maps
- * onto the interval it is built from ('240' → '1h', 'W' → '1day'); null when not offered.
+ * Inverse of toVelaTimeframe (also reads Pine's '1D', '1W' and '1M'). A merged timeframe maps
+ * onto the interval it is built from ('240' → '1h', 'W'/'M'/'12M' → '1day'); null when not offered.
  */
 export function fromVelaTimeframe(timeframe: string): ChartInterval | null {
   const merged = aggregateOf(timeframe);
   if (merged) return merged.base;
-  const canonical = timeframe === '1D' ? 'D' : timeframe;
-  const entry = Object.entries(TIMEFRAME_BY_INTERVAL).find(([, tf]) => tf === canonical);
+  const tf = canonical(timeframe);
+  const entry = Object.entries(TIMEFRAME_BY_INTERVAL).find(([, served]) => served === tf);
   return entry ? (entry[0] as ChartInterval) : null;
 }

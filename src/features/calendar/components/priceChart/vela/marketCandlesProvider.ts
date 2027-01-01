@@ -179,8 +179,8 @@ export function liveWindow(
   nowMs: number,
 ): ChartWindow {
   if (!agg) return { interval, fromMs: nowMs - 2 * INTERVAL_SECONDS[interval] * 1000, toMs: nowMs };
-  const bucketStartMs = agg.bucketOf(Math.floor(nowMs / 1000)) * 1000;
-  return { interval, fromMs: bucketStartMs - agg.spanSeconds * 1000, toMs: nowMs };
+  const previousStart = agg.bucketOf(agg.bucketOf(Math.floor(nowMs / 1000)) - 1);
+  return { interval, fromMs: previousStart * 1000, toMs: nowMs };
 }
 
 /** The newest (at most two) bars in Vela's terms, fresh from the server. */
