@@ -1,5 +1,10 @@
 import type { VelaWorkspace } from '@luxalgo/vela/workspace';
-import { indicatorStorageKey, parseLedger, rememberIndicators } from './indicatorMemory';
+import {
+  indicatorStorageKey,
+  parseLedger,
+  rememberedScriptNames,
+  rememberIndicators,
+} from './indicatorMemory';
 
 const KEY = indicatorStorageKey('user-1');
 
@@ -115,5 +120,20 @@ describe('rememberIndicators', () => {
       throw new Error('unknown native');
     });
     expect(() => rememberIndicators(asWorkspace, 'user-1')).not.toThrow();
+  });
+});
+
+describe('rememberedScriptNames', () => {
+  it("names the account's remembered scripts, bare or with settings", () => {
+    const storage = window.localStorage;
+    storage.setItem(
+      indicatorStorageKey('user-9'),
+      JSON.stringify({ manifest: ['EMA', { name: 'ICT', inputs: { a: 1 } }], natives: ['rsi'] }),
+    );
+    expect(rememberedScriptNames('user-9', storage)).toEqual(['EMA', 'ICT']);
+  });
+
+  it('names nothing for an account with no memory', () => {
+    expect(rememberedScriptNames('nobody', window.localStorage)).toEqual([]);
   });
 });

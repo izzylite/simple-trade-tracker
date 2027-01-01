@@ -2,7 +2,7 @@
 /**
  * Patches the Pine runtime that @luxalgo/vela-pinets bundles into its Web Worker (pinets),
  * run on `postinstall` and `prebuild` so every install and build (local and Vercel) gets it.
- * Four problems, each fixed by one patch:
+ * Each problem below is fixed by one patch:
  *
  * 1. `var-fn-thunk`. Pine runs a `var` declaration's initializer once, on the first bar.
  *    pinets defers it only when it is a direct drawing call (`var b = box.new(...)`). An
@@ -37,6 +37,34 @@
  * 5. `tz-parts-memo`. Those 20 session checks all ask for the same bar's date parts in the
  *    same zone: the formatted parts of the last (timestamp, zone) are kept and reused, so a
  *    bar formats once. (Callers only read the parts.) Applied after, and on, patch 4's code.
+ *
+ * 6. `session-parse-cache`. Each of those checks also re-parsed its session text
+ *    ("0800-1000:23456") into windows and days. Fix: one parse per distinct text, reused
+ *    (callers only read it).
+ *
+ * 7. `tz-date-memo`. A bar's date in a zone (year … weekday) is rebuilt from the formatted
+ *    parts on every call, and a bar asks for more than one time (its open, its session day),
+ *    which defeats patch 5's one-entry memo. Fix: the finished date per (zone, time) is kept
+ *    in a bounded map (callers only read it).
+ *
+ * 8. `series-fields`. Every Pine series object set its two default fields through
+ *    Object.defineProperty (esbuild's class-field helper), the costliest part of making one,
+ *    and the engine makes many per bar. Fix: plain assignments; the class has no accessors
+ *    for them, so the result is the same.
+ *
+ * 9. `transpile-memo`. Compiling a script (Pine → JavaScript, ~0.5–1 s for a large one) ran
+ *    again for every chart, even for the same source. Fix: the compiled function is kept per
+ *    source (and debug/line options, last 8) and reused: it holds no state between runs (each
+ *    run passes its own context), and nothing writes to it after it is built. Scripts with
+ *    imports are compiled afresh, as before (their libraries are part of the result).
+ *
+ * 10. `prepare-compiles`. Vela asks the worker to `prepare` a script (read its inputs) before
+ *    it runs it, and the app prepares the remembered scripts while a chart's candles load.
+ *    Neither compiled the script, so the compile still landed after the candles. Fix: a
+ *    prepare also compiles the script, just after answering, into patch 9's memo, so the run
+ *    finds it compiled. Scripts with imports are left to the run.
+ *
+ * Rewrites contain no quote `'` or backslash: the worker is a single-quoted string literal.
  *
  * Idempotent. Fails the install if the code it patches is not found, so an upgrade of
  * @luxalgo/vela-pinets is re-checked instead of silently shipping the bugs again.
@@ -111,6 +139,65 @@ const PATCHES = [
       `${marker}((f,ts,z)=>{const m=globalThis.__jtTzLastParts;if(m&&m.t===ts&&m.z===z)return m.p;` +
       'const p=f.formatToParts(new Date(ts));globalThis.__jtTzLastParts={t:ts,z:z,p:p};return p})' +
       `(${formatter},${time},${zone})`,
+  },
+  {
+    name: 'session-parse-cache',
+    marker: '/*jt-session-parse-cache*/',
+    // `function mf(t){if(typeof t!="string")return null;let e=t.trim();if(!e)return null;if(e==="24x7")`
+    anchor: /function ([\w$]+)\(([\w$]+)\)\{if\(typeof \2!="string"\)return null;(let|const) ([\w$]+)=\2\.trim\(\);if\(!\4\)return null;if\(\4==="24x7"\)/g,
+    rewrite: (marker, fn, text, decl, trimmed) =>
+      `function ${fn}(${text}){${marker}const __c=globalThis.__jtSessions||(globalThis.__jtSessions=new Map());` +
+      `if(__c.has(${text}))return __c.get(${text});const __r=${fn}__jt(${text});` +
+      `if(__c.size>=256)__c.clear();__c.set(${text},__r);return __r}` +
+      `function ${fn}__jt(${text}){if(typeof ${text}!="string")return null;${decl} ${trimmed}=${text}.trim();` +
+      `if(!${trimmed})return null;if(${trimmed}==="24x7")`,
+  },
+  {
+    name: 'tz-date-memo',
+    marker: '/*jt-tz-date-memo*/',
+    // `function Pr(t,e){let n=e.trim();if(n==="UTC"||n==="GMT"||n==="Etc/UTC"){let i=new Date(t);return{year:`
+    anchor: /function ([\w$]+)\(([\w$]+),([\w$]+)\)\{(let|const) ([\w$]+)=\3\.trim\(\);if\(\5==="UTC"\|\|\5==="GMT"\|\|\5==="Etc\/UTC"\)\{(let|const) ([\w$]+)=new Date\(\2\);return\{year:/g,
+    rewrite: (marker, fn, time, zone, decl, trimmed, decl2, date) =>
+      `function ${fn}(${time},${zone}){${marker}const __c=globalThis.__jtTzDates||(globalThis.__jtTzDates=new Map()),` +
+      `__k=${zone}+"|"+${time},__h=__c.get(__k);if(__h!==void 0)return __h;const __r=${fn}__jt(${time},${zone});` +
+      `if(__c.size>=4096)__c.clear();__c.set(__k,__r);return __r}` +
+      `function ${fn}__jt(${time},${zone}){${decl} ${trimmed}=${zone}.trim();` +
+      `if(${trimmed}==="UTC"||${trimmed}==="GMT"||${trimmed}==="Etc/UTC"){${decl2} ${date}=new Date(${time});return{year:`,
+  },
+  {
+    name: 'series-fields',
+    marker: '/*jt-series-fields*/',
+    // `constructor(e,n=0){this.data=e,this.offset=n,dp(this,"beforeStart",NaN),dp(this,"varip")}`
+    anchor: /constructor\(([\w$]+),([\w$]+)=0\)\{this\.data=\1,this\.offset=\2,([\w$]+)\(this,"beforeStart",NaN\),\3\(this,"varip"\)\}/g,
+    rewrite: (marker, data, offset) =>
+      `constructor(${data},${offset}=0){${marker}this.data=${data},this.offset=${offset},` +
+      'this.beforeStart=NaN,this.varip=void 0}',
+  },
+  {
+    name: 'transpile-memo',
+    marker: '/*jt-transpile-memo*/',
+    // `function FM(t,e={debug:!1,ln:!1}){typeof e=="boolean"&&(e={debug:e,ln:!0});`
+    anchor: /function ([\w$]+)\(([\w$]+),([\w$]+)=\{debug:!1,ln:!1\}\)\{typeof \3=="boolean"&&\(\3=\{debug:\3,ln:!0\}\);/g,
+    rewrite: (marker, fn, source, opts) =>
+      `function ${fn}(${source},${opts}={debug:!1,ln:!1}){${marker}` +
+      `const __o=typeof ${opts}=="boolean"?{debug:${opts},ln:!0}:${opts}||{},__l=__o.libraries;` +
+      `if(typeof ${source}!="string"||__o.pineOnly||__o.verify===!1||__l&&Object.keys(__l).length>0)` +
+      `return ${fn}__jt.call(this,${source},${opts});` +
+      `const __k=(__o.debug?"d":"-")+(__o.ln?"l":"-")+${source},` +
+      '__c=globalThis.__jtTranspiled||(globalThis.__jtTranspiled=new Map());let __f=__c.get(__k);' +
+      `if(__f===void 0){__f=${fn}__jt.call(this,${source},${opts});if(__c.size>=8)__c.delete(__c.keys().next().value)}` +
+      'else __c.delete(__k);__c.set(__k,__f);return __f}' +
+      `function ${fn}__jt(${source},${opts}={debug:!1,ln:!1}){typeof ${opts}=="boolean"&&(${opts}={debug:${opts},ln:!0});`,
+  },
+  {
+    name: 'prepare-compiles',
+    marker: '/*jt-prepare-compiles*/',
+    // The worker's import-free prepare: `function sF(t,e,n,r="all"){return J0(Rr.from(t),t,e,n,r,void 0)}`
+    anchor: /function ([\w$]+)\(([\w$]+),([\w$]+),([\w$]+),([\w$]+)="all"\)\{return ([\w$]+)\(([\w$]+)\.from\(\2\),\2,\3,\4,\5,void 0\)\}/g,
+    rewrite: (marker, fn, source, id, props, visibility, describe, Indicator) =>
+      `function ${fn}(${source},${id},${props},${visibility}="all"){${marker}` +
+      `setTimeout(()=>{try{${Indicator}.from(${source}).prepare({ln:!1,debug:!1})}catch(__e){}},0);` +
+      `return ${describe}(${Indicator}.from(${source}),${source},${id},${props},${visibility},void 0)}`,
   },
 ];
 

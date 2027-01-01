@@ -37,7 +37,7 @@ import { FIRST_LOAD_BARS } from './providerWindows';
 import { followScrollBackfill } from './scrollBackfill';
 import ChartSkeleton from './ChartSkeleton';
 import HistoryLoadingCard from './HistoryLoadingCard';
-import { rememberIndicators } from './indicatorMemory';
+import { rememberedScriptNames, rememberIndicators } from './indicatorMemory';
 import { attachPineOpener, ensurePineAction } from './pine/pineAction';
 import PineScriptsDialog from './pine/PineScriptsDialog';
 import { createPineSession, type PineSession } from './pine/workspacePine';
@@ -201,6 +201,8 @@ function useWorkspaceSession(
     });
     // Indicators are per account too: the last chart's come back on this one.
     const forgetIndicators = userId ? rememberIndicators(ws, userId) : () => {};
+    // Remembered Pine scripts compile while the candles load, not after.
+    if (pine && userId) pine.precompile(rememberedScriptNames(userId));
     // Opening the Pine panel means a script is coming: boot the worker meanwhile.
     const detachPine = pine
       ? attachPineOpener(ws.root, () => {

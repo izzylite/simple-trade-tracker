@@ -7,7 +7,10 @@
  *  - a chart that closes hands its worker back (`releasePineWorker`) rather than ending it;
  *    the next chart takes it (`acquirePineWorker`) already booted
  *  - `prewarmPineWorker` boots one ahead of need (a chart opens for someone with saved
- *    scripts, or the Pine panel opens), so even the first script finds it ready
+ *    scripts, or the Pine panel opens), so even the first script finds it ready. Given the
+ *    scripts a chart is about to restore, it also prepares them, which compiles them into
+ *    the worker's cache (tools/patch-vela-pinets.js), so a chart that boots the worker while
+ *    its candles load runs them without compiling after the candles arrive
  *  - a worker nobody takes for IDLE_MS is ended, so an idle tab holds no worker
  *
  * Reuse is safe: a destroyed Vela chart stops every script session it ran, and a worker
@@ -27,6 +30,7 @@ export const IDLE_MS = 10 * 60_000;
 /** A trivial script: preparing it spawns the worker and runs PineTS's first transpile. */
 export const WARMUP_SOURCE = '//@version=6\nindicator("warm-up")\nplot(close)';
 const WARMUP_ID = 'journotrades-warm-up';
+const PRECOMPILE_ID = 'journotrades-precompile';
 
 let parked: Promise<PooledPineWorker> | null = null;
 let idleTimer: ReturnType<typeof setTimeout> | null = null;
@@ -68,11 +72,26 @@ export function releasePineWorker(worker: PooledPineWorker): void {
   park(Promise.resolve(worker));
 }
 
-/** Boot a worker ahead of need, unless one is already warm. */
-export function prewarmPineWorker(load: () => Promise<PooledPineWorker>): void {
-  if (parked) return;
+/** Prepare each of `sources` on `worker`, one after another; a script that fails is skipped. */
+async function precompile(worker: PooledPineWorker, sources: readonly string[]): Promise<void> {
+  for (const source of sources) await worker.prepare(source, PRECOMPILE_ID).catch(() => undefined);
+}
+
+/**
+ * Boot a worker ahead of need, unless one is already warm, and prepare `sources` on the warm
+ * worker (the one booted here or the one already waiting).
+ */
+export function prewarmPineWorker(
+  load: () => Promise<PooledPineWorker>,
+  sources: readonly string[] = [],
+): void {
+  if (parked) {
+    if (sources.length > 0) void parked.then((worker) => precompile(worker, sources), () => undefined);
+    return;
+  }
   const warming = load().then(async (worker) => {
     await worker.prepare(WARMUP_SOURCE, WARMUP_ID).catch(() => undefined);
+    await precompile(worker, sources);
     return worker;
   });
   park(warming);
