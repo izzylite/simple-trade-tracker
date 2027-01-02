@@ -20,6 +20,10 @@
  * Live: `subscribe` polls the newest bars every few seconds (livePoller) with `live: true`,
  * which the server answers fresh from OANDA and never caches. Without it Vela would poll
  * getBars itself, and those windows come from the candle caches.
+ *
+ * Ended history: a provider made with `endMs` (a past trade's or day's chart) serves nothing
+ * after it, to every caller (first load, scroll-back, timeframe switches, Pine's
+ * request.security), and has no live stream: no candle after it is ever fetched.
  */
 import {
   DataUnavailableError,
@@ -66,7 +70,8 @@ interface Walk {
   interval: ChartInterval;
   toMs: number;
   lowerMs: number;
-  nowMs: number;
+  /** The newest moment any window may reach: now, or where an ended history stops. */
+  ceilingMs: number;
   limit: number;
 }
 
@@ -101,9 +106,9 @@ function chartableSymbol(ticker: string): string | null {
  * so it is refused only when the first window already falls back.
  */
 async function walkBack(walk: Walk, timeframe: string): Promise<Walked> {
-  const { symbol, interval, toMs, lowerMs, nowMs } = walk;
+  const { symbol, interval, toMs, lowerMs, ceilingMs } = walk;
   let merged: ChartCandle[] = [];
-  let w = windowEndingAt(toMs, interval, lowerMs, nowMs);
+  let w = windowEndingAt(toMs, interval, lowerMs, ceilingMs);
   while (w && merged.length < walk.limit) {
     let response;
     try {
@@ -117,7 +122,7 @@ async function walkBack(walk: Walk, timeframe: string): Promise<Walked> {
       throw refuse(symbol, timeframe, FALLBACK_TIMEFRAME, FALLBACK_TIMEFRAME);
     }
     merged = mergeCandles(clipCandles(response.candles, undefined, toMs, Infinity), merged);
-    w = windowEndingAt(w.fromMs, interval, lowerMs, nowMs);
+    w = windowEndingAt(w.fromMs, interval, lowerMs, ceilingMs);
   }
   return { candles: merged, reachedLower: w === null };
 }
@@ -145,7 +150,12 @@ async function mergedBars(walk: Walk, timeframe: string, agg: Aggregate): Promis
   return toVelaBars(clipCandles(merged, undefined, walk.toMs, walk.limit));
 }
 
-async function getBars(ticker: string, timeframe: string, range: BarRange): Promise<OHLCV[]> {
+async function getBars(
+  ticker: string,
+  timeframe: string,
+  range: BarRange,
+  endMs: number = Infinity,
+): Promise<OHLCV[]> {
   const symbol = chartableSymbol(ticker);
   if (!symbol) throw new DataUnavailableError({ reason: 'symbol', symbol: ticker, timeframe });
   const interval = fromVelaTimeframe(timeframe);
@@ -156,13 +166,15 @@ async function getBars(ticker: string, timeframe: string, range: BarRange): Prom
   const nowMs = currentMinuteMs();
   // A merged bar at `to` needs its whole bucket, not just the base candle at `to`.
   const askedTo = range.to !== undefined && agg ? bucketEndMs(agg, range.to) : range.to;
-  const toMs = Math.min(askedTo ?? nowMs, nowMs);
+  // An ended history is never asked for past its end, not even inside a grid window.
+  const ceilingMs = Math.min(nowMs, endMs);
+  const toMs = Math.min(askedTo ?? ceilingMs, ceilingMs);
   const floorMs = Math.max(range.from ?? -Infinity, depthFloorMs(interval, nowMs));
   // Vela never repairs its oldest bar (a backfill keeps only bars older than it), so a
   // merged bar cut by the floor would stay partial: start at the first whole bucket.
   const lowerMs = agg ? firstWholeBucketMs(agg, floorMs) : floorMs;
   const limit = range.limit ?? (range.from === undefined ? DEFAULT_LIMIT : Infinity);
-  const walk = { symbol, interval, toMs, lowerMs, nowMs, limit };
+  const walk = { symbol, interval, toMs, lowerMs, ceilingMs, limit };
   if (agg) return mergedBars(walk, timeframe, agg);
   const { candles } = await walkBack(walk, timeframe);
   return toVelaBars(clipCandles(candles, lowerMs, toMs, limit));
@@ -233,16 +245,27 @@ async function getSymbolInfo(ticker: string): Promise<SymbolInfo | undefined> {
   };
 }
 
-function info(): ProviderInfo {
+function info(stream: boolean): ProviderInfo {
   return {
     name: PROVIDER_NAME,
     displayName: 'JournoTrades',
     supportedTimeframes: VELA_TIMEFRAMES,
-    capabilities: { enumerate: true, stream: true, symbolInfo: true },
+    capabilities: { enumerate: true, stream, symbolInfo: true },
   };
 }
 
-/** The market-candles provider. Stateless: ticker and timeframe come from each call. */
-export function createMarketCandlesProvider(): DataProvider {
-  return { getBars, listSymbols, getSymbolInfo, info, subscribe };
+/**
+ * The market-candles provider. Stateless: ticker and timeframe come from each call. With
+ * `endMs` (epoch ms), history ends there and nothing streams (see the header).
+ */
+export function createMarketCandlesProvider(endMs?: number): DataProvider {
+  if (endMs === undefined) {
+    return { getBars, listSymbols, getSymbolInfo, info: () => info(true), subscribe };
+  }
+  return {
+    getBars: (ticker, timeframe, range) => getBars(ticker, timeframe, range, endMs),
+    listSymbols,
+    getSymbolInfo,
+    info: () => info(false),
+  };
 }

@@ -9,12 +9,13 @@ import { resolveChartSymbol } from '../../../utils/priceChartSymbols';
 import {
   dayChartWindow,
   INTERVAL_SECONDS,
+  localDayEndMs,
   tradeChartWindow,
   type ChartInterval,
   type ChartWindow,
 } from '../../../utils/priceChartWindow';
 import { pickFocusTimeframe } from '../vela/chartFocus';
-import { firstLoadReachMs } from '../vela/providerWindows';
+import { firstLoadFloorMs } from '../vela/providerWindows';
 
 export interface ResolvedChartRequest {
   /** Null when the request has no chartable symbol (or the toolbar default is not known). */
@@ -23,6 +24,12 @@ export interface ResolvedChartRequest {
   focusTradeId: string | null;
   /** The trade's or day's window; null for the toolbar (it opens on the latest bars). */
   focus: ChartWindow | null;
+  /**
+   * Where the chart's history ends (epoch ms): the end of the trade's or day's local day, so
+   * a past trade is reviewed without what came after it. Null when that is still to come
+   * (today) and for the toolbar: the chart runs to now, live.
+   */
+  endMs: number | null;
 }
 
 /** What the chart opens on: its first candle size and, when focused, the range to frame. */
@@ -30,6 +37,8 @@ export interface InitialView {
   interval: ChartInterval;
   /** Epoch ms. */
   visibleRange?: { from: number; to: number };
+  /** Where the chart's history ends (epoch ms); absent: now, live. */
+  endMs?: number;
 }
 
 /** The toolbar's candle size. */
@@ -51,6 +60,9 @@ export const isToolbarRequest = (req: ChartRequest): req is { calendarId: string
  * - `{trade}`: its first chartable Asset tag, its own calendar, the window around it
  * - `{date, trades}`: the day's most-traded chartable symbol, the day's window
  * - `{calendarId}`: `defaultSymbol`, no focus
+ *
+ * A trade's chart ends with the local day it closed in (its exit, else entry, else date),
+ * so a trade held past midnight still shows its exit; a day's chart ends with that day.
  */
 export function resolveChartRequest(
   req: ChartRequest,
@@ -64,6 +76,7 @@ export function resolveChartRequest(
       calendarId: trade.calendar_id,
       focusTradeId: trade.id,
       focus: tradeChartWindow(trade, nowMs),
+      endMs: pastOrNull(localDayEndMs(trade.exit_time ?? trade.entry_time ?? trade.trade_date), nowMs),
     };
   }
   if (isDayRequest(req)) {
@@ -72,6 +85,7 @@ export function resolveChartRequest(
       calendarId: req.calendarId,
       focusTradeId: null,
       focus: dayChartWindow(req.date, nowMs),
+      endMs: pastOrNull(localDayEndMs(req.date), nowMs),
     };
   }
   return {
@@ -79,39 +93,47 @@ export function resolveChartRequest(
     calendarId: req.calendarId,
     focusTradeId: null,
     focus: null,
+    endMs: null,
   };
 }
 
+/** `endMs` when it has passed; null when it is still to come (the chart then runs live). */
+const pastOrNull = (endMs: number, nowMs: number): number | null => (endMs < nowMs ? endMs : null);
+
 /**
- * The focus centred in at least MIN_FRAME_BARS bars of `interval`, ending no later than now
- * and starting no earlier than the chart's first load reaches (`firstLoadReachMs`). A range
+ * The focus centred in at least MIN_FRAME_BARS bars of `interval`, ending no later than the
+ * chart's history (`endMs`, default now) and starting no earlier than its first load reaches
+ * (`firstLoadFloorMs`). A range
  * cut short by either keeps its width by reaching the other way, so a focus older than that
  * (a daily trade decades back) frames the oldest bars loaded, never an inverted range.
  */
 export function framedRange(
   focus: ChartWindow,
   interval: ChartInterval,
-  nowMs: number
+  nowMs: number,
+  endMs: number = nowMs
 ): { from: number; to: number } {
   const minSpan = MIN_FRAME_BARS * INTERVAL_SECONDS[interval] * 1000;
   const span = Math.max(focus.toMs - focus.fromMs, minSpan);
   const centre = (focus.fromMs + focus.toMs) / 2;
   // Never before the bars the first load brings: Vela frames only what it has.
-  const floor = nowMs - firstLoadReachMs(interval);
-  const to = Math.min(Math.max(centre + span / 2, floor + span), nowMs);
+  const floor = firstLoadFloorMs(interval, nowMs, endMs);
+  const to = Math.min(Math.max(centre + span / 2, floor + span), endMs);
   return { from: Math.max(to - span, floor), to };
 }
 
 /**
  * - trade / day: the finest candle size whose depth reaches the focus and whose ~300 bars
- *   cover it (`pickFocusTimeframe`), framed on the focus
+ *   cover it (`pickFocusTimeframe`), framed on the focus, history ending at `endMs`
  * - toolbar: 1-hour candles on the latest bars (Vela's default view)
  */
 export function initialView(resolved: ResolvedChartRequest, nowMs: number): InitialView {
-  const { focus } = resolved;
+  const { focus, endMs } = resolved;
   if (focus === null) return { interval: TOOLBAR_INTERVAL };
-  const interval = pickFocusTimeframe(focus.fromMs, nowMs, focus.toMs);
-  return { interval, visibleRange: framedRange(focus, interval, nowMs) };
+  const historyEndMs = endMs ?? nowMs;
+  const interval = pickFocusTimeframe(focus.fromMs, nowMs, focus.toMs, historyEndMs);
+  const visibleRange = framedRange(focus, interval, nowMs, historyEndMs);
+  return endMs === null ? { interval, visibleRange } : { interval, visibleRange, endMs };
 }
 
 /** The full trade objects a request carries: they mark the chart before the query lands. */

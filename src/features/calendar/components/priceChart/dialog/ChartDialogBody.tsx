@@ -50,6 +50,7 @@ const ChartArea: React.FC<ChartAreaProps> = ({ state, noSymbolHint, onEscapeGuar
         symbol={state.symbol}
         interval={state.view.interval}
         visibleRange={state.view.visibleRange}
+        endMs={state.view.endMs}
         onChartReady={state.setChart}
         onMarketChange={state.setMarket}
         onEscapeGuard={onEscapeGuard}
