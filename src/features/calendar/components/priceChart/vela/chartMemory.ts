@@ -8,8 +8,9 @@
  * workspace `state:changed` (Vela debounces edits by 500 ms) writes what differs from what is
  * saved, and the detach writes once more. A symbol switch saves the old symbol's drawings,
  * clears the chart and loads the new symbol's. A timeframe switch records the user's pick as
- * the preferred timeframe (`loadPreferredTimeframe`); the one a chart opens on never does,
- * since the dialog may have chosen it in place of the preference.
+ * the preferred timeframe, and a zoom the user makes as the preferred zoom (zoomTracker), which
+ * the dialog opens on (`loadViewPrefs`); the timeframe and framing a chart opens on never count,
+ * since the dialog may have chosen them in place of the preference.
  *
  * Nothing is written for a row whose read failed (it would overwrite the saved state with
  * the defaults), nor an empty drawings row where none is saved (so opening a chart never
@@ -37,9 +38,14 @@ import {
   prefsOf,
   PREFS_KEY,
   scriptNamesOf,
+  viewPrefsOf,
   withSaved,
   type DrawingsScope,
+  type SavedPrefs,
+  type ViewPrefs,
 } from './chartMemoryDoc';
+import { timeframeSeconds } from './velaAdapter';
+import { trackZoom } from './zoomTracker';
 
 /** Reads and writes saved rows (tests inject a fake). */
 export interface ChartStateStore {
@@ -57,6 +63,8 @@ export interface ChartMemoryOptions {
   symbol: string;
   /** The timeframe the chart opens on (Vela notation). */
   timeframe: string;
+  /** The chart's width now (any stable measure), to tell a zoom from a resize. */
+  widthOf?(): number;
   /** The app's own drawings (trade markers): never saved. */
   isAppDrawing(id: string): boolean;
   /** Called once with the Pine scripts the saved indicator list puts on the chart. */
@@ -100,30 +108,37 @@ function write(store: ChartStateStore, userId: string, key: ChartStateKey, state
 }
 
 /**
- * The preferred timeframe when the session already knows the preferences (read or written),
- * so a chart can open on it at once; undefined when they have not been read yet.
+ * The preferred timeframe and zoom when the session already knows the preferences (read or
+ * written), so a chart can open on them at once; undefined when they have not been read yet.
  */
-export function knownPreferredTimeframe(userId: string): string | null | undefined {
+export function knownViewPrefs(userId: string): ViewPrefs | undefined {
   const cached = known.get(cacheKey(userId, PREFS_KEY));
   if (cached === undefined) return undefined;
-  return cached === null ? null : parsePrefs(JSON.parse(cached))?.timeframe ?? null;
+  return viewPrefsOf(cached === null ? null : parsePrefs(JSON.parse(cached)));
 }
 
 /**
- * The timeframe the user last picked (Vela notation); null when none is saved or the read
- * failed. Shares the session's saved rows, so the chart's own restore does not read again.
+ * The timeframe and zoom the user last picked; nulls when none is saved or the read failed.
+ * Shares the session's saved rows, so the chart's own restore does not read again.
  */
-export async function loadPreferredTimeframe(
+export async function loadViewPrefs(
   userId: string,
   store: ChartStateStore = accountStore,
-): Promise<string | null> {
+): Promise<ViewPrefs> {
   try {
-    return parsePrefs(await read(store, userId, PREFS_KEY))?.timeframe ?? null;
+    return viewPrefsOf(parsePrefs(await read(store, userId, PREFS_KEY)));
   } catch (err) {
-    logger.warn('Chart memory: preferred timeframe not read', err);
-    return null;
+    logger.warn('Chart memory: view preferences not read', err);
+    return viewPrefsOf(null);
   }
 }
+
+/** `prefs` with the user's picked timeframe and zoom, when there are any. */
+const withView = (prefs: SavedPrefs, timeframe?: string, visibleBars?: number): SavedPrefs => ({
+  ...prefs,
+  ...(timeframe ? { timeframe } : {}),
+  ...(visibleBars ? { visibleBars } : {}),
+});
 
 /**
  * Restore the chart's saved preferences and drawings and keep them saved. Returns the detach
@@ -140,12 +155,13 @@ export function rememberChart(ws: VelaWorkspace, options: ChartMemoryOptions): (
   let shownTimeframe = options.timeframe;
   let preferredTimeframe: string | undefined;
   let picked = false;
+  let preferredBars: number | undefined;
+  let zoomed = false;
 
   const save = () => {
     const state = ws.getState();
     if (prefsReady) {
-      const prefs = prefsOf(state);
-      write(store, userId, PREFS_KEY, preferredTimeframe ? { ...prefs, timeframe: preferredTimeframe } : prefs);
+      write(store, userId, PREFS_KEY, withView(prefsOf(state), preferredTimeframe, preferredBars));
     }
     if (drawingsReady) {
       write(store, userId, drawingsKey(scope, drawingsSymbol), drawingsOf(state.charts[0], isAppDrawing));
@@ -164,6 +180,7 @@ export function rememberChart(ws: VelaWorkspace, options: ChartMemoryOptions): (
       : null;
     const prefs = saved ?? legacy;
     if (!picked) preferredTimeframe = saved?.timeframe;
+    if (!zoomed) preferredBars = saved?.visibleBars;
     const drawings = drawingsRead.status === 'fulfilled' ? parseDrawings(drawingsRead.value) : null;
     if (prefs || drawings) ws.applyState(withSaved(ws.getState(), prefs, drawings));
     prefsReady = prefsRead.status === 'fulfilled';
@@ -206,8 +223,18 @@ export function rememberChart(ws: VelaWorkspace, options: ChartMemoryOptions): (
     picked = true;
     save();
   });
+  const stopZoom = trackZoom(chart, {
+    barMs: () => (timeframeSeconds(shownTimeframe) ?? 3600) * 1000,
+    widthOf: options.widthOf ?? (() => ws.root.clientWidth),
+    onZoom: (bars) => {
+      preferredBars = bars;
+      zoomed = true;
+      save();
+    },
+  });
   void restore();
   return () => {
+    stopZoom();
     save();
     disposed = true;
     offState();

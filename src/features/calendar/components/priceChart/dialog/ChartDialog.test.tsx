@@ -43,8 +43,8 @@ jest.mock('../vela/useTradeDrawings', () => ({ useTradeDrawings: jest.fn() }));
 /** The saved timeframe preference the stand-in chart memory reports (null: none). */
 let mockPreferred: string | null = null;
 jest.mock('../vela/chartMemory', () => ({
-  knownPreferredTimeframe: () => mockPreferred,
-  loadPreferredTimeframe: () => Promise.resolve(mockPreferred),
+  knownViewPrefs: () => ({ timeframe: mockPreferred, visibleBars: null }),
+  loadViewPrefs: () => Promise.resolve({ timeframe: mockPreferred, visibleBars: null }),
 }));
 jest.mock('../../../utils/priceChartWindow', () => ({
   ...jest.requireActual('../../../utils/priceChartWindow'),

@@ -117,11 +117,30 @@ describe('initialView', () => {
   });
 
   it('opens the toolbar on the preferred timeframe, merged ones included', () => {
-    expect(initialView(resolved(null), NOW, '240')).toEqual({ interval: '1h', timeframe: '240' });
+    expect(initialView(resolved(null), NOW, { timeframe: '240', visibleBars: null })).toEqual({ interval: '1h', timeframe: '240' });
   });
 
   it('ignores a preferred timeframe the chart does not offer', () => {
-    expect(initialView(resolved(null), NOW, '3M')).toEqual({ interval: '1h', timeframe: '60' });
+    expect(initialView(resolved(null), NOW, { timeframe: '3M', visibleBars: null })).toEqual({ interval: '1h', timeframe: '60' });
+  });
+
+  it('opens the toolbar at the saved zoom, on the latest candles', () => {
+    const view = initialView(resolved(null), NOW, { timeframe: null, visibleBars: 80 });
+    expect(view.visibleRange).toEqual({ from: NOW - 80 * HOUR_MS, to: NOW });
+  });
+
+  it('frames a trade at the saved zoom, wider when the trade does not fit', () => {
+    const entry = NOW - 10 * DAY_MS;
+    const trade = timed(['Asset:EURUSD'], {
+      entry_time: new Date(entry),
+      exit_time: new Date(entry + 2 * HOUR_MS),
+    });
+    const focus = tradeChartWindow(trade, NOW);
+    const zoomed = initialView(resolved(focus), NOW, { timeframe: '15', visibleBars: 120 });
+    const range = zoomed.visibleRange!;
+    expect(range.to - range.from).toBe(120 * 15 * MINUTE_MS);
+    const tight = initialView(resolved(focus), NOW, { timeframe: '15', visibleBars: 2 }).visibleRange!;
+    expect(tight.to - tight.from).toBe(focus.toMs - focus.fromMs);
   });
 
   it('opens a trade on the preferred timeframe when it reaches and frames the trade', () => {
@@ -130,7 +149,7 @@ describe('initialView', () => {
       entry_time: new Date(entry),
       exit_time: new Date(entry + 2 * HOUR_MS),
     });
-    const view = initialView(resolved(tradeChartWindow(trade, NOW)), NOW, '15');
+    const view = initialView(resolved(tradeChartWindow(trade, NOW)), NOW, { timeframe: '15', visibleBars: null });
     expect(view).toMatchObject({ interval: '15min', timeframe: '15' });
     expect(view.visibleRange!.from).toBeLessThan(entry);
   });
@@ -142,7 +161,7 @@ describe('initialView', () => {
       exit_time: new Date(entry + 2 * HOUR_MS),
     });
     const focus = tradeChartWindow(trade, NOW);
-    expect(initialView(resolved(focus), NOW, '1')).toEqual(initialView(resolved(focus), NOW));
+    expect(initialView(resolved(focus), NOW, { timeframe: '1', visibleBars: null })).toEqual(initialView(resolved(focus), NOW));
   });
 
   it('frames a recent trade on fine candles', () => {

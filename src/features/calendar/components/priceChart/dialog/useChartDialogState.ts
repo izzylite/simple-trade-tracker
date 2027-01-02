@@ -23,8 +23,8 @@ import { DEFAULT_CHART_SYMBOL, pickDefaultChartSymbol } from '../../../utils/def
 import { currentMinuteMs, DAY_MS } from '../../../utils/priceChartWindow';
 import { getPriceChartColors } from '../priceChartStyle';
 import type { ChartMarket } from '../vela/ChartWorkspace';
-import { knownPreferredTimeframe, loadPreferredTimeframe } from '../vela/chartMemory';
-import type { DrawingsScope } from '../vela/chartMemoryDoc';
+import { knownViewPrefs, loadViewPrefs } from '../vela/chartMemory';
+import { NO_VIEW_PREFS, type DrawingsScope, type ViewPrefs } from '../vela/chartMemoryDoc';
 import { useTradeDrawings } from '../vela/useTradeDrawings';
 import { chartDialogDrawings, chartDialogTrades } from './chartDialogData';
 import {
@@ -45,7 +45,7 @@ export interface ChartDialogState {
   /** The symbol the chart opens on; null when the request has none to chart. */
   symbol: string | null;
   /** What the chart opens on is still loading: the toolbar's default symbol, or the saved
-   *  timeframe preference (the chart opens straight on it, never switching after). */
+   *  timeframe and zoom (the chart opens straight on them, never switching after). */
   awaiting: boolean;
   /** The chart's first candle size and framed range. */
   view: InitialView;
@@ -82,26 +82,26 @@ function useToolbarDefaultSymbol(request: ChartRequest, nowMs: number): string |
 }
 
 /**
- * The account's preferred timeframe: undefined while it is read (only the page session's first
- * chart waits; later ones know it at once), null when there is none or no account.
+ * The account's saved timeframe and zoom: undefined while they are read (only the page
+ * session's first chart waits; later ones know them at once), none without an account.
  */
-function usePreferredTimeframe(userId: string | null): string | null | undefined {
-  const [loaded, setLoaded] = useState<{ userId: string; timeframe: string | null } | null>(() => {
-    const known = userId === null ? undefined : knownPreferredTimeframe(userId);
-    return userId !== null && known !== undefined ? { userId, timeframe: known } : null;
+function useViewPrefs(userId: string | null): ViewPrefs | undefined {
+  const [loaded, setLoaded] = useState<{ userId: string; prefs: ViewPrefs } | null>(() => {
+    const known = userId === null ? undefined : knownViewPrefs(userId);
+    return userId !== null && known !== undefined ? { userId, prefs: known } : null;
   });
   useEffect(() => {
-    if (userId === null || knownPreferredTimeframe(userId) !== undefined) return undefined;
+    if (userId === null || knownViewPrefs(userId) !== undefined) return undefined;
     let live = true;
-    loadPreferredTimeframe(userId).then((timeframe) => {
-      if (live) setLoaded({ userId, timeframe });
+    loadViewPrefs(userId).then((prefs) => {
+      if (live) setLoaded({ userId, prefs });
     });
     return () => {
       live = false;
     };
   }, [userId]);
-  if (userId === null) return null;
-  return loaded?.userId === userId ? loaded.timeframe : undefined;
+  if (userId === null) return NO_VIEW_PREFS;
+  return loaded?.userId === userId ? loaded.prefs : undefined;
 }
 
 /** The trades on `market` over the chart's span, as locked drawing specs. */
@@ -138,10 +138,10 @@ export function useChartDialogState(request: ChartRequest): ChartDialogState {
     () => resolveChartRequest(request, nowMs, defaultSymbol),
     [request, nowMs, defaultSymbol]
   );
-  const preferred = usePreferredTimeframe(useAuthState().user?.id ?? null);
+  const viewPrefs = useViewPrefs(useAuthState().user?.id ?? null);
   const view = useMemo(
-    () => initialView(resolved, nowMs, preferred ?? null),
-    [resolved, nowMs, preferred]
+    () => initialView(resolved, nowMs, viewPrefs ?? NO_VIEW_PREFS),
+    [resolved, nowMs, viewPrefs]
   );
   const [chart, setChart] = useState<Vela | null>(null);
   // The market the user switched to inside the chart; until then, the one it opened on.
@@ -157,7 +157,7 @@ export function useChartDialogState(request: ChartRequest): ChartDialogState {
 
   return {
     symbol: resolved.symbol,
-    awaiting: (isToolbarRequest(request) && defaultSymbol === null) || preferred === undefined,
+    awaiting: (isToolbarRequest(request) && defaultSymbol === null) || viewPrefs === undefined,
     view,
     drawingsScope,
     tradesError,
