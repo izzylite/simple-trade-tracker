@@ -303,3 +303,31 @@ describe('preferred timeframe', () => {
     expect(savedPrefs(saves)).toEqual(['1']);
   });
 });
+
+describe('ordered saves', () => {
+  it('keeps one save of a row in flight; the newest state waiting behind it wins', async () => {
+    const sent: unknown[] = [];
+    const releases: Array<() => void> = [];
+    const store: ChartStateStore = {
+      load: async () => null,
+      save: (_user, key, state) => {
+        if (key.scope === 'prefs') sent.push((state as { chart: { rendererConfig?: unknown } }).chart.rendererConfig);
+        return new Promise<void>((resolve) => releases.push(resolve));
+      },
+    };
+    const ws = fakeWorkspace();
+    remember(ws, store);
+    await flush();
+    const setBg = (bg: string) => {
+      ws.state = { ...ws.state, charts: [{ ...ws.state.charts[0], rendererConfig: { bg } }] };
+      ws.changed();
+    };
+    setBg('white');
+    setBg('cream');
+    setBg('blue');
+    expect(sent).toEqual([{ bg: 'white' }]);
+    releases.forEach((release) => release());
+    await flush();
+    expect(sent).toEqual([{ bg: 'white' }, { bg: 'blue' }]);
+  });
+});

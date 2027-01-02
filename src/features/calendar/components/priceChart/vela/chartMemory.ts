@@ -79,9 +79,11 @@ const known = new Map<string, string | null>();
 
 const cacheKey = (userId: string, { scope, key }: ChartStateKey) => `${userId}|${scope}|${key}`;
 
-/** Forget the page session's saved rows (tests). */
+/** Forget the page session's saved rows and pending saves (tests). */
 export function forgetChartMemory(): void {
   known.clear();
+  inFlight.clear();
+  waiting.clear();
 }
 
 /** The saved row: from the session if known, else read (and then known). Throws on failure. */
@@ -94,6 +96,41 @@ async function read(store: ChartStateStore, userId: string, key: ChartStateKey) 
   return state;
 }
 
+interface PendingSave {
+  store: ChartStateStore;
+  userId: string;
+  key: ChartStateKey;
+  state: unknown;
+  json: string;
+}
+
+/** Rows with a save in flight, and the newest state waiting behind each (older are dropped). */
+const inFlight = new Set<string>();
+const waiting = new Map<string, PendingSave>();
+
+/**
+ * Save one row, one request at a time per row: two saves in flight together could land out
+ * of order and leave the older state in the database (a colour change undone by the save of
+ * the state before it).
+ */
+function send(save: PendingSave): void {
+  const k = cacheKey(save.userId, save.key);
+  inFlight.add(k);
+  save.store
+    .save(save.userId, save.key, save.state)
+    .catch((err: unknown) => {
+      logger.warn('Chart memory: save failed', save.key, err);
+      // What is saved is unknown now: the next change saves again, and a read re-reads.
+      if (known.get(k) === save.json) known.delete(k);
+    })
+    .finally(() => {
+      inFlight.delete(k);
+      const next = waiting.get(k);
+      waiting.delete(k);
+      if (next) send(next);
+    });
+}
+
 /** Write `state` under `key` unless it is what is saved (or an empty drawings row where none is). */
 function write(store: ChartStateStore, userId: string, key: ChartStateKey, state: unknown): void {
   const k = cacheKey(userId, key);
@@ -101,10 +138,9 @@ function write(store: ChartStateStore, userId: string, key: ChartStateKey, state
   const before = known.get(k);
   if (before === json || (before == null && key.scope !== 'prefs' && hasNoDrawings(state))) return;
   known.set(k, json);
-  store.save(userId, key, state).catch((err: unknown) => {
-    logger.warn('Chart memory: save failed', key, err);
-    if (known.get(k) === json) known.set(k, before ?? null);
-  });
+  const save = { store, userId, key, state, json };
+  if (inFlight.has(k)) waiting.set(k, save);
+  else send(save);
 }
 
 /**

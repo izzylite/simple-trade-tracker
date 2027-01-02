@@ -52,7 +52,7 @@ import PineScriptsDialog from './pine/PineScriptsDialog';
 import { createPineSession, type PineSession } from './pine/workspacePine';
 import { refreshPineManifest, runPineOnWorkspace } from './pine/workspacePineRun';
 import { ensureVelaLayerStyles } from './velaLayers';
-import { velaTheme } from './velaTheme';
+import { customLayoutColors, velaTheme, type LayoutColors } from './velaTheme';
 import { createEscapeGuard, type EscapeGuard, type WorkspaceEscapeGuard } from './workspaceEscape';
 import { attachReplay, prepareReplay, ReplayStrip } from './workspaceReplay';
 
@@ -109,6 +109,10 @@ interface Session {
   /** Pine for this workspace; null signed out. */
   pine: PineSession | null;
 }
+
+/** A chart's background and text colors, from its renderer config. */
+const layoutOf = (chart: Vela): LayoutColors | undefined =>
+  (chart.renderer.getConfig() as { layout?: LayoutColors } | null)?.layout;
 
 /** The main chart's drawings: kept per symbol. */
 const SYMBOL_DRAWINGS: DrawingsScope = { kind: 'symbol' };
@@ -391,10 +395,17 @@ const ChartWorkspace: React.FC<ChartWorkspaceProps> = ({
   useEffect(() => {
     const s = session.current;
     if (!s || s.theme === theme) return;
+    // The app switched light/dark: the chart follows, except for colors the user chose
+    // (setTheme resets them, so they are read first and put back).
+    const cells = s.ws.cells();
+    const chosen = cells.map((cell) => customLayoutColors(layoutOf(cell.chart), s.theme));
     s.theme = theme;
     s.ws.setTheme(velaTheme(theme));
     const colors = candleColorOptions(theme);
-    for (const cell of s.ws.cells()) cell.chart.renderer.set(colors);
+    cells.forEach((cell, i) => {
+      cell.chart.renderer.set(colors);
+      if (Object.keys(chosen[i]).length > 0) cell.chart.renderer.applyConfig({ layout: chosen[i] });
+    });
   }, [session, theme]);
 
   return (

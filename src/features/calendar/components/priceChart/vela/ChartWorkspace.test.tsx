@@ -19,7 +19,12 @@ jest.mock(
       // follow `load:start`).
       handlers = new Map<string, Set<(mockPayload: unknown) => void>>();
       offs: jest.Mock[] = [];
-      renderer = { set: jest.fn(), applyConfig: jest.fn() };
+      layout: { background?: string; textColor?: string } = {};
+      renderer = {
+        set: jest.fn(),
+        applyConfig: jest.fn(),
+        getConfig: () => ({ layout: this.layout }),
+      };
       replay = { state: { active: false } };
       setMarket = jest.fn(() => Promise.resolve());
       getVisibleRange = jest.fn(() => null);
@@ -115,7 +120,13 @@ jest.mock(
   { virtual: true },
 );
 
-jest.mock('@luxalgo/vela', () => ({ createTheme: (input: unknown) => ({ input }) }));
+jest.mock('@luxalgo/vela', () => ({
+  createTheme: (input: unknown) => ({ input }),
+  resolveTheme: (t: { input: { base: string; colors: { background: string } } }) => ({
+    background: t.input.colors.background,
+    textColor: t.input.base === 'dark' ? '#b2b5be' : '#1e293b',
+  }),
+}));
 
 // Vela's action registry: keep what was registered so a test can press the Replay button.
 jest.mock(
@@ -152,6 +163,7 @@ jest.mock('./marketCandlesProvider', () => ({
 interface FakeChart {
   handlers: Map<string, unknown>;
   offs: jest.Mock[];
+  layout: { background?: string; textColor?: string };
   renderer: { set: jest.Mock; applyConfig: jest.Mock };
   emit: (event: string, payload: unknown) => void;
 }
@@ -478,6 +490,16 @@ describe('ChartWorkspace', () => {
     expect(ws.chart.renderer.set).toHaveBeenCalledWith({
       upColor: colors.upCandle,
       downColor: colors.downCandle,
+    });
+  });
+
+  it('keeps the background the user chose through an app light/dark switch', () => {
+    const { rerender } = render(ui({}, dark));
+    const ws = workspace();
+    ws.chart.layout = { background: '#f5e6cc', textColor: '#b2b5be' };
+    rerender(ui({}, light));
+    expect(ws.chart.renderer.applyConfig).toHaveBeenLastCalledWith({
+      layout: { background: '#f5e6cc' },
     });
   });
 
