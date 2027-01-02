@@ -168,6 +168,7 @@ function followChart(
   notifyReady: (chart: Vela | null) => void,
   notifyMarket: (market: ChartMarket) => void,
   notifyBackfilling: (loading: boolean) => void,
+  notifyLoaded: () => void,
 ) {
   const chart = s.ws.chart;
   if (chart === s.chart) return;
@@ -191,6 +192,10 @@ function followChart(
     chart.on('market:changed', ({ symbol, timeframe }) => report(symbol, timeframe)),
     s.escape.follow(chart),
     followScrollBackfill(chart, notifyBackfilling),
+    // Subscribed here, in the same task that built the workspace: a first load answered from
+    // the candle cache ends before any React effect could subscribe, and a missed `load:end`
+    // left the skeleton over a loaded chart.
+    chart.on('load:end', notifyLoaded),
   ];
   s.offChart = () => offs.forEach((off) => off());
   notifyReady(chart);
@@ -201,6 +206,8 @@ interface Notify {
   market: (market: ChartMarket) => void;
   /** Scrolling back is fetching older candles (the history card shows). */
   backfilling: (loading: boolean) => void;
+  /** A load ended, however it ended (the first one lifts the skeleton). */
+  loaded: () => void;
   /** The topbar Pine button was pressed. */
   openPine: () => void;
   replayView: (view: ReplayView) => void;
@@ -230,7 +237,7 @@ function useWorkspaceSession(
 ) {
   const session = useRef<Session | null>(null);
   const [live, setLive] = useState<Session | null>(null);
-  const { ready, market, backfilling, openPine, replayView, escapeGuard } = notify;
+  const { ready, market, backfilling, loaded, openPine, replayView, escapeGuard } = notify;
   useEffect(() => {
     const el = container.current;
     if (!el) return;
@@ -264,14 +271,14 @@ function useWorkspaceSession(
       })
       : () => {};
     const { replay, escape } = attachHelpers(ws, {
-      ready, market, backfilling, openPine, replayView, escapeGuard,
+      ready, market, backfilling, loaded, openPine, replayView, escapeGuard,
     });
     const s: Session = {
       ws, replay, escape, chart: null, offChart: () => {}, theme: seed.current.theme, pine,
     };
     session.current = s;
     setLive(s);
-    const follow = () => followChart(s, ready, market, backfilling);
+    const follow = () => followChart(s, ready, market, backfilling, loaded);
     const offs = [ws.on('cell:created', follow), ws.on('cell:active', follow)];
     follow();
     escapeGuard(escape);
@@ -290,26 +297,13 @@ function useWorkspaceSession(
       ws.destroy();
       pine?.terminate();
     };
-  }, [container, seed, userId, ready, market, backfilling, openPine, replayView, escapeGuard]);
+  }, [container, seed, userId, ready, market, backfilling, loaded, openPine, replayView, escapeGuard]);
   return { session, live };
 }
 
 /** Over Vela's own DOM (its rails and loader) until the first bars land. */
 const SKELETON_Z = 20;
 const SKELETON_FADE_MS = 150;
-
-/**
- * True once the chart's first load has ended (Vela emits `load:end` however it ended, so a
- * failed load lifts the skeleton too and Vela's own message shows).
- */
-function useFirstLoadEnded(chart: Vela | null): boolean {
-  const [ended, setEnded] = useState(false);
-  useEffect(() => {
-    if (!chart || ended) return undefined;
-    return chart.on('load:end', () => setEnded(true));
-  }, [chart, ended]);
-  return ended;
-}
 
 const ChartWorkspace: React.FC<ChartWorkspaceProps> = ({
   symbol,
@@ -343,20 +337,24 @@ const ChartWorkspace: React.FC<ChartWorkspaceProps> = ({
     [notifyReady],
   );
   const openPine = useCallback(() => setPineOpen(true), []);
+  // True once the chart's first load has ended (Vela emits `load:end` however it ended, so a
+  // failed load lifts the skeleton too and Vela's own message shows).
+  const [painted, setPainted] = useState(false);
+  const loaded = useCallback(() => setPainted(true), []);
   const notify = useMemo(
     () => ({
       ready,
       market: notifyMarket,
       backfilling: setBackfilling,
+      loaded,
       openPine,
       replayView: setReplayView,
       escapeGuard: notifyEscapeGuard,
     }),
-    [ready, notifyMarket, openPine, notifyEscapeGuard],
+    [ready, notifyMarket, loaded, openPine, notifyEscapeGuard],
   );
   const userId = useAuth().user?.id ?? null;
   const { session, live } = useWorkspaceSession(container, seed, notify, userId);
-  const painted = useFirstLoadEnded(chart);
   // Once the candles are up, boot the Pine worker for someone with saved scripts.
   useEffect(() => {
     if (painted) live?.pine?.prewarm();

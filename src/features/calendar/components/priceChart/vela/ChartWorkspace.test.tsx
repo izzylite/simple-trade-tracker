@@ -360,6 +360,15 @@ describe('ChartWorkspace', () => {
     await waitForElementToBeRemoved(() => screen.queryByRole('status', { name: 'Loading chart' }));
   });
 
+  it('lifts the skeleton for a first load that ended before React subscribed (cached candles)', async () => {
+    // The load ends while the chart is being handed over, before any effect of the next render.
+    const onChartReady = (chart: unknown) => {
+      if (chart) (chart as FakeChart).emit('load:end', { symbol: 'EURUSD', timeframe: '60', bars: 500 });
+    };
+    render(ui({ onChartReady: onChartReady as ChartWorkspaceProps['onChartReady'] }));
+    await waitForElementToBeRemoved(() => screen.queryByRole('status', { name: 'Loading chart' }));
+  });
+
   it('does not bring the skeleton back for later loads', async () => {
     render(ui());
     const chart = workspace().chart;
