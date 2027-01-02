@@ -87,7 +87,9 @@ const GlobalTradeViewer = lazy(() => import('features/calendar/components/trades
 const GlobalTradeOperations = lazy(() => import('features/calendar/components/trades/GlobalTradeOperations'));
 const GlobalEventNotifications = lazy(() => import('features/events/components/notifications/GlobalEventNotifications'));
 // Lazy so Vela loads only when a chart is first opened.
-const ChartDialog = lazy(() => import('features/calendar/components/priceChart/dialog/ChartDialog'));
+const ChartDialogContent = lazy(
+  () => import('features/calendar/components/priceChart/dialog/ChartDialogContent')
+);
 
 
 // Loading component for Suspense
@@ -379,7 +381,7 @@ function AppContent() {
       <SelectedCalendarProvider>
       <CalendarsListPanelProvider actions={calendarsListActions}>
       <TradesProvider calendars={calendars} setLoading={setLoading}>
-      <ChartDialogProvider dialog={ChartDialog}>
+      <ChartDialogProvider content={ChartDialogContent}>
       <TradeOperationsProvider>
       <EventNotificationsProvider>
       <TradeUIProvider>

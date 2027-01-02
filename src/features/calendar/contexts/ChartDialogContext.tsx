@@ -5,16 +5,16 @@
  * (calendar, GlobalTradeViewer, Events, Notes, Orion cards) and every one of them must
  * reach the same dialog.
  *
- * This file imports no chart code: the dialog component is passed in by the app, lazily
- * loaded, so Vela stays out of the main bundle and is fetched only when a
- * chart is first opened. While that chunk downloads, a light spinner stands in for the
- * dialog so the click has feedback. Signed-out viewers cannot fetch candles, so
- * `openChart` does nothing for them and no dialog renders.
+ * Nothing here imports chart code: the dialog's content is passed in by the app, lazily
+ * loaded, so Vela stays out of the main bundle and is fetched only when a chart is first
+ * opened. The dialog itself opens on the click, showing its skeleton while that chunk
+ * downloads. Signed-out viewers cannot fetch candles, so `openChart` does nothing for them
+ * and no dialog renders.
  */
-import React, { createContext, Suspense, useCallback, useContext, useMemo, useState } from 'react';
-import { Backdrop, CircularProgress } from '@mui/material';
+import React, { createContext, useCallback, useContext, useMemo, useState } from 'react';
 import { useAuthState } from 'contexts/AuthStateContext';
-import { Z_INDEX } from 'styles/zIndex';
+import ChartDialog from '../components/priceChart/dialog/ChartDialog';
+import type { EscapeGuard } from '../components/priceChart/vela/workspaceEscape';
 import type { Trade } from '../types/dualWrite';
 
 /** Focus one trade, show one day's trades, or (toolbar) browse the calendar's market. */
@@ -23,7 +23,17 @@ export type ChartRequest =
   | { date: Date; trades: Trade[]; calendarId: string }
   | { calendarId: string };
 
+/** What the dialog hands the chart it loads. */
+export interface ChartDialogContentProps {
+  request: ChartRequest;
+  fullScreen: boolean;
+  /** Who an Escape press belongs to (see workspaceEscape); null once the chart is gone. */
+  onEscapeGuard(guard: EscapeGuard | null): void;
+}
+
 export interface ChartDialogProps {
+  /** Renders the chart below the header; may be a React.lazy component. */
+  content: React.ComponentType<ChartDialogContentProps>;
   request: ChartRequest;
   open: boolean;
   onClose(): void;
@@ -42,30 +52,14 @@ interface OpenState {
 
 const ChartDialogContext = createContext<ChartDialogApi | null>(null);
 
-/**
- * The Suspense fallback while the lazy dialog chunk downloads. Same layer as the dialog
- * it stands in for; a click dismisses it, so a stalled download never blocks the app.
- */
-const ChartLoading: React.FC<{ onDismiss(): void }> = ({ onDismiss }) => (
-  <Backdrop
-    open
-    onClick={onDismiss}
-    sx={{ zIndex: Z_INDEX.NESTED_DIALOG }}
-    // MUI hides a backdrop from assistive tech; this one carries the only "loading" cue.
-    slotProps={{ root: { 'aria-hidden': false } }}
-  >
-    <CircularProgress aria-label="Loading chart" />
-  </Backdrop>
-);
-
 export interface ChartDialogProviderProps {
-  /** The dialog to render (the app passes a React.lazy component). */
-  dialog: React.ComponentType<ChartDialogProps>;
+  /** The dialog's content (the app passes a React.lazy component). */
+  content: React.ComponentType<ChartDialogContentProps>;
   children: React.ReactNode;
 }
 
 export const ChartDialogProvider: React.FC<ChartDialogProviderProps> = ({
-  dialog: Dialog,
+  content,
   children,
 }) => {
   const { user } = useAuthState();
@@ -94,9 +88,13 @@ export const ChartDialogProvider: React.FC<ChartDialogProviderProps> = ({
     <ChartDialogContext.Provider value={api}>
       {children}
       {signedIn && state && (
-        <Suspense fallback={state.open ? <ChartLoading onDismiss={close} /> : null}>
-          <Dialog key={state.seq} request={state.request} open={state.open} onClose={close} />
-        </Suspense>
+        <ChartDialog
+          key={state.seq}
+          content={content}
+          request={state.request}
+          open={state.open}
+          onClose={close}
+        />
       )}
     </ChartDialogContext.Provider>
   );
