@@ -5,7 +5,7 @@
  * switches.
  */
 import type { Theme } from '@mui/material/styles';
-import { createTheme } from '@luxalgo/vela';
+import { createTheme, resolveTheme } from '@luxalgo/vela';
 
 export function velaTheme(muiTheme: Theme): ReturnType<typeof createTheme> {
   const { palette, typography } = muiTheme;
@@ -15,4 +15,23 @@ export function velaTheme(muiTheme: Theme): ReturnType<typeof createTheme> {
     font: String(typography.fontFamily),
     colors: { background: palette.background.paper },
   });
+}
+
+/** A chart's background and text colors (its renderer config's `layout`). */
+export interface LayoutColors {
+  background?: string;
+  textColor?: string;
+}
+
+/**
+ * The colors in `layout` the user set, i.e. the ones that differ from what `muiTheme` gives
+ * the chart. Vela's `setTheme` resets both to the new theme's (any new theme object, even an
+ * equal one), so an app light/dark switch would throw away a background the user chose.
+ */
+export function customLayoutColors(layout: LayoutColors | undefined, muiTheme: Theme): LayoutColors {
+  const themed = resolveTheme(velaTheme(muiTheme));
+  const custom: LayoutColors = {};
+  if (layout?.background && layout.background !== themed.background) custom.background = layout.background;
+  if (layout?.textColor && layout.textColor !== themed.textColor) custom.textColor = layout.textColor;
+  return custom;
 }
