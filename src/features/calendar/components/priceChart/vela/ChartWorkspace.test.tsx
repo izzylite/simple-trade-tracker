@@ -565,6 +565,17 @@ describe('ChartWorkspace', () => {
       });
     });
 
+    it("greys the bars after the pick with the chart's own background, not the app's", () => {
+      render(ui());
+      workspace().chart.layout = { background: '#ffffff' };
+      press('journotrades.replay');
+      expect(workspace().chart.renderer.set).toHaveBeenLastCalledWith({
+        crosshairOverride: expect.objectContaining({
+          shadeRight: expect.objectContaining({ color: '#ffffff' }),
+        }),
+      });
+    });
+
     it("drops the pick look once a bar is picked, back to Vela's own crosshair", async () => {
       render(ui());
       press('journotrades.replay');
