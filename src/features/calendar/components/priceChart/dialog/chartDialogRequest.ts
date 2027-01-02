@@ -16,7 +16,7 @@ import {
 } from '../../../utils/priceChartWindow';
 import { pickFocusTimeframe } from '../vela/chartFocus';
 import { fromVelaTimeframe, timeframeSeconds, toVelaTimeframe } from '../vela/velaAdapter';
-import type { DrawingsScope } from '../vela/chartMemoryDoc';
+import { NO_VIEW_PREFS, type DrawingsScope, type ViewPrefs } from '../vela/chartMemoryDoc';
 import { firstLoadFloorMs } from '../vela/providerWindows';
 
 export interface ResolvedChartRequest {
@@ -120,9 +120,10 @@ export function framedRange(
   interval: ChartInterval,
   nowMs: number,
   endMs: number = nowMs,
-  barSeconds: number = INTERVAL_SECONDS[interval]
+  barSeconds: number = INTERVAL_SECONDS[interval],
+  frameBars: number = MIN_FRAME_BARS
 ): { from: number; to: number } {
-  const minSpan = MIN_FRAME_BARS * barSeconds * 1000;
+  const minSpan = frameBars * barSeconds * 1000;
   const span = Math.max(focus.toMs - focus.fromMs, minSpan);
   const centre = (focus.fromMs + focus.toMs) / 2;
   // Never before the bars the first load brings: Vela frames only what it has.
@@ -151,30 +152,47 @@ function framesFocus(
   return bars <= MAX_PREFERRED_FRAME_BARS && floor <= focus.fromMs - FOCUS_MARGIN_MS;
 }
 
+/** The latest `bars` candles of `seconds` each, ending at `endMs`: the toolbar's saved zoom. */
+const latestBars = (bars: number, seconds: number, endMs: number) => ({
+  from: endMs - bars * seconds * 1000,
+  to: endMs,
+});
+
 /**
- * The user's preferred timeframe (`preferred`, a Vela timeframe) when it serves, else:
+ * The user's saved view (`prefs`): the preferred timeframe (a Vela timeframe) when it serves,
+ * else:
  * - trade / day: the finest candle size whose depth reaches the focus and whose ~300 bars
  *   cover it (`pickFocusTimeframe`); a preference is kept when it reaches the focus and frames
  *   it in at most MAX_PREFERRED_FRAME_BARS bars. Framed on the focus, history ending at `endMs`.
  * - toolbar: 1-hour candles on the latest bars (Vela's default view)
+ * and the saved zoom (`visibleBars` candles across): the toolbar's latest bars, or a focus
+ * framed that wide (wider when the focus does not fit).
  */
 export function initialView(
   resolved: ResolvedChartRequest,
   nowMs: number,
-  preferred: string | null = null
+  prefs: ViewPrefs = NO_VIEW_PREFS
 ): InitialView {
   const { focus, endMs } = resolved;
-  const wanted = candlesOf(preferred);
+  const wanted = candlesOf(prefs.timeframe);
+  const bars = prefs.visibleBars;
   if (focus === null) {
-    return wanted
-      ? { interval: wanted.interval, timeframe: wanted.timeframe }
-      : { interval: TOOLBAR_INTERVAL, timeframe: toVelaTimeframe(TOOLBAR_INTERVAL) };
+    const candles = wanted ?? candlesOf(toVelaTimeframe(TOOLBAR_INTERVAL))!;
+    const view = { interval: candles.interval, timeframe: candles.timeframe };
+    return bars === null ? view : { ...view, visibleRange: latestBars(bars, candles.seconds, nowMs) };
   }
   const historyEndMs = endMs ?? nowMs;
   const kept = wanted && framesFocus(wanted, focus, nowMs, historyEndMs) ? wanted : null;
   const interval = kept?.interval ?? pickFocusTimeframe(focus.fromMs, nowMs, focus.toMs, historyEndMs);
   const timeframe = kept?.timeframe ?? toVelaTimeframe(interval);
-  const visibleRange = framedRange(focus, interval, nowMs, historyEndMs, kept?.seconds);
+  const visibleRange = framedRange(
+    focus,
+    interval,
+    nowMs,
+    historyEndMs,
+    kept?.seconds,
+    bars ?? MIN_FRAME_BARS
+  );
   return endMs === null
     ? { interval, timeframe, visibleRange }
     : { interval, timeframe, visibleRange, endMs };

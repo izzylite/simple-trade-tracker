@@ -5,8 +5,9 @@
  *  - Preferences, one set per account (`prefs`): the workspace's shared drawing-tool
  *    settings, favorite tools and timeframes and timezone, and the chart's own look
  *    (renderer config: background, colors, grid, scales), candle style, legend and watermark
- *    toggles, and indicator list; and the last timeframe the user picked (`timeframe`), which
- *    the chart dialog opens on when it serves. Never the symbol: a chart opens on its own.
+ *    toggles, and indicator list; and the last timeframe the user picked (`timeframe`) and
+ *    zoom (`visibleBars`, candles across the chart), which the chart dialog opens on when they
+ *    serve. Never the symbol: a chart opens on its own.
  *  - Drawings, per symbol and per chart kind (`drawingsKey`): the main chart's by symbol, a
  *    day chart's by day and symbol, a trade chart's by trade and symbol. The app's own trade
  *    markers are left out (they are drawn afresh each time).
@@ -43,6 +44,29 @@ export interface SavedPrefs {
   chart: ChartPrefs;
   /** The last timeframe the user picked (Vela notation), if any. */
   timeframe?: string;
+  /** The last zoom the user set: candles across the chart, if any. */
+  visibleBars?: number;
+}
+
+/** The zooms a chart opens on (candles across): wider or narrower ones are clamped. */
+export const MIN_VISIBLE_BARS = 20;
+export const MAX_VISIBLE_BARS = 1500;
+
+/** What the chart dialog opens on from the preferences. */
+export interface ViewPrefs {
+  timeframe: string | null;
+  visibleBars: number | null;
+}
+
+export const NO_VIEW_PREFS: ViewPrefs = { timeframe: null, visibleBars: null };
+
+/** The timeframe and zoom a chart opens on from `prefs` (zoom clamped). */
+export function viewPrefsOf(prefs: SavedPrefs | null): ViewPrefs {
+  const bars = prefs?.visibleBars;
+  return {
+    timeframe: prefs?.timeframe ?? null,
+    visibleBars: bars === undefined ? null : Math.min(Math.max(Math.round(bars), MIN_VISIBLE_BARS), MAX_VISIBLE_BARS),
+  };
 }
 
 /** A drawings document (Vela's `drawings.toJSON()`): only `drawings` is read here. */
@@ -101,6 +125,9 @@ export function parsePrefs(raw: unknown): SavedPrefs | null {
   if (!isRecord(raw) || !isRecord(raw.workspace) || !isRecord(raw.chart)) return null;
   const prefs: SavedPrefs = { workspace: raw.workspace as WorkspacePrefs, chart: raw.chart as ChartPrefs };
   if (typeof raw.timeframe === 'string') prefs.timeframe = raw.timeframe;
+  if (typeof raw.visibleBars === 'number' && Number.isFinite(raw.visibleBars) && raw.visibleBars > 0) {
+    prefs.visibleBars = raw.visibleBars;
+  }
   return prefs;
 }
 

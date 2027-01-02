@@ -2,7 +2,7 @@ import type { VelaWorkspace } from '@luxalgo/vela/workspace';
 import type { ChartStateKey } from 'services/repositories/ChartStateRepository';
 import {
   forgetChartMemory,
-  loadPreferredTimeframe,
+  loadViewPrefs,
   rememberChart,
   type ChartStateStore,
 } from './chartMemory';
@@ -49,7 +49,7 @@ function fakeStore(rows: Record<string, unknown> = {}, failing: string[] = []) {
 
 function fakeWorkspace(cell: Partial<Cell> = {}) {
   const wsHandlers = new Map<string, () => void>();
-  const chartHandlers = new Map<string, (p: unknown) => void>();
+  const chartHandlers = new Map<string, Array<(p: unknown) => void>>();
   const fromJSON: unknown[] = [];
   const ws = {
     state: {
@@ -63,9 +63,10 @@ function fakeWorkspace(cell: Partial<Cell> = {}) {
       chart: {
         drawings: { fromJSON: (d: unknown) => fromJSON.push(d) },
         on: (event: string, h: (p: unknown) => void) => {
-          chartHandlers.set(event, h);
-          return () => chartHandlers.delete(event);
+          chartHandlers.set(event, [...(chartHandlers.get(event) ?? []), h]);
+          return () => chartHandlers.set(event, (chartHandlers.get(event) ?? []).filter((x) => x !== h));
         },
+        getVisibleRange: () => ws.visible,
       },
     },
     getState: () => ws.state,
@@ -78,7 +79,9 @@ function fakeWorkspace(cell: Partial<Cell> = {}) {
       return () => wsHandlers.delete(event);
     },
     changed: () => wsHandlers.get('state:changed')?.(),
-    chartEvent: (event: string, payload: unknown) => chartHandlers.get(event)?.(payload),
+    chartEvent: (event: string, payload: unknown) =>
+      (chartHandlers.get(event) ?? []).forEach((h) => h(payload)),
+    visible: null as { from: number; to: number } | null,
   };
   return ws;
 }
@@ -91,6 +94,7 @@ function remember(ws: Fake, store: ChartStateStore, extra: Record<string, unknow
     scope: { kind: 'symbol' },
     symbol: 'EURUSD',
     timeframe: '60',
+    widthOf: () => 1000,
     isAppDrawing: (id) => id.startsWith('trade-'),
     store,
     legacyStorage: window.localStorage,
@@ -240,14 +244,44 @@ describe('preferred timeframe', () => {
   const savedPrefs = (saves: Array<[string, unknown]>) =>
     saves.filter(([key]) => key === 'prefs|').map(([, s]) => (s as { timeframe?: string }).timeframe);
 
-  it('reads the saved preference', async () => {
-    const { store } = fakeStore({ 'prefs|': { ...prefsRow({}), timeframe: '240' } });
-    expect(await loadPreferredTimeframe(U, store)).toBe('240');
+  it('reads the saved timeframe and zoom', async () => {
+    const { store } = fakeStore({ 'prefs|': { ...prefsRow({}), timeframe: '240', visibleBars: 90 } });
+    expect(await loadViewPrefs(U, store)).toEqual({ timeframe: '240', visibleBars: 90 });
   });
 
-  it('is null when the read fails', async () => {
+  it('is empty when the read fails', async () => {
     const { store } = fakeStore({}, ['prefs|']);
-    expect(await loadPreferredTimeframe(U, store)).toBeNull();
+    expect(await loadViewPrefs(U, store)).toEqual({ timeframe: null, visibleBars: null });
+  });
+
+  it('saves a zoom the user makes, once it settles', async () => {
+    const { store, saves } = fakeStore();
+    const ws = fakeWorkspace();
+    const detach = remember(ws, store);
+    await flush();
+    const H = 3_600_000;
+    ws.visible = { from: 0, to: 199 * H };
+    ws.chartEvent('load:end', {});
+    ws.chartEvent('viewport:changed', { from: 0, to: 99 * H });
+    detach(); // reports the zoom still settling
+    const last = saves.filter(([key]) => key === 'prefs|').pop()?.[1] as { visibleBars?: number };
+    expect(last?.visibleBars).toBe(100);
+  });
+
+  it('does not take a pan or a resize for a zoom', async () => {
+    const { store, saves } = fakeStore();
+    const ws = fakeWorkspace();
+    let width = 1000;
+    const detach = remember(ws, store, { widthOf: () => width });
+    await flush();
+    const H = 3_600_000;
+    ws.visible = { from: 0, to: 199 * H };
+    ws.chartEvent('load:end', {});
+    ws.chartEvent('viewport:changed', { from: 50 * H, to: 249 * H }); // pan
+    width = 1600;
+    ws.chartEvent('viewport:changed', { from: 0, to: 319 * H }); // resize (full screen)
+    detach();
+    expect(saves.some(([key, s]) => key === 'prefs|' && 'visibleBars' in (s as object))).toBe(false);
   });
 
   it('saves a timeframe the user picks', async () => {
