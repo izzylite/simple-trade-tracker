@@ -5,7 +5,7 @@ import { createAppTheme } from 'theme';
 import { useAuthState } from 'contexts/AuthStateContext';
 import { makeTrade } from 'test-utils/makeTrade';
 import { useChartDialog } from '../../contexts/ChartDialogContext';
-import ChartButton, { DayChartButton, TradeChartButton } from './ChartButton';
+import ChartButton, { DayChartButton, TradeChartButton, TradeChartHint } from './ChartButton';
 
 jest.mock('contexts/AuthStateContext', () => ({ useAuthState: jest.fn() }));
 jest.mock('../../contexts/ChartDialogContext', () => ({ useChartDialog: jest.fn() }));
@@ -65,26 +65,32 @@ describe('TradeChartButton', () => {
     expect(openChart).toHaveBeenCalledWith({ trade: eurusd });
   });
 
-  it('asks the owner for an Asset tag when the trade has no chartable symbol', () => {
-    render(<TradeChartButton trade={makeTrade({ tags: ['Setup:Breakout'] })} />);
-    expect(screen.queryByRole('button')).not.toBeInTheDocument();
-    expect(screen.getByText(/Add an Asset tag/)).toBeInTheDocument();
-  });
-
-  it('keeps the button for a signed-in viewer of a read-only view', () => {
-    render(<TradeChartButton trade={eurusd} readOnly />);
-    fireEvent.click(screen.getByRole('button', { name: 'Chart' }));
-    expect(openChart).toHaveBeenCalledWith({ trade: eurusd });
-  });
-
-  it('shows no tag hint in a read-only view either', () => {
-    const { container } = render(<TradeChartButton trade={makeTrade()} readOnly />);
+  it('is left out for a trade with no chartable symbol', () => {
+    const { container } = render(<TradeChartButton trade={makeTrade({ tags: ['Setup:A'] })} />);
     expect(container).toBeEmptyDOMElement();
   });
 
-  it('shows nothing when signed out, not even the tag hint', () => {
+  it('is left out when signed out', () => {
     signIn(false);
-    const { container } = render(<TradeChartButton trade={makeTrade()} />);
+    const { container } = render(<TradeChartButton trade={eurusd} />);
+    expect(container).toBeEmptyDOMElement();
+  });
+});
+
+describe('TradeChartHint', () => {
+  it('asks for an Asset tag when the trade has no chartable symbol', () => {
+    render(<TradeChartHint trade={makeTrade({ tags: ['Setup:Breakout'] })} />);
+    expect(screen.getByText(/Add an Asset tag/)).toBeInTheDocument();
+  });
+
+  it('is left out for a chartable trade', () => {
+    const { container } = render(<TradeChartHint trade={makeTrade({ tags: ['Asset:EURUSD'] })} />);
+    expect(container).toBeEmptyDOMElement();
+  });
+
+  it('is left out when signed out', () => {
+    signIn(false);
+    const { container } = render(<TradeChartHint trade={makeTrade()} />);
     expect(container).toBeEmptyDOMElement();
   });
 });
@@ -97,7 +103,7 @@ describe('DayChartButton', () => {
   it('opens the chart on the whole day, with every trade of the day', () => {
     const trades = [untagged, eurusd];
     render(<DayChartButton date={date} trades={trades} calendarId="cal-1" />);
-    fireEvent.click(screen.getByRole('button', { name: 'Chart' }));
+    fireEvent.click(screen.getByRole('button', { name: /price chart for this day/i }));
     expect(openChart).toHaveBeenCalledWith({ date, trades, calendarId: 'cal-1' });
   });
 

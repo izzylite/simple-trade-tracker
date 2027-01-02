@@ -7,10 +7,11 @@
  * code, so it is safe in the main bundle; the dialog's chart loads lazily on first open.
  */
 import React from 'react';
-import { Box, Button, Tooltip, type SxProps, type Theme } from '@mui/material';
+import { alpha, Box, Button, IconButton, Tooltip, type SxProps, type Theme } from '@mui/material';
 import { CandlestickChart as ChartIcon } from '@mui/icons-material';
 import InfoStrip from 'components/common/InfoStrip';
 import { useAuthState } from 'contexts/AuthStateContext';
+import { Z_INDEX } from 'styles/zIndex';
 import { useChartDialog, type ChartRequest } from '../../contexts/ChartDialogContext';
 import type { Trade } from '../../types/dualWrite';
 import { resolveChartSymbol } from '../../utils/priceChartSymbols';
@@ -48,28 +49,40 @@ const ChartButton: React.FC<ChartButtonProps> = ({ request, tooltip, sx }) => {
 
 export interface TradeChartButtonProps {
   trade: Trade;
-  /** The viewer cannot edit the trade (shared views): they keep the button, not the tag hint. */
-  readOnly?: boolean;
 }
 
+/** Matches the expanded trade's other header icons (expand, edit, pin). */
+const HEADER_ICON_SX: SxProps<Theme> = {
+  color: 'text.secondary',
+  '&:hover': { backgroundColor: (t) => alpha(t.palette.primary.main, 0.1), color: 'primary.main' },
+};
+
 /**
- * Chart button for one trade, for any signed-in viewer (a read-only viewer of a shared
- * calendar included). A trade without a chartable `Asset:` tag would open the dialog on
- * nothing, so its owner gets the hint to add one instead; a read-only viewer cannot add
- * a tag, so they get nothing.
+ * Chart icon in an expanded trade's header, for any signed-in viewer (a read-only viewer of
+ * a shared calendar included). Only a trade with a chartable `Asset:` tag gets one: the
+ * dialog would open on nothing otherwise (TradeChartHint tells the owner why).
  */
-export const TradeChartButton: React.FC<TradeChartButtonProps> = ({ trade, readOnly = false }) => {
+export const TradeChartButton: React.FC<TradeChartButtonProps> = ({ trade }) => {
   const { user } = useAuthState();
-  if (!user) return null;
-  const chartable = resolveChartSymbol(trade.tags) !== null;
-  if (!chartable && readOnly) return null;
+  const { openChart } = useChartDialog();
+  if (!user || resolveChartSymbol(trade.tags) === null) return null;
   return (
-    <Box sx={{ mt: 1.5 }}>
-      {chartable
-        ? <ChartButton request={{ trade }} />
-        : <InfoStrip>{NO_SYMBOL_HINT}</InfoStrip>}
-    </Box>
+    <Tooltip title="Chart" slotProps={{ popper: { sx: { zIndex: Z_INDEX.TOOLTIP } } }}>
+      <IconButton aria-label="Chart" onClick={() => openChart({ trade })} sx={HEADER_ICON_SX}>
+        <ChartIcon sx={{ fontSize: 20 }} />
+      </IconButton>
+    </Tooltip>
   );
+};
+
+/**
+ * Where an expanded trade without a chartable symbol asks its owner for an `Asset:` tag.
+ * A read-only viewer cannot add a tag and a signed-out one has no chart, so neither sees it.
+ */
+export const TradeChartHint: React.FC<{ trade: Trade }> = ({ trade }) => {
+  const { user } = useAuthState();
+  if (!user || resolveChartSymbol(trade.tags) !== null) return null;
+  return <Box sx={{ mt: 1.5 }}><InfoStrip>{NO_SYMBOL_HINT}</InfoStrip></Box>;
 };
 
 export interface DayChartButtonProps {
@@ -78,14 +91,15 @@ export interface DayChartButtonProps {
   calendarId: string;
 }
 
-/** Chart button for a day panel: only when some trade of the day has a chartable symbol. */
+/**
+ * Chart button for a day panel's footer, beside Events and Gallery: only when some trade of
+ * the day has a chartable symbol.
+ */
 export const DayChartButton: React.FC<DayChartButtonProps> = ({ date, trades, calendarId }) => {
   const { user } = useAuthState();
   if (!user || !trades.some((trade) => resolveChartSymbol(trade.tags))) return null;
   return (
-    <Box sx={{ display: 'flex', justifyContent: 'flex-end', mb: 1.5 }}>
-      <ChartButton request={{ date, trades, calendarId }} />
-    </Box>
+    <ChartButton request={{ date, trades, calendarId }} tooltip="View the price chart for this day" />
   );
 };
 

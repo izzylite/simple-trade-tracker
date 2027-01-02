@@ -28,6 +28,9 @@ import EconomicEventsView from 'features/events/components/EconomicEventsView';
 import UnifiedDrawer from 'components/common/UnifiedDrawer';
 import { DayChartButton } from '../priceChart/ChartButton';
 
+/** Footer width (content box) below which its four buttons drop their icons to share a row. */
+const FOOTER_ICONS_MIN_WIDTH = 430;
+
 export interface DayTradesContentProps {
   date: Date;
   trades: Trade[];
@@ -208,8 +211,6 @@ const DayTradesContent: React.FC<DayTradesContentProps> = ({
           />
         )}
 
-        {calendarId && <DayChartButton date={date} trades={trades ?? []} calendarId={calendarId} />}
-
         <TradeList
           trades={trades}
           expandedTradeId={expandedTradeId}
@@ -230,6 +231,12 @@ const DayTradesContent: React.FC<DayTradesContentProps> = ({
         flexWrap: 'wrap',
         gap: 1,
         flexShrink: 0,
+        // Four buttons share a 340–450px panel: tighter sides, and icons dropped when narrow.
+        containerType: 'inline-size',
+        '& .MuiButton-root': { px: 1.5 },
+        [`@container (max-width: ${FOOTER_ICONS_MIN_WIDTH}px)`]: {
+          '& .MuiButton-startIcon': { display: 'none' },
+        },
       }}>
         {calendar && (
           <Tooltip title="View economic events for this day">
@@ -255,6 +262,7 @@ const DayTradesContent: React.FC<DayTradesContentProps> = ({
             </Button>
           </Tooltip>
         )}
+        {calendarId && <DayChartButton date={date} trades={trades ?? []} calendarId={calendarId} />}
         {!isReadOnly && (
           <Button
             variant="contained"

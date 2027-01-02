@@ -42,7 +42,7 @@ import { useTradeSyncContextOptional } from '../contexts/TradeSyncContext';
 import { normalizeTradeDates } from '../utils/tradeUtils';
 import { EYEBROW_SX, TNUM, MONO_FONT, getInsetTileSx } from 'styles/designTokens';
 import PnlValue from 'components/common/PnlValue';
-import { TradeChartButton } from './priceChart/ChartButton';
+import { TradeChartButton, TradeChartHint } from './priceChart/ChartButton';
 
 const numberSx = { fontFamily: MONO_FONT, fontFeatureSettings: TNUM } as const;
 
@@ -295,6 +295,7 @@ const TradeDetailExpanded: React.FC<TradeDetailExpandedProps> = ({
                     </IconButton>
                   </Tooltip>
                 )}
+                {showPriceChart && <TradeChartButton trade={trade} />}
                 {/* Edit Button */}
                 {!isReadOnly && onEditTrade && (
                   <Tooltip
@@ -576,7 +577,7 @@ const TradeDetailExpanded: React.FC<TradeDetailExpandedProps> = ({
                   )}
                 </Box>
 
-                {showPriceChart && <TradeChartButton trade={trade} readOnly={isReadOnly} />}
+                {showPriceChart && !isReadOnly && <TradeChartHint trade={trade} />}
 
                 <Divider sx={{ my: 1.5 }} />
 
