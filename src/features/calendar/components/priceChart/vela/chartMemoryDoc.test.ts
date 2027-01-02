@@ -62,6 +62,10 @@ describe('prefsOf', () => {
 });
 
 describe('parsePrefs', () => {
+  it('keeps a saved timeframe', () => {
+    expect(parsePrefs({ workspace: {}, chart: {}, timeframe: '240' })?.timeframe).toBe('240');
+  });
+
   it('reads saved preferences and rejects anything else', () => {
     expect([parsePrefs({ workspace: {}, chart: {} }), parsePrefs({ chart: {} }), parsePrefs(null)]).toEqual([
       { workspace: {}, chart: {} },

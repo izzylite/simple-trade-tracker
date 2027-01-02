@@ -15,6 +15,7 @@ import {
   type ChartWindow,
 } from '../../../utils/priceChartWindow';
 import { pickFocusTimeframe } from '../vela/chartFocus';
+import { fromVelaTimeframe, timeframeSeconds, toVelaTimeframe } from '../vela/velaAdapter';
 import type { DrawingsScope } from '../vela/chartMemoryDoc';
 import { firstLoadFloorMs } from '../vela/providerWindows';
 
@@ -40,10 +41,16 @@ export interface InitialView {
   visibleRange?: { from: number; to: number };
   /** Where the chart's history ends (epoch ms); absent: now, live. */
   endMs?: number;
+  /** The Vela timeframe it opens on ('240' for 4h, etc.); `interval` is its base. */
+  timeframe: string;
 }
 
-/** The toolbar's candle size. */
+/** The toolbar's candle size without a saved preference. */
 const TOOLBAR_INTERVAL: ChartInterval = '1h';
+/** A preferred timeframe frames a trade or day only within this many of its bars. */
+export const MAX_PREFERRED_FRAME_BARS = 2000;
+/** Room kept before a focus, as the automatic pick keeps (chartFocus). */
+const FOCUS_MARGIN_MS = 24 * 60 * 60 * 1000;
 /** The fewest bars a focused view frames, so a short trade on coarse candles has context. */
 export const MIN_FRAME_BARS = 60;
 
@@ -112,29 +119,65 @@ export function framedRange(
   focus: ChartWindow,
   interval: ChartInterval,
   nowMs: number,
-  endMs: number = nowMs
+  endMs: number = nowMs,
+  barSeconds: number = INTERVAL_SECONDS[interval]
 ): { from: number; to: number } {
-  const minSpan = MIN_FRAME_BARS * INTERVAL_SECONDS[interval] * 1000;
+  const minSpan = MIN_FRAME_BARS * barSeconds * 1000;
   const span = Math.max(focus.toMs - focus.fromMs, minSpan);
   const centre = (focus.fromMs + focus.toMs) / 2;
   // Never before the bars the first load brings: Vela frames only what it has.
-  const floor = firstLoadFloorMs(interval, nowMs, endMs);
+  const floor = firstLoadFloorMs(interval, nowMs, endMs, barSeconds);
   const to = Math.min(Math.max(centre + span / 2, floor + span), endMs);
   return { from: Math.max(to - span, floor), to };
 }
 
+/** `timeframe` with its base interval and bar length; null when the chart does not offer it. */
+function candlesOf(timeframe: string | null) {
+  if (timeframe === null) return null;
+  const interval = fromVelaTimeframe(timeframe);
+  const seconds = timeframeSeconds(timeframe);
+  return interval && seconds ? { timeframe, interval, seconds } : null;
+}
+
+/** True when `candles` reach the focus with a day to spare and frame it within the bar budget. */
+function framesFocus(
+  candles: NonNullable<ReturnType<typeof candlesOf>>,
+  focus: ChartWindow,
+  nowMs: number,
+  endMs: number
+): boolean {
+  const bars = (focus.toMs - focus.fromMs) / (candles.seconds * 1000);
+  const floor = firstLoadFloorMs(candles.interval, nowMs, endMs, candles.seconds);
+  return bars <= MAX_PREFERRED_FRAME_BARS && floor <= focus.fromMs - FOCUS_MARGIN_MS;
+}
+
 /**
+ * The user's preferred timeframe (`preferred`, a Vela timeframe) when it serves, else:
  * - trade / day: the finest candle size whose depth reaches the focus and whose ~300 bars
- *   cover it (`pickFocusTimeframe`), framed on the focus, history ending at `endMs`
+ *   cover it (`pickFocusTimeframe`); a preference is kept when it reaches the focus and frames
+ *   it in at most MAX_PREFERRED_FRAME_BARS bars. Framed on the focus, history ending at `endMs`.
  * - toolbar: 1-hour candles on the latest bars (Vela's default view)
  */
-export function initialView(resolved: ResolvedChartRequest, nowMs: number): InitialView {
+export function initialView(
+  resolved: ResolvedChartRequest,
+  nowMs: number,
+  preferred: string | null = null
+): InitialView {
   const { focus, endMs } = resolved;
-  if (focus === null) return { interval: TOOLBAR_INTERVAL };
+  const wanted = candlesOf(preferred);
+  if (focus === null) {
+    return wanted
+      ? { interval: wanted.interval, timeframe: wanted.timeframe }
+      : { interval: TOOLBAR_INTERVAL, timeframe: toVelaTimeframe(TOOLBAR_INTERVAL) };
+  }
   const historyEndMs = endMs ?? nowMs;
-  const interval = pickFocusTimeframe(focus.fromMs, nowMs, focus.toMs, historyEndMs);
-  const visibleRange = framedRange(focus, interval, nowMs, historyEndMs);
-  return endMs === null ? { interval, visibleRange } : { interval, visibleRange, endMs };
+  const kept = wanted && framesFocus(wanted, focus, nowMs, historyEndMs) ? wanted : null;
+  const interval = kept?.interval ?? pickFocusTimeframe(focus.fromMs, nowMs, focus.toMs, historyEndMs);
+  const timeframe = kept?.timeframe ?? toVelaTimeframe(interval);
+  const visibleRange = framedRange(focus, interval, nowMs, historyEndMs, kept?.seconds);
+  return endMs === null
+    ? { interval, timeframe, visibleRange }
+    : { interval, timeframe, visibleRange, endMs };
 }
 
 const pad2 = (n: number) => String(n).padStart(2, '0');

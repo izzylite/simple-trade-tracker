@@ -42,13 +42,14 @@ interface ChartAreaProps {
 }
 
 const ChartArea: React.FC<ChartAreaProps> = ({ state, noSymbolHint, onEscapeGuard }) => {
-  if (state.awaitingSymbol) return <ChartSkeleton />;
+  if (state.awaiting) return <ChartSkeleton />;
   if (state.symbol === null) return <Cover><InfoStrip>{noSymbolHint}</InfoStrip></Cover>;
   return (
     <Box sx={{ position: 'absolute', inset: 0 }}>
       <ChartWorkspace
         symbol={state.symbol}
         interval={state.view.interval}
+        timeframe={state.view.timeframe}
         visibleRange={state.view.visibleRange}
         endMs={state.view.endMs}
         drawingsScope={state.drawingsScope}

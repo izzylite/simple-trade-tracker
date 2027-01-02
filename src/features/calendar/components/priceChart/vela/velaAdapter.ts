@@ -4,7 +4,7 @@
  */
 import type { OHLCV } from '@luxalgo/vela';
 import type { ChartCandle } from '../../../services/candleService';
-import type { ChartInterval } from '../../../utils/priceChartWindow';
+import { INTERVAL_SECONDS, type ChartInterval } from '../../../utils/priceChartWindow';
 import { AGGREGATES, type Aggregate } from './barAggregation';
 
 /** Vela's price bar: `time` is the bar open in epoch milliseconds. */
@@ -55,6 +55,17 @@ const canonical = (timeframe: string) => SPELLINGS[timeframe] ?? timeframe;
 export function aggregateOf(timeframe: string): Aggregate | undefined {
   const tf = canonical(timeframe);
   return Object.prototype.hasOwnProperty.call(AGGREGATES, tf) ? AGGREGATES[tf] : undefined;
+}
+
+/**
+ * A timeframe's bar length in seconds (a merged one's longest: 4h, 7 days, 31 days, 372 days);
+ * null when not offered.
+ */
+export function timeframeSeconds(timeframe: string): number | null {
+  const merged = aggregateOf(timeframe);
+  if (merged) return INTERVAL_SECONDS[merged.base] * merged.factor;
+  const interval = fromVelaTimeframe(timeframe);
+  return interval ? INTERVAL_SECONDS[interval] : null;
 }
 
 /**
