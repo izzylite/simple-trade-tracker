@@ -124,9 +124,9 @@ describe('initialView', () => {
     expect(initialView(resolved(null), NOW, { timeframe: '3M', visibleBars: null })).toEqual({ interval: '1h', timeframe: '60' });
   });
 
-  it('opens the toolbar at the saved zoom, on the latest candles', () => {
+  it('opens the toolbar at the saved zoom on its latest candles, never a clock window', () => {
     const view = initialView(resolved(null), NOW, { timeframe: null, visibleBars: 80 });
-    expect(view.visibleRange).toEqual({ from: NOW - 80 * HOUR_MS, to: NOW });
+    expect(view).toEqual({ interval: '1h', timeframe: '60', latestBars: 80 });
   });
 
   it('frames a trade at the saved zoom, wider when the trade does not fit', () => {

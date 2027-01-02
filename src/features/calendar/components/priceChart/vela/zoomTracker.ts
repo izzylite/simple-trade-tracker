@@ -71,3 +71,23 @@ export function trackZoom(
     offs.forEach((off) => off());
   };
 }
+
+/**
+ * Open `chart` at `bars` candles across, ending on its latest candle: once its first load has
+ * ended (Vela then shows the latest candles), re-frame to that many. Anchored on the last
+ * candle, never the clock: a market closed for a weekend or holiday would otherwise open on
+ * an empty stretch after its last candle. Subscribe in the task that builds the chart (a
+ * first load from the candle cache ends before any later subscriber). Returns the stop.
+ */
+export function frameLatestBars(
+  chart: Pick<Vela, 'on' | 'getVisibleRange' | 'setVisibleRange'>,
+  bars: number,
+  barMs: number,
+): () => void {
+  const off = chart.on('load:end', () => {
+    off();
+    const shown = chart.getVisibleRange();
+    if (shown) chart.setVisibleRange({ from: shown.to - (bars - 1) * barMs, to: shown.to });
+  });
+  return off;
+}
