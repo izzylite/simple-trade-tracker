@@ -4,7 +4,7 @@ import { ThemeProvider } from '@mui/material/styles';
 import { createAppTheme } from 'theme';
 import { getPriceChartColors } from '../priceChartStyle';
 import ChartWorkspace, { type ChartWorkspaceProps } from './ChartWorkspace';
-import { FIRST_LOAD_BARS, FIRST_LOAD_MAX_BARS } from './providerWindows';
+import { FIRST_LOAD_BARS, FIRST_LOAD_LEAD_BARS, FIRST_LOAD_MAX_BARS } from './providerWindows';
 import { PICK_LINE_COLOR } from './replayPickLook';
 import { VELA_TIMEFRAMES } from './velaAdapter';
 
@@ -130,7 +130,7 @@ jest.mock(
 // CRA resets jest.fn implementations before each test: plain functions survive.
 jest.mock('./marketCandlesProvider', () => ({
   PROVIDER_NAME: 'journotrades',
-  createMarketCandlesProvider: () => ({ fake: 'provider' }),
+  createMarketCandlesProvider: (endMs?: number) => ({ fake: 'provider', endMs }),
 }));
 
 interface FakeChart {
@@ -220,6 +220,21 @@ describe('ChartWorkspace', () => {
     const from = Date.now() - 250 * 24 * 3_600_000;
     render(ui({ interval: '1h', visibleRange: { from, to: from + 3_600_000 } }));
     expect(workspace().options.bars).toBe(FIRST_LOAD_MAX_BARS);
+  });
+
+  it('ends history where asked: the provider serves nothing later, nothing is live', () => {
+    const endMs = Date.UTC(2026, 5, 1);
+    render(ui({ endMs }));
+    const o = workspace().options;
+    const providers = o.providers as Record<string, () => unknown>;
+    expect([o.live, providers.journotrades()]).toEqual([false, { fake: 'provider', endMs }]);
+  });
+
+  it('counts the first load back from where history ends', () => {
+    const endMs = Date.UTC(2026, 5, 1);
+    const from = endMs - 180 * 24 * 3_600_000;
+    render(ui({ interval: '1h', visibleRange: { from, to: from + 3_600_000 }, endMs }));
+    expect(workspace().options.bars).toBe(180 * 24 + FIRST_LOAD_LEAD_BARS);
   });
 
   it('fits the price axis to the candles, not to indicator levels', () => {

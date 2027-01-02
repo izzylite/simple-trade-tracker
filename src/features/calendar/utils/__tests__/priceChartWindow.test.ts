@@ -7,6 +7,7 @@ import {
   dayChartWindow,
   tradeChartWindow,
   type ChartWindow,
+  localDayEndMs,
 } from '../priceChartWindow';
 
 const MIN = 60_000;
@@ -216,5 +217,11 @@ describe('currentMinuteMs', () => {
     expect(currentMinuteMs()).toBe(Date.UTC(2026, 11, 4, 12, 7));
     jest.setSystemTime(Date.UTC(2026, 11, 4, 12, 7, 59, 999));
     expect(currentMinuteMs()).toBe(Date.UTC(2026, 11, 4, 12, 7));
+  });
+});
+
+describe('localDayEndMs', () => {
+  it('is the next local midnight', () => {
+    expect(localDayEndMs(new Date(2026, 11, 1, 15, 30))).toBe(new Date(2026, 11, 2).getTime());
   });
 });

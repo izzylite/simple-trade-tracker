@@ -9,6 +9,7 @@ import {
   FIRST_LOAD_LEAD_BARS,
   FIRST_LOAD_MAX_BARS,
   firstLoadBars,
+  firstLoadFloorMs,
   firstLoadReachMs,
   windowEndingAt,
 } from './providerWindows';
@@ -113,5 +114,20 @@ describe('firstLoadBars', () => {
 
   it('never asks for more than FIRST_LOAD_MAX_BARS', () => {
     expect(firstLoadBars('1h', NOW - 400 * DAY_MS, NOW)).toBe(FIRST_LOAD_MAX_BARS);
+  });
+});
+
+describe('firstLoadFloorMs', () => {
+  it('is now minus the first-load reach for a chart running to now', () => {
+    expect(firstLoadFloorMs('1h', NOW)).toBe(NOW - firstLoadReachMs('1h'));
+  });
+
+  it('counts FIRST_LOAD_MAX_BARS back from an ended history', () => {
+    const endMs = NOW - 100 * DAY_MS;
+    expect(firstLoadFloorMs('1h', NOW, endMs)).toBe(endMs - FIRST_LOAD_MAX_BARS * 3_600_000);
+  });
+
+  it('never passes the depth cap counted from now', () => {
+    expect(firstLoadFloorMs('1min', NOW, NOW - 30 * DAY_MS)).toBe(NOW - DEPTH_CAP_MS['1min']);
   });
 });

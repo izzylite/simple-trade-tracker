@@ -101,6 +101,11 @@ export function currentMinuteMs(): number {
   return Math.floor(Date.now() / MINUTE_MS) * MINUTE_MS;
 }
 
+/** The next local midnight after `day`: where that local day ends (epoch ms). */
+export function localDayEndMs(day: Date): number {
+  return localDayRange(day).toMs;
+}
+
 /** A whole local day, with the end clamped to now. */
 export function dayChartWindow(day: Date, nowMs: number): ChartWindow {
   return toChartWindow(localDayRange(day), nowMs);

@@ -536,3 +536,37 @@ describe('live updates (subscribe)', () => {
   });
 });
 
+describe('ended history (a past trade\'s or day\'s chart)', () => {
+  /** Thursday 2026-12-03 18:00 UTC. */
+  const END = Date.UTC(2026, 11, 3, 18, 0);
+
+  it('serves no candle after the end, and asks the server for none', async () => {
+    mockLoad.mockImplementation(fakeServer());
+    const bars = await createMarketCandlesProvider(END).getBars('EURUSD', '60', { limit: 200 });
+    expect(bars.length).toBe(200);
+    expect(bars[bars.length - 1].time).toBe(END);
+    expect(windows().every((w) => w.toMs <= END)).toBe(true);
+  });
+
+  it('ends a merged timeframe with the bucket the end falls in', async () => {
+    mockLoad.mockImplementation(fakeServer());
+    const bars = await createMarketCandlesProvider(END).getBars('EURUSD', 'D', { limit: 5 });
+    expect(bars[bars.length - 1].time).toBe(Date.UTC(2026, 11, 3));
+    expect(windows().every((w) => w.toMs <= END)).toBe(true);
+  });
+
+  it('clips a later range a caller asks for (Pine request.security, scroll)', async () => {
+    mockLoad.mockImplementation(fakeServer());
+    const bars = await createMarketCandlesProvider(END).getBars('EURUSD', '60', {
+      from: END - 5 * HOUR_MS,
+      to: SUNDAY_NOON,
+    });
+    expect(bars.map((b) => b.time)).toEqual([0, 1, 2, 3, 4, 5].map((h) => END - (5 - h) * HOUR_MS));
+  });
+
+  it('has no live stream', () => {
+    const provider = createMarketCandlesProvider(END);
+    expect(provider.subscribe).toBeUndefined();
+    expect(provider.info!().capabilities).toMatchObject({ stream: false });
+  });
+});

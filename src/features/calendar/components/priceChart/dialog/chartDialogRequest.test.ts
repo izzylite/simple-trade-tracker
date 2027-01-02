@@ -3,6 +3,7 @@ import {
   DAY_MS,
   dayChartWindow,
   HOUR_MS,
+  localDayEndMs,
   MINUTE_MS,
   tradeChartWindow,
 } from '../../../utils/priceChartWindow';
@@ -36,7 +37,24 @@ describe('resolveChartRequest', () => {
       calendarId: 'cal-other',
       focusTradeId: trade.id,
       focus: tradeChartWindow(trade, NOW),
+      endMs: localDayEndMs(trade.exit_time!),
     });
+  });
+
+  it('ends a trade held past midnight with the day it closed in, so its exit shows', () => {
+    const trade = timed(['Asset:EURUSD'], {
+      entry_time: new Date(2026, 10, 30, 22),
+      exit_time: new Date(2026, 11, 1, 3),
+    });
+    expect(resolveChartRequest({ trade }, NOW, null).endMs).toBe(new Date(2026, 11, 2).getTime());
+  });
+
+  it("does not end a chart for today's trade: it runs to now, live", () => {
+    const trade = timed(['Asset:EURUSD'], {
+      entry_time: new Date(NOW - HOUR_MS),
+      exit_time: new Date(NOW - MINUTE_MS),
+    });
+    expect(resolveChartRequest({ trade }, NOW, null).endMs).toBeNull();
   });
 
   it('gives a trade with no chartable tag no symbol (the default is not used)', () => {
@@ -57,6 +75,7 @@ describe('resolveChartRequest', () => {
       calendarId: 'cal-9',
       focusTradeId: null,
       focus: dayChartWindow(date, NOW),
+      endMs: new Date(2026, 11, 2).getTime(),
     });
   });
 
@@ -71,6 +90,7 @@ describe('resolveChartRequest', () => {
       calendarId: 'cal-9',
       focusTradeId: null,
       focus: null,
+      endMs: null,
     });
     expect(resolveChartRequest({ calendarId: 'cal-9' }, NOW, null).symbol).toBeNull();
   });
@@ -87,9 +107,10 @@ describe('requestTrades', () => {
 });
 
 describe('initialView', () => {
-  const resolved = (focus: ReturnType<typeof tradeChartWindow> | null) => ({
-    symbol: 'EURUSD', calendarId: 'c', focusTradeId: null, focus,
-  });
+  const resolved = (
+    focus: ReturnType<typeof tradeChartWindow> | null,
+    endMs: number | null = null,
+  ) => ({ symbol: 'EURUSD', calendarId: 'c', focusTradeId: null, focus, endMs });
 
   it('opens the toolbar on 1-hour candles at the latest bars', () => {
     expect(initialView(resolved(null), NOW)).toEqual({ interval: '1h' });
@@ -119,6 +140,18 @@ describe('initialView', () => {
     expect(NOW - firstLoadReachMs(view.interval)).toBeLessThan(view.visibleRange!.from);
     expect(view.visibleRange!.from).toBeLessThan(entry);
     expect(view.visibleRange!.to).toBeGreaterThan(entry + 2 * HOUR_MS);
+  });
+  it('opens an old trade whose history ends at its day on fine candles, ending there', () => {
+    const entry = NOW - 150 * DAY_MS;
+    const trade = timed(['Asset:EURUSD'], {
+      entry_time: new Date(entry),
+      exit_time: new Date(entry + 2 * HOUR_MS),
+    });
+    const endMs = localDayEndMs(trade.exit_time!);
+    const view = initialView(resolved(tradeChartWindow(trade, NOW), endMs), NOW);
+    expect(view).toMatchObject({ interval: '5min', endMs });
+    expect(view.visibleRange!.to).toBeLessThanOrEqual(endMs);
+    expect(view.visibleRange!.from).toBeLessThan(entry);
   });
 });
 
@@ -224,5 +257,13 @@ describe('chartDialogDrawings', () => {
     const drawn = new Set(specs.map((d) => d.tradeId));
     expect(drawn.size).toBe(MAX_DRAWN_TRADES);
     onScreen.forEach((t) => expect(drawn.has(t.id)).toBe(true));
+  });
+});
+
+describe('framedRange with an ended history', () => {
+  it('never frames past where the history ends', () => {
+    const endMs = NOW - 10 * DAY_MS;
+    const focus = { fromMs: endMs - 2 * HOUR_MS, toMs: endMs - HOUR_MS, interval: '5min' as const };
+    expect(framedRange(focus, '5min', NOW, endMs).to).toBeLessThanOrEqual(endMs);
   });
 });

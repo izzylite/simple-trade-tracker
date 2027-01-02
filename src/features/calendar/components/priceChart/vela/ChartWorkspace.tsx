@@ -8,12 +8,13 @@
  * Read-only preview of past trades, so almost nothing is kept: `persist` is off (the
  * workspace then never touches storage), and closing discards every drawing and setting.
  * The one exception is the indicator list, remembered per account (indicatorMemory).
- * The chart is live (the provider polls the newest bars) and marks the latest price with a
+ * The chart is live (the provider polls the newest bars) unless its history ends in the
+ * past (`endMs`: a past trade's or day's chart, where no later candle is loaded), and marks the latest price with a
  * dashed line and axis label. The topbar is Vela's default minus the alerts bell (nothing
  * delivers script alerts); the layout picker is already gone with `layout: false`. Until
  * the first load ends, a skeleton of the workspace covers it (ChartSkeleton).
  *
- * `symbol`, `interval` and `visibleRange` only seed the chart: the workspace is created
+ * `symbol`, `interval`, `visibleRange` and `endMs` only seed the chart: the workspace is created
  * once per mount and the user drives it from there (remount with a `key` to start over).
  * The chart and every market switch are reported back; the theme follows the app's. A
  * replay stops when the component unmounts (the dialog closes). The host learns who an
@@ -60,6 +61,11 @@ export interface ChartWorkspaceProps {
   interval: ChartInterval;
   /** Initial window to frame (epoch ms); the first load reaches back to it (firstLoadBars). */
   visibleRange?: { from: number; to: number };
+  /**
+   * Where the chart's history ends (epoch ms): no candle after it is fetched or shown, in any
+   * market the chart switches to, and the chart is not live. Absent: up to now, live.
+   */
+  endMs?: number;
   /** The chart once the workspace is up (again if it changes), and null when destroyed. */
   onChartReady?: (chart: Vela | null) => void;
   /** Every market switch made inside the chart: as it starts, and again once painted. */
@@ -71,7 +77,9 @@ export interface ChartWorkspaceProps {
 /** Vela's default right cluster without 'alerts' (nothing delivers script alerts here). */
 const TOPBAR_RIGHT = ['actions', 'panels', 'screenshot', 'fullscreen'];
 
-type Seed = Pick<ChartWorkspaceProps, 'symbol' | 'interval' | 'visibleRange'> & { theme: Theme };
+type Seed = Pick<ChartWorkspaceProps, 'symbol' | 'interval' | 'visibleRange' | 'endMs'> & {
+  theme: Theme;
+};
 
 interface Session {
   ws: VelaWorkspace;
@@ -93,19 +101,22 @@ function candleColorOptions(theme: Theme) {
   return { upColor: colors.upCandle, downColor: colors.downCandle };
 }
 
-function workspaceOptions({ symbol, interval, visibleRange, theme }: Seed): VelaWorkspaceOptions {
+function workspaceOptions({
+  symbol, interval, visibleRange, endMs, theme,
+}: Seed): VelaWorkspaceOptions {
   return {
     layout: false,
     symbol,
     timeframe: toVelaTimeframe(interval),
     // Vela loads a fixed depth and never fetches more on its own; scrollBackfill deepens it.
     // Kept short (Pine scripts run over every bar), longer only to reach an older framed trade.
-    bars: firstLoadBars(interval, visibleRange?.from, Date.now()),
+    bars: firstLoadBars(interval, visibleRange?.from, endMs ?? Date.now()),
     ...(visibleRange && { visibleRange }),
-    providers: { [PROVIDER_NAME]: () => createMarketCandlesProvider() },
+    providers: { [PROVIDER_NAME]: () => createMarketCandlesProvider(endMs) },
     timeframes: [...VELA_TIMEFRAMES],
     // Live: the provider's subscribe polls the newest bars every few seconds (livePoller).
-    live: true,
+    // A chart whose history ends in the past has nothing to poll.
+    live: endMs === undefined,
     volume: false,
     // The dashed line and axis label at the latest price.
     currentPriceLine: true,
@@ -270,14 +281,15 @@ const ChartWorkspace: React.FC<ChartWorkspaceProps> = ({
   symbol,
   interval,
   visibleRange,
+  endMs,
   onChartReady,
   onMarketChange,
   onEscapeGuard,
 }) => {
   const theme = useTheme();
   const container = useRef<HTMLDivElement>(null);
-  const seed = useRef<Seed>({ symbol, interval, visibleRange, theme });
-  seed.current = { symbol, interval, visibleRange, theme };
+  const seed = useRef<Seed>({ symbol, interval, visibleRange, endMs, theme });
+  seed.current = { symbol, interval, visibleRange, endMs, theme };
   const notifyReady = useStableCallback(onChartReady);
   const notifyMarket = useStableCallback(onMarketChange);
   const notifyEscapeGuard = useStableCallback(onEscapeGuard);

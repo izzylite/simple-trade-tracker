@@ -45,3 +45,15 @@ describe('pickFocusTimeframe', () => {
     expect(pickFocusTimeframe(NOW + DAY_MS, NOW)).toBe('1min');
   });
 });
+
+describe('pickFocusTimeframe with an ended history', () => {
+  it('counts the reach back from where history ends: an old trade opens on fine candles', () => {
+    const start = NOW - 150 * DAY_MS;
+    expect(pickFocusTimeframe(start, NOW, start + 2 * HOUR_MS, start + 14 * HOUR_MS)).toBe('5min');
+  });
+
+  it('still keeps to the depth cap counted from now (1m: 31 days)', () => {
+    const start = NOW - 40 * DAY_MS;
+    expect(pickFocusTimeframe(start, NOW, start + 10 * MINUTE_MS, start + HOUR_MS)).not.toBe('1min');
+  });
+});
