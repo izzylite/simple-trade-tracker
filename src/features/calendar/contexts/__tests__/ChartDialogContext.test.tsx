@@ -1,5 +1,5 @@
 import React from 'react';
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { ThemeProvider } from '@mui/material/styles';
 import { createAppTheme } from 'theme';
 import { useAuthState } from 'contexts/AuthStateContext';
@@ -7,7 +7,7 @@ import { makeTrade } from 'test-utils/makeTrade';
 import {
   ChartDialogProvider,
   useChartDialog,
-  type ChartDialogProps,
+  type ChartDialogContentProps,
 } from '../ChartDialogContext';
 
 jest.mock('contexts/AuthStateContext', () => ({ useAuthState: jest.fn() }));
@@ -16,15 +16,14 @@ const mockAuth = useAuthState as jest.MockedFunction<typeof useAuthState>;
 const theme = createAppTheme('dark');
 const trade = makeTrade({ tags: ['Asset:EURUSD'] });
 
-type DialogModule = { default: React.ComponentType<ChartDialogProps> };
+type ContentModule = { default: React.ComponentType<ChartDialogContentProps> };
 
-/** A React.lazy dialog whose chunk "downloads" only when the test says so. */
-function pendingLazyDialog() {
-  let resolve!: (module: DialogModule) => void;
-  const Dialog = React.lazy(() => new Promise<DialogModule>((res) => { resolve = res; }));
-  const Loaded: React.FC<ChartDialogProps> = ({ open }) =>
-    open ? <div role="dialog" aria-label="Price chart" /> : null;
-  return { Dialog, finishLoading: () => resolve({ default: Loaded }) };
+/** React.lazy content whose chunk "downloads" only when the test says so. */
+function pendingLazyContent() {
+  let resolve!: (module: ContentModule) => void;
+  const Content = React.lazy(() => new Promise<ContentModule>((res) => { resolve = res; }));
+  const Loaded: React.FC<ChartDialogContentProps> = () => <div data-testid="chart-content" />;
+  return { Content, finishLoading: () => resolve({ default: Loaded }) };
 }
 
 const Opener: React.FC = () => {
@@ -32,17 +31,18 @@ const Opener: React.FC = () => {
   return <button onClick={() => openChart({ trade })}>open chart</button>;
 };
 
-function mount(dialog: React.ComponentType<ChartDialogProps>) {
+function mount(content: React.ComponentType<ChartDialogContentProps>) {
   render(
     <ThemeProvider theme={theme}>
-      <ChartDialogProvider dialog={dialog}>
+      <ChartDialogProvider content={content}>
         <Opener />
       </ChartDialogProvider>
     </ThemeProvider>
   );
 }
 
-const loadingIndicator = () => screen.queryByRole('progressbar', { name: 'Loading chart' });
+const dialog = () => screen.queryByRole('dialog', { name: 'Price chart' });
+const skeleton = () => screen.queryByRole('status', { name: 'Loading chart' });
 
 beforeEach(() => {
   mockAuth.mockReturnValue({
@@ -51,41 +51,48 @@ beforeEach(() => {
   });
 });
 
-describe('ChartDialogProvider while the dialog chunk loads', () => {
+describe('ChartDialogProvider while the chart chunk loads', () => {
   it('shows nothing until a chart is requested', () => {
-    mount(pendingLazyDialog().Dialog);
-    expect(loadingIndicator()).not.toBeInTheDocument();
+    mount(pendingLazyContent().Content);
+    expect(dialog()).not.toBeInTheDocument();
   });
 
-  it('shows a loading indicator from the click until the dialog arrives', async () => {
-    const { Dialog, finishLoading } = pendingLazyDialog();
-    mount(Dialog);
+  it('opens the dialog with the skeleton on the click, with no spinner before it', () => {
+    mount(pendingLazyContent().Content);
     fireEvent.click(screen.getByText('open chart'));
-    expect(loadingIndicator()).toBeInTheDocument();
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(dialog()).toBeInTheDocument();
+    expect(skeleton()).toBeInTheDocument();
+    expect(screen.queryByRole('progressbar')).not.toBeInTheDocument();
+  });
+
+  it('swaps the skeleton for the chart inside the same dialog', async () => {
+    const { Content, finishLoading } = pendingLazyContent();
+    mount(Content);
+    fireEvent.click(screen.getByText('open chart'));
+    const opened = dialog();
 
     await act(async () => finishLoading());
-    expect(await screen.findByRole('dialog', { name: 'Price chart' })).toBeInTheDocument();
-    expect(loadingIndicator()).not.toBeInTheDocument();
+    expect(await screen.findByTestId('chart-content')).toBeInTheDocument();
+    expect(skeleton()).not.toBeInTheDocument();
+    // The very same element: a remount would replay the opening fade.
+    expect(dialog()).toBe(opened);
   });
 
-  it('lets the user dismiss the indicator, and the dialog then stays closed', async () => {
-    const { Dialog, finishLoading } = pendingLazyDialog();
-    mount(Dialog);
+  it('can be closed while loading, and then stays closed', async () => {
+    const { Content, finishLoading } = pendingLazyContent();
+    mount(Content);
     fireEvent.click(screen.getByText('open chart'));
-    // eslint-disable-next-line testing-library/no-node-access
-    fireEvent.click(loadingIndicator()!.parentElement!);
-    expect(loadingIndicator()).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Close chart' }));
+    await waitFor(() => expect(dialog()).not.toBeInTheDocument());
 
     await act(async () => finishLoading());
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-    expect(loadingIndicator()).not.toBeInTheDocument();
+    expect(dialog()).not.toBeInTheDocument();
   });
 
-  it('shows no indicator to a signed-out visitor', () => {
+  it('opens nothing for a signed-out visitor', () => {
     mockAuth.mockReturnValue({ user: null, isAuthLoading: false });
-    mount(pendingLazyDialog().Dialog);
+    mount(pendingLazyContent().Content);
     fireEvent.click(screen.getByText('open chart'));
-    expect(loadingIndicator()).not.toBeInTheDocument();
+    expect(dialog()).not.toBeInTheDocument();
   });
 });

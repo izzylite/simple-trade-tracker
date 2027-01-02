@@ -3,9 +3,11 @@
  * previewing and analysing past trades. Read-only: nothing chosen or drawn here is saved.
  *
  * Opened through `useChartDialog().openChart(request)` (ChartDialogContext), which mounts
- * a fresh dialog per request and lazy-loads this module, so Vela only ships once a chart
- * is opened. Desktop: ~90vw x 80vh with the chart filling it (an exception to the 350 px
- * rule: the dialog exists for a big chart). Phones: full screen.
+ * a fresh dialog per request. This module is in the main bundle, so it imports no chart
+ * code: the dialog and its skeleton appear on the click, while `content` (lazy in the app)
+ * brings Vela the first time a chart is opened. Desktop: ~90vw x 80vh with the chart
+ * filling it (an exception to the 350 px rule: the dialog exists for a big chart). Phones:
+ * full screen.
  *
  * Escape belongs to the chart first (workspaceEscape): picking a replay start bar, an armed
  * drawing tool or mode, or a selection is cancelled and the press stops there; an open Vela
@@ -14,18 +16,16 @@
  * Escape-to-close, and judges it there: by the time `onClose` runs, Vela has already acted.
  * A further Escape closes.
  */
-import React, { useRef } from 'react';
+import React, { Suspense, useRef } from 'react';
 import { Dialog } from '@mui/material';
 import { useFullScreenDialog } from 'components/common/useFullScreenDialog';
 import { dialogProps } from 'styles/dialogStyles';
 import { useDialogTokens } from 'styles/dialogTokens';
 import { Z_INDEX } from 'styles/zIndex';
-import type { ChartDialogProps, ChartRequest } from '../../../contexts/ChartDialogContext';
+import type { ChartDialogProps } from '../../../contexts/ChartDialogContext';
 import type { EscapeGuard } from '../vela/workspaceEscape';
-import ChartDialogBody from './ChartDialogBody';
+import { ChartDialogLoading } from './ChartDialogFrame';
 import ChartDialogHeader, { CHART_DIALOG_TITLE } from './ChartDialogHeader';
-import { isTradeRequest } from './chartDialogRequest';
-import { useChartDialogState } from './useChartDialogState';
 
 /**
  * Above every surface that can open a chart (calendar, TradeGalleryDialog at DIALOG_POPUP,
@@ -39,26 +39,6 @@ const DESKTOP_PAPER_SX = {
   height: '80vh',
   maxHeight: '80vh',
 } as const;
-
-const ChartDialogContent: React.FC<{
-  request: ChartRequest;
-  fullScreen: boolean;
-  onClose(): void;
-  onEscapeGuard(guard: EscapeGuard | null): void;
-}> = ({ request, fullScreen, onClose, onEscapeGuard }) => {
-  const state = useChartDialogState(request);
-  return (
-    <>
-      <ChartDialogHeader fullScreen={fullScreen} onClose={onClose} />
-      <ChartDialogBody
-        state={state}
-        isTradeRequest={isTradeRequest(request)}
-        fullScreen={fullScreen}
-        onEscapeGuard={onEscapeGuard}
-      />
-    </>
-  );
-};
 
 /** The Escape rule: the capture handler, and an `onClose` that skips presses Vela used. */
 function useEscapeRule(onClose: () => void) {
@@ -83,7 +63,12 @@ function useEscapeRule(onClose: () => void) {
   return { onKeyDownCapture, handleClose, onEscapeGuard };
 }
 
-const ChartDialog: React.FC<ChartDialogProps> = ({ request, open, onClose }) => {
+const ChartDialog: React.FC<ChartDialogProps> = ({
+  content: Content,
+  request,
+  open,
+  onClose,
+}) => {
   const { paperSx } = useDialogTokens();
   const { fullScreen, fullScreenPaperSx } = useFullScreenDialog();
   const escape = useEscapeRule(onClose);
@@ -111,12 +96,10 @@ const ChartDialog: React.FC<ChartDialogProps> = ({ request, open, onClose }) => 
         },
       }}
     >
-      <ChartDialogContent
-        request={request}
-        fullScreen={fullScreen}
-        onClose={onClose}
-        onEscapeGuard={escape.onEscapeGuard}
-      />
+      <ChartDialogHeader fullScreen={fullScreen} onClose={onClose} />
+      <Suspense fallback={<ChartDialogLoading fullScreen={fullScreen} />}>
+        <Content request={request} fullScreen={fullScreen} onEscapeGuard={escape.onEscapeGuard} />
+      </Suspense>
     </Dialog>
   );
 };

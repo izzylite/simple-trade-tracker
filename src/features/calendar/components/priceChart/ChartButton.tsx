@@ -4,7 +4,7 @@
  * The dialog is the only home of price charts, so every surface that offers one (calendar
  * toolbar pill, expanded trade, day panel) renders one of these. Signed-out visitors never
  * see a Chart button: the candle endpoint needs a user session. Nothing here imports chart
- * code, so it is safe in the main bundle; the dialog itself loads lazily on first open.
+ * code, so it is safe in the main bundle; the dialog's chart loads lazily on first open.
  */
 import React from 'react';
 import { Box, Button, Tooltip, type SxProps, type Theme } from '@mui/material';

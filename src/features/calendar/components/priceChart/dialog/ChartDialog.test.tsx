@@ -28,6 +28,7 @@ import { useTradeDrawings } from '../vela/useTradeDrawings';
 import type { EscapeClaim, EscapeGuard } from '../vela/workspaceEscape';
 import { Z_INDEX } from 'styles/zIndex';
 import ChartDialog, { CHART_DIALOG_Z_INDEX } from './ChartDialog';
+import ChartDialogContent from './ChartDialogContent';
 import { initialView, resolveChartRequest } from './chartDialogRequest';
 
 const MOCK_NOW = Date.UTC(2026, 11, 4, 12);
@@ -99,7 +100,7 @@ const Opener: React.FC<{ request: ChartRequest }> = ({ request }) => {
 function openWith(request: ChartRequest) {
   const tree = () => (
     <ThemeProvider theme={theme}>
-      <ChartDialogProvider dialog={ChartDialog}>
+      <ChartDialogProvider content={ChartDialogContent}>
         <Opener request={request} />
       </ChartDialogProvider>
     </ThemeProvider>
@@ -324,7 +325,7 @@ describe('ChartDialog Escape', () => {
     const onClose = jest.fn();
     rtlRender(
       <ThemeProvider theme={theme}>
-        <ChartDialog request={{ trade }} open onClose={onClose} />
+        <ChartDialog content={ChartDialogContent} request={{ trade }} open onClose={onClose} />
       </ThemeProvider>
     );
     const escape = () => fireEvent.keyDown(screen.getByTestId('chart-workspace'), {
