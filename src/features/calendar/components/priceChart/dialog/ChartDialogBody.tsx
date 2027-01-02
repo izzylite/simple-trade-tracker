@@ -51,6 +51,7 @@ const ChartArea: React.FC<ChartAreaProps> = ({ state, noSymbolHint, onEscapeGuar
         interval={state.view.interval}
         timeframe={state.view.timeframe}
         visibleRange={state.view.visibleRange}
+        latestBars={state.view.latestBars}
         endMs={state.view.endMs}
         drawingsScope={state.drawingsScope}
         onChartReady={state.setChart}

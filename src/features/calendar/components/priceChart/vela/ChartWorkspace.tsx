@@ -46,6 +46,7 @@ import HistoryLoadingCard from './HistoryLoadingCard';
 import { rememberChart } from './chartMemory';
 import type { DrawingsScope } from './chartMemoryDoc';
 import { isTradeDrawing } from './useTradeDrawings';
+import { frameLatestBars } from './zoomTracker';
 import { attachPineOpener, ensurePineAction } from './pine/pineAction';
 import PineScriptsDialog from './pine/PineScriptsDialog';
 import { createPineSession, type PineSession } from './pine/workspacePine';
@@ -70,6 +71,8 @@ export interface ChartWorkspaceProps {
   timeframe?: string;
   /** Initial window to frame (epoch ms); the first load reaches back to it (firstLoadBars). */
   visibleRange?: { from: number; to: number };
+  /** Without `visibleRange`: open this many candles across, ending on the latest one. */
+  latestBars?: number;
   /**
    * Where the chart's history ends (epoch ms): no candle after it is fetched or shown, in any
    * market the chart switches to, and the chart is not live. Absent: up to now, live.
@@ -90,7 +93,7 @@ const TOPBAR_RIGHT = ['actions', 'panels', 'screenshot', 'fullscreen'];
 
 type Seed = Pick<
   ChartWorkspaceProps,
-  'symbol' | 'interval' | 'timeframe' | 'visibleRange' | 'endMs' | 'drawingsScope'
+  'symbol' | 'interval' | 'timeframe' | 'visibleRange' | 'latestBars' | 'endMs' | 'drawingsScope'
 > & {
   theme: Theme;
 };
@@ -250,6 +253,13 @@ function useWorkspaceSession(
       ...workspaceOptions(seed.current),
       ...(pine && { engines: pine.engines, indicators: pine.indicators }),
     });
+    // The saved zoom on the latest candles, once they are in (subscribed in this task: see
+    // frameLatestBars).
+    const { latestBars } = seed.current;
+    const barMs = (timeframeSeconds(seedTimeframe(seed.current)) ?? 3600) * 1000;
+    const stopFraming = latestBars && !seed.current.visibleRange
+      ? frameLatestBars(ws.active.chart, latestBars, barMs)
+      : () => {};
     // Settings, indicators and drawings come back from the account. The remembered Pine
     // scripts compile as soon as they are known, while the candles load.
     const { symbol, drawingsScope = SYMBOL_DRAWINGS } = seed.current;
@@ -294,6 +304,7 @@ function useWorkspaceSession(
       replayView(REPLAY_OFF);
       detachPine();
       forgetChart();
+      stopFraming();
       ws.destroy();
       pine?.terminate();
     };
@@ -310,6 +321,7 @@ const ChartWorkspace: React.FC<ChartWorkspaceProps> = ({
   interval,
   timeframe,
   visibleRange,
+  latestBars,
   endMs,
   drawingsScope,
   onChartReady,
@@ -319,9 +331,11 @@ const ChartWorkspace: React.FC<ChartWorkspaceProps> = ({
   const theme = useTheme();
   const container = useRef<HTMLDivElement>(null);
   const seed = useRef<Seed>({
-    symbol, interval, timeframe, visibleRange, endMs, drawingsScope, theme,
+    symbol, interval, timeframe, visibleRange, latestBars, endMs, drawingsScope, theme,
   });
-  seed.current = { symbol, interval, timeframe, visibleRange, endMs, drawingsScope, theme };
+  seed.current = {
+    symbol, interval, timeframe, visibleRange, latestBars, endMs, drawingsScope, theme,
+  };
   const notifyReady = useStableCallback(onChartReady);
   const notifyMarket = useStableCallback(onMarketChange);
   const notifyEscapeGuard = useStableCallback(onEscapeGuard);

@@ -43,6 +43,8 @@ export interface InitialView {
   endMs?: number;
   /** The Vela timeframe it opens on ('240' for 4h, etc.); `interval` is its base. */
   timeframe: string;
+  /** Without a framed range: candles across, ending on the latest one (the saved zoom). */
+  latestBars?: number;
 }
 
 /** The toolbar's candle size without a saved preference. */
@@ -152,12 +154,6 @@ function framesFocus(
   return bars <= MAX_PREFERRED_FRAME_BARS && floor <= focus.fromMs - FOCUS_MARGIN_MS;
 }
 
-/** The latest `bars` candles of `seconds` each, ending at `endMs`: the toolbar's saved zoom. */
-const latestBars = (bars: number, seconds: number, endMs: number) => ({
-  from: endMs - bars * seconds * 1000,
-  to: endMs,
-});
-
 /**
  * The user's saved view (`prefs`): the preferred timeframe (a Vela timeframe) when it serves,
  * else:
@@ -165,8 +161,9 @@ const latestBars = (bars: number, seconds: number, endMs: number) => ({
  *   cover it (`pickFocusTimeframe`); a preference is kept when it reaches the focus and frames
  *   it in at most MAX_PREFERRED_FRAME_BARS bars. Framed on the focus, history ending at `endMs`.
  * - toolbar: 1-hour candles on the latest bars (Vela's default view)
- * and the saved zoom (`visibleBars` candles across): the toolbar's latest bars, or a focus
- * framed that wide (wider when the focus does not fit).
+ * and the saved zoom (`visibleBars` candles across): the toolbar's latest candles (framed
+ * by the chart once they are in, on the last candle, not the clock), or a focus framed that
+ * wide (wider when the focus does not fit).
  */
 export function initialView(
   resolved: ResolvedChartRequest,
@@ -179,7 +176,7 @@ export function initialView(
   if (focus === null) {
     const candles = wanted ?? candlesOf(toVelaTimeframe(TOOLBAR_INTERVAL))!;
     const view = { interval: candles.interval, timeframe: candles.timeframe };
-    return bars === null ? view : { ...view, visibleRange: latestBars(bars, candles.seconds, nowMs) };
+    return bars === null ? view : { ...view, latestBars: bars };
   }
   const historyEndMs = endMs ?? nowMs;
   const kept = wanted && framesFocus(wanted, focus, nowMs, historyEndMs) ? wanted : null;
