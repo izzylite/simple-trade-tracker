@@ -386,11 +386,13 @@ const ChartWorkspace: React.FC<ChartWorkspaceProps> = ({
     if (ws && userId) refreshPineManifest(ws, userId);
   }, [ws, userId]);
   const picking = replayView.phase === 'picking';
-  const pickBackground = theme.palette.background.paper;
+  const themeBackground = theme.palette.background.paper;
   useEffect(() => {
     if (!picking || !live || !chart) return undefined;
-    return showPickLook(live.ws.root, chart.renderer, pickBackground);
-  }, [picking, live, chart, pickBackground]);
+    // Veil with the plot's own background (the user may have chosen one unlike the app's).
+    const background = layoutOf(chart)?.background ?? themeBackground;
+    return showPickLook(live.ws.root, chart.renderer, background);
+  }, [picking, live, chart, themeBackground]);
 
   useEffect(() => {
     const s = session.current;
