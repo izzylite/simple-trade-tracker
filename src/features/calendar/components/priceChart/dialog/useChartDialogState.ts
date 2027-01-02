@@ -22,9 +22,11 @@ import { DEFAULT_CHART_SYMBOL, pickDefaultChartSymbol } from '../../../utils/def
 import { currentMinuteMs, DAY_MS } from '../../../utils/priceChartWindow';
 import { getPriceChartColors } from '../priceChartStyle';
 import type { ChartMarket } from '../vela/ChartWorkspace';
+import type { DrawingsScope } from '../vela/chartMemoryDoc';
 import { useTradeDrawings } from '../vela/useTradeDrawings';
 import { chartDialogDrawings, chartDialogTrades } from './chartDialogData';
 import {
+  drawingsScopeOf,
   initialView,
   isToolbarRequest,
   requestTrades,
@@ -44,6 +46,8 @@ export interface ChartDialogState {
   awaitingSymbol: boolean;
   /** The chart's first candle size and framed range. */
   view: InitialView;
+  /** Which saved drawings the chart keeps. */
+  drawingsScope: DrawingsScope;
   tradesError: string | null;
   /** ChartWorkspace's `onChartReady`: the chart once created, null once destroyed. */
   setChart(chart: Vela | null): void;
@@ -119,11 +123,13 @@ export function useChartDialogState(request: ChartRequest): ChartDialogState {
   const market = picked ?? opened;
   const { drawings, tradesError } = useMarketDrawings(request, resolved, market, chart, nowMs);
   useTradeDrawings(chart, drawings);
+  const drawingsScope = useMemo(() => drawingsScopeOf(request), [request]);
 
   return {
     symbol: resolved.symbol,
     awaitingSymbol: isToolbarRequest(request) && defaultSymbol === null,
     view,
+    drawingsScope,
     tradesError,
     setChart,
     setMarket,

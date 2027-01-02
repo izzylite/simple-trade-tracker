@@ -15,6 +15,7 @@ import {
   type ChartWindow,
 } from '../../../utils/priceChartWindow';
 import { pickFocusTimeframe } from '../vela/chartFocus';
+import type { DrawingsScope } from '../vela/chartMemoryDoc';
 import { firstLoadFloorMs } from '../vela/providerWindows';
 
 export interface ResolvedChartRequest {
@@ -134,6 +135,19 @@ export function initialView(resolved: ResolvedChartRequest, nowMs: number): Init
   const interval = pickFocusTimeframe(focus.fromMs, nowMs, focus.toMs, historyEndMs);
   const visibleRange = framedRange(focus, interval, nowMs, historyEndMs);
   return endMs === null ? { interval, visibleRange } : { interval, visibleRange, endMs };
+}
+
+const pad2 = (n: number) => String(n).padStart(2, '0');
+
+/** `day` as its local calendar date, `YYYY-MM-DD`. */
+export const localDateKey = (day: Date) =>
+  `${day.getFullYear()}-${pad2(day.getMonth() + 1)}-${pad2(day.getDate())}`;
+
+/** Which saved drawings the chart keeps: the trade's, the day's, or (toolbar) per symbol. */
+export function drawingsScopeOf(req: ChartRequest): DrawingsScope {
+  if (isTradeRequest(req)) return { kind: 'trade', tradeId: req.trade.id };
+  if (isDayRequest(req)) return { kind: 'day', day: localDateKey(req.date) };
+  return { kind: 'symbol' };
 }
 
 /** The full trade objects a request carries: they mark the chart before the query lands. */

@@ -1,7 +1,7 @@
 /**
  * Running a script from the Pine panel through the workspace's own indicator list, so it
  * counts like one picked from Vela's Indicators menu: it enters undo/redo and the topbar
- * count, and the chart's indicator memory (indicatorMemory) records it by name, so it comes
+ * count, and the chart's saved preferences (chartMemory) record it by name, so it comes
  * back on the next chart. (`chart.runIndicator` would mount it beside that list, invisible to
  * all three.)
  *
