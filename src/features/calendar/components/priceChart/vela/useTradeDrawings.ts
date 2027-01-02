@@ -3,8 +3,9 @@
  * `chart.drawings.add` and locked at once. Specs are keyed by trade and content, so a change
  * of specs only removes the drawings whose spec went away and adds the new ones: a span that
  * grows or slides touches its edges, not every trade. A change of chart starts over. Returns
- * the ids it placed, so callers can tell the user's drawings from the trades'. Nothing is
- * ever serialised or persisted.
+ * the ids it placed, so callers can tell the user's drawings from the trades'; anything that
+ * saves a chart's drawings asks `isTradeDrawing` (synchronous, so a save right after a
+ * placement already knows it) and leaves them out.
  *
  * The trade drawings survive the user's edits: an undo/redo (`drawing:history`), an eraser or
  * delete (`drawing:removed`), an unlock (`drawing:edited`) or a replaced document
@@ -18,6 +19,14 @@ import type { DrawingSpec } from './tradeDrawings';
 type AddInit = Parameters<Vela['drawings']['add']>[1];
 
 const NONE: ReadonlySet<string> = new Set();
+
+/** Every trade drawing id ever placed, per chart (an undo can bring a stale one back). */
+const MINTED = new WeakMap<Vela, Set<string>>();
+
+/** True for a drawing this hook placed on `chart` (a trade marker, not the user's). */
+export function isTradeDrawing(chart: Vela, id: string): boolean {
+  return MINTED.get(chart)?.has(id) ?? false;
+}
 
 /** The `chart.on` events after which the trade drawings may have been undone or removed. */
 const WATCHED_EVENTS = [
@@ -132,7 +141,6 @@ function sameIds(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean {
 export function useTradeDrawings(chart: Vela | null, specs: DrawingSpec[]): ReadonlySet<string> {
   const keyed = useMemo(() => keySpecs(specs), [specs]);
   const [ids, setIds] = useState<ReadonlySet<string>>(NONE);
-  const minted = useRef(new WeakMap<Vela, Set<string>>());
   const guard = useRef<Guard | null>(null);
   // The chart as of the latest commit. Layout effects run before passive cleanups, so a
   // cleanup can tell that its chart was replaced (the workspace destroys it before handing
@@ -147,8 +155,8 @@ export function useTradeDrawings(chart: Vela | null, specs: DrawingSpec[]): Read
       setIds(NONE);
       return undefined;
     }
-    const mintedHere = minted.current.get(chart) ?? new Set<string>();
-    minted.current.set(chart, mintedHere);
+    const mintedHere = MINTED.get(chart) ?? new Set<string>();
+    MINTED.set(chart, mintedHere);
     const publish = (next: ReadonlySet<string>) =>
       setIds((prev) => (sameIds(prev, next) ? prev : next));
     const g = guardChart(chart, mintedHere, publish);

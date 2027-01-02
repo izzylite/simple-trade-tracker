@@ -5,16 +5,16 @@
  * the bottom bar's range chips, clock and time zone. Replay is ours (see workspaceReplay):
  * the open-source shell has the replay API but no button for it.
  *
- * Read-only preview of past trades, so almost nothing is kept: `persist` is off (the
- * workspace then never touches storage), and closing discards every drawing and setting.
- * The one exception is the indicator list, remembered per account (indicatorMemory).
- * The chart is live (the provider polls the newest bars) unless its history ends in the
- * past (`endMs`: a past trade's or day's chart, where no later candle is loaded), and marks the latest price with a
+ * The chart's settings and indicator list, and its drawings (per symbol, and per day or trade
+ * for those charts: `drawingsScope`), are kept in the user's account (chartMemory); Vela's
+ * own `persist` stays off, since it would also bring back the last market. The chart is live
+ * (the provider polls the newest bars) unless its history ends in the past (`endMs`: a past
+ * trade's or day's chart, where no later candle is loaded), and marks the latest price with a
  * dashed line and axis label. The topbar is Vela's default minus the alerts bell (nothing
  * delivers script alerts); the layout picker is already gone with `layout: false`. Until
  * the first load ends, a skeleton of the workspace covers it (ChartSkeleton).
  *
- * `symbol`, `interval`, `visibleRange` and `endMs` only seed the chart: the workspace is created
+ * `symbol`, `interval`, `visibleRange`, `endMs` and `drawingsScope` only seed the chart: the workspace is created
  * once per mount and the user drives it from there (remount with a `key` to start over).
  * The chart and every market switch are reported back; the theme follows the app's. A
  * replay stops when the component unmounts (the dialog closes). The host learns who an
@@ -38,7 +38,9 @@ import { firstLoadBars } from './providerWindows';
 import { followScrollBackfill } from './scrollBackfill';
 import ChartSkeleton from './ChartSkeleton';
 import HistoryLoadingCard from './HistoryLoadingCard';
-import { rememberedScriptNames, rememberIndicators } from './indicatorMemory';
+import { rememberChart } from './chartMemory';
+import type { DrawingsScope } from './chartMemoryDoc';
+import { isTradeDrawing } from './useTradeDrawings';
 import { attachPineOpener, ensurePineAction } from './pine/pineAction';
 import PineScriptsDialog from './pine/PineScriptsDialog';
 import { createPineSession, type PineSession } from './pine/workspacePine';
@@ -66,6 +68,8 @@ export interface ChartWorkspaceProps {
    * market the chart switches to, and the chart is not live. Absent: up to now, live.
    */
   endMs?: number;
+  /** Which saved drawings the chart keeps: per symbol (default), or a day's or a trade's. */
+  drawingsScope?: DrawingsScope;
   /** The chart once the workspace is up (again if it changes), and null when destroyed. */
   onChartReady?: (chart: Vela | null) => void;
   /** Every market switch made inside the chart: as it starts, and again once painted. */
@@ -77,7 +81,10 @@ export interface ChartWorkspaceProps {
 /** Vela's default right cluster without 'alerts' (nothing delivers script alerts here). */
 const TOPBAR_RIGHT = ['actions', 'panels', 'screenshot', 'fullscreen'];
 
-type Seed = Pick<ChartWorkspaceProps, 'symbol' | 'interval' | 'visibleRange' | 'endMs'> & {
+type Seed = Pick<
+  ChartWorkspaceProps,
+  'symbol' | 'interval' | 'visibleRange' | 'endMs' | 'drawingsScope'
+> & {
   theme: Theme;
 };
 
@@ -92,6 +99,9 @@ interface Session {
   /** Pine for this workspace; null signed out. */
   pine: PineSession | null;
 }
+
+/** The main chart's drawings: kept per symbol. */
+const SYMBOL_DRAWINGS: DrawingsScope = { kind: 'symbol' };
 
 /** The autoscale keeps to the candles; indicators no longer widen it. */
 const CANDLES_ONLY_SCALE = { priceScale: { priceOnly: true } };
@@ -218,10 +228,18 @@ function useWorkspaceSession(
       ...workspaceOptions(seed.current),
       ...(pine && { engines: pine.engines, indicators: pine.indicators }),
     });
-    // Indicators are per account too: the last chart's come back on this one.
-    const forgetIndicators = userId ? rememberIndicators(ws, userId) : () => {};
-    // Remembered Pine scripts compile while the candles load, not after.
-    if (pine && userId) pine.precompile(rememberedScriptNames(userId));
+    // Settings, indicators and drawings come back from the account. The remembered Pine
+    // scripts compile as soon as they are known, while the candles load.
+    const { symbol, drawingsScope = SYMBOL_DRAWINGS } = seed.current;
+    const forgetChart = userId
+      ? rememberChart(ws, {
+        userId,
+        scope: drawingsScope,
+        symbol,
+        isAppDrawing: (id) => isTradeDrawing(ws.active.chart, id),
+        onScriptNames: (names) => pine?.precompile(names),
+      })
+      : () => {};
     // Opening the Pine panel means a script is coming: boot the worker meanwhile.
     const detachPine = pine
       ? attachPineOpener(ws.root, () => {
@@ -252,7 +270,7 @@ function useWorkspaceSession(
       replay.destroy();
       replayView(REPLAY_OFF);
       detachPine();
-      forgetIndicators();
+      forgetChart();
       ws.destroy();
       pine?.terminate();
     };
@@ -282,14 +300,15 @@ const ChartWorkspace: React.FC<ChartWorkspaceProps> = ({
   interval,
   visibleRange,
   endMs,
+  drawingsScope,
   onChartReady,
   onMarketChange,
   onEscapeGuard,
 }) => {
   const theme = useTheme();
   const container = useRef<HTMLDivElement>(null);
-  const seed = useRef<Seed>({ symbol, interval, visibleRange, endMs, theme });
-  seed.current = { symbol, interval, visibleRange, endMs, theme };
+  const seed = useRef<Seed>({ symbol, interval, visibleRange, endMs, drawingsScope, theme });
+  seed.current = { symbol, interval, visibleRange, endMs, drawingsScope, theme };
   const notifyReady = useStableCallback(onChartReady);
   const notifyMarket = useStableCallback(onMarketChange);
   const notifyEscapeGuard = useStableCallback(onEscapeGuard);

@@ -128,6 +128,22 @@ jest.mock(
 );
 
 // CRA resets jest.fn implementations before each test: plain functions survive.
+jest.mock('./chartMemory', () => {
+  const calls: Array<{ options: unknown; detached: boolean }> = [];
+  return {
+    __calls: calls,
+    rememberChart: (_ws: unknown, options: unknown) => {
+      const call = { options, detached: false };
+      calls.push(call);
+      return () => {
+        call.detached = true;
+      };
+    },
+  };
+});
+const memoryCalls: Array<{ options: Record<string, unknown>; detached: boolean }> =
+  jest.requireMock('./chartMemory').__calls;
+
 jest.mock('./marketCandlesProvider', () => ({
   PROVIDER_NAME: 'journotrades',
   createMarketCandlesProvider: (endMs?: number) => ({ fake: 'provider', endMs }),
@@ -372,12 +388,27 @@ describe('ChartWorkspace', () => {
     window.localStorage.clear();
   });
 
-  it("brings back the account's remembered indicators", () => {
-    const ledger = { manifest: ['Liquidity & Sessions'], natives: [] };
-    window.localStorage.setItem('journotrades:chart-indicators:v1:user-1', JSON.stringify(ledger));
-    render(ui());
-    expect(workspace().active.rehydrate).toHaveBeenCalledWith({ indicators: ledger });
-    window.localStorage.clear();
+  it("keeps the chart's settings and drawings in the account, per symbol by default", () => {
+    render(ui({ symbol: 'GBPUSD' }));
+    expect(memoryCalls[memoryCalls.length - 1].options).toMatchObject({
+      userId: 'user-1',
+      symbol: 'GBPUSD',
+      scope: { kind: 'symbol' },
+    });
+  });
+
+  it("keeps a trade chart's drawings with the trade", () => {
+    render(ui({ drawingsScope: { kind: 'trade', tradeId: 't-1' } }));
+    expect(memoryCalls[memoryCalls.length - 1].options).toMatchObject({
+      scope: { kind: 'trade', tradeId: 't-1' },
+    });
+  });
+
+  it('saves once more and stops when the chart closes', () => {
+    const { unmount } = render(ui());
+    const call = memoryCalls[memoryCalls.length - 1];
+    unmount();
+    expect(call.detached).toBe(true);
   });
 
   it('opens the Pine panel from the topbar Pine button', () => {
