@@ -33,7 +33,12 @@ import type { ReplayController } from './replayController';
 import { showPickLook } from './replayPickLook';
 import { REPLAY_OFF, type ReplayView } from './replayState';
 import { useStableCallback } from './useStableCallback';
-import { fromVelaTimeframe, toVelaTimeframe, VELA_TIMEFRAMES } from './velaAdapter';
+import {
+  fromVelaTimeframe,
+  timeframeSeconds,
+  toVelaTimeframe,
+  VELA_TIMEFRAMES,
+} from './velaAdapter';
 import { firstLoadBars } from './providerWindows';
 import { followScrollBackfill } from './scrollBackfill';
 import ChartSkeleton from './ChartSkeleton';
@@ -61,6 +66,8 @@ export interface ChartWorkspaceProps {
   symbol: string;
   /** Initial candle size. */
   interval: ChartInterval;
+  /** Initial Vela timeframe, when not `interval`'s own (a merged one: '240', 'W', …). */
+  timeframe?: string;
   /** Initial window to frame (epoch ms); the first load reaches back to it (firstLoadBars). */
   visibleRange?: { from: number; to: number };
   /**
@@ -83,7 +90,7 @@ const TOPBAR_RIGHT = ['actions', 'panels', 'screenshot', 'fullscreen'];
 
 type Seed = Pick<
   ChartWorkspaceProps,
-  'symbol' | 'interval' | 'visibleRange' | 'endMs' | 'drawingsScope'
+  'symbol' | 'interval' | 'timeframe' | 'visibleRange' | 'endMs' | 'drawingsScope'
 > & {
   theme: Theme;
 };
@@ -111,16 +118,24 @@ function candleColorOptions(theme: Theme) {
   return { upColor: colors.upCandle, downColor: colors.downCandle };
 }
 
-function workspaceOptions({
-  symbol, interval, visibleRange, endMs, theme,
-}: Seed): VelaWorkspaceOptions {
+/** The Vela timeframe the seed opens on. */
+const seedTimeframe = ({ interval, timeframe }: Seed) => timeframe ?? toVelaTimeframe(interval);
+
+function workspaceOptions(seed: Seed): VelaWorkspaceOptions {
+  const { symbol, interval, visibleRange, endMs, theme } = seed;
+  const timeframe = seedTimeframe(seed);
   return {
     layout: false,
     symbol,
-    timeframe: toVelaTimeframe(interval),
+    timeframe,
     // Vela loads a fixed depth and never fetches more on its own; scrollBackfill deepens it.
     // Kept short (Pine scripts run over every bar), longer only to reach an older framed trade.
-    bars: firstLoadBars(interval, visibleRange?.from, endMs ?? Date.now()),
+    bars: firstLoadBars(
+      interval,
+      visibleRange?.from,
+      endMs ?? Date.now(),
+      timeframeSeconds(timeframe) ?? undefined,
+    ),
     ...(visibleRange && { visibleRange }),
     providers: { [PROVIDER_NAME]: () => createMarketCandlesProvider(endMs) },
     timeframes: [...VELA_TIMEFRAMES],
@@ -236,6 +251,7 @@ function useWorkspaceSession(
         userId,
         scope: drawingsScope,
         symbol,
+        timeframe: seedTimeframe(seed.current),
         isAppDrawing: (id) => isTradeDrawing(ws.active.chart, id),
         onScriptNames: (names) => pine?.precompile(names),
       })
@@ -298,6 +314,7 @@ function useFirstLoadEnded(chart: Vela | null): boolean {
 const ChartWorkspace: React.FC<ChartWorkspaceProps> = ({
   symbol,
   interval,
+  timeframe,
   visibleRange,
   endMs,
   drawingsScope,
@@ -307,8 +324,10 @@ const ChartWorkspace: React.FC<ChartWorkspaceProps> = ({
 }) => {
   const theme = useTheme();
   const container = useRef<HTMLDivElement>(null);
-  const seed = useRef<Seed>({ symbol, interval, visibleRange, endMs, drawingsScope, theme });
-  seed.current = { symbol, interval, visibleRange, endMs, drawingsScope, theme };
+  const seed = useRef<Seed>({
+    symbol, interval, timeframe, visibleRange, endMs, drawingsScope, theme,
+  });
+  seed.current = { symbol, interval, timeframe, visibleRange, endMs, drawingsScope, theme };
   const notifyReady = useStableCallback(onChartReady);
   const notifyMarket = useStableCallback(onMarketChange);
   const notifyEscapeGuard = useStableCallback(onEscapeGuard);

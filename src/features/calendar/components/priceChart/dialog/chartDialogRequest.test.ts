@@ -113,7 +113,36 @@ describe('initialView', () => {
   ) => ({ symbol: 'EURUSD', calendarId: 'c', focusTradeId: null, focus, endMs });
 
   it('opens the toolbar on 1-hour candles at the latest bars', () => {
-    expect(initialView(resolved(null), NOW)).toEqual({ interval: '1h' });
+    expect(initialView(resolved(null), NOW)).toEqual({ interval: '1h', timeframe: '60' });
+  });
+
+  it('opens the toolbar on the preferred timeframe, merged ones included', () => {
+    expect(initialView(resolved(null), NOW, '240')).toEqual({ interval: '1h', timeframe: '240' });
+  });
+
+  it('ignores a preferred timeframe the chart does not offer', () => {
+    expect(initialView(resolved(null), NOW, '3M')).toEqual({ interval: '1h', timeframe: '60' });
+  });
+
+  it('opens a trade on the preferred timeframe when it reaches and frames the trade', () => {
+    const entry = NOW - 10 * DAY_MS;
+    const trade = timed(['Asset:EURUSD'], {
+      entry_time: new Date(entry),
+      exit_time: new Date(entry + 2 * HOUR_MS),
+    });
+    const view = initialView(resolved(tradeChartWindow(trade, NOW)), NOW, '15');
+    expect(view).toMatchObject({ interval: '15min', timeframe: '15' });
+    expect(view.visibleRange!.from).toBeLessThan(entry);
+  });
+
+  it('falls back to the automatic pick when the preference cannot reach the trade', () => {
+    const entry = NOW - 40 * DAY_MS; // 1m history reaches 31 days back
+    const trade = timed(['Asset:EURUSD'], {
+      entry_time: new Date(entry),
+      exit_time: new Date(entry + 2 * HOUR_MS),
+    });
+    const focus = tradeChartWindow(trade, NOW);
+    expect(initialView(resolved(focus), NOW, '1')).toEqual(initialView(resolved(focus), NOW));
   });
 
   it('frames a recent trade on fine candles', () => {

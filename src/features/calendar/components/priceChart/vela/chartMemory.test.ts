@@ -1,6 +1,11 @@
 import type { VelaWorkspace } from '@luxalgo/vela/workspace';
 import type { ChartStateKey } from 'services/repositories/ChartStateRepository';
-import { forgetChartMemory, rememberChart, type ChartStateStore } from './chartMemory';
+import {
+  forgetChartMemory,
+  loadPreferredTimeframe,
+  rememberChart,
+  type ChartStateStore,
+} from './chartMemory';
 import { EMPTY_DRAWINGS, legacyIndicatorKey } from './chartMemoryDoc';
 
 jest.mock('config/supabase', () => ({ supabase: {} }));
@@ -85,6 +90,7 @@ function remember(ws: Fake, store: ChartStateStore, extra: Record<string, unknow
     userId: U,
     scope: { kind: 'symbol' },
     symbol: 'EURUSD',
+    timeframe: '60',
     isAppDrawing: (id) => id.startsWith('trade-'),
     store,
     legacyStorage: window.localStorage,
@@ -227,5 +233,39 @@ describe('rememberChart: symbol switch', () => {
     await flush();
     ws.chartEvent('load:start', { symbol: 'journotrades:EURUSD', firstLoad: false });
     expect(ws.fromJSON).toEqual([]);
+  });
+});
+
+describe('preferred timeframe', () => {
+  const savedPrefs = (saves: Array<[string, unknown]>) =>
+    saves.filter(([key]) => key === 'prefs|').map(([, s]) => (s as { timeframe?: string }).timeframe);
+
+  it('reads the saved preference', async () => {
+    const { store } = fakeStore({ 'prefs|': { ...prefsRow({}), timeframe: '240' } });
+    expect(await loadPreferredTimeframe(U, store)).toBe('240');
+  });
+
+  it('is null when the read fails', async () => {
+    const { store } = fakeStore({}, ['prefs|']);
+    expect(await loadPreferredTimeframe(U, store)).toBeNull();
+  });
+
+  it('saves a timeframe the user picks', async () => {
+    const { store, saves } = fakeStore();
+    const ws = fakeWorkspace();
+    remember(ws, store);
+    await flush();
+    ws.chartEvent('load:start', { symbol: 'journotrades:EURUSD', timeframe: '15', firstLoad: false });
+    expect(savedPrefs(saves).pop()).toBe('15');
+  });
+
+  it('keeps the preference when the chart opened on another timeframe', async () => {
+    const { store, saves } = fakeStore({ 'prefs|': { ...prefsRow({}), timeframe: '1' } });
+    const ws = fakeWorkspace();
+    remember(ws, store, { timeframe: '5' });
+    await flush();
+    ws.state = { ...ws.state, charts: [{ ...ws.state.charts[0], rendererConfig: { bg: 'x' } }] };
+    ws.changed();
+    expect(savedPrefs(saves)).toEqual(['1']);
   });
 });

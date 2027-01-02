@@ -59,10 +59,16 @@ export function firstLoadReachMs(interval: ChartInterval): number {
 /**
  * The oldest time a chart whose history ends at `endMs` (now, or a past trade's day) can
  * frame: FIRST_LOAD_MAX_BARS bars back from `endMs`, and never past the depth cap, which is
- * counted from now. With `endMs` = now it is `nowMs - firstLoadReachMs(interval)`.
+ * counted from now. With `endMs` = now it is `nowMs - firstLoadReachMs(interval)`. A merged
+ * timeframe (4h, 1W, …) passes its own bar length as `barSeconds`; `interval` is its base.
  */
-export function firstLoadFloorMs(interval: ChartInterval, nowMs: number, endMs: number = nowMs): number {
-  const reachFloor = endMs - FIRST_LOAD_MAX_BARS * INTERVAL_SECONDS[interval] * 1000;
+export function firstLoadFloorMs(
+  interval: ChartInterval,
+  nowMs: number,
+  endMs: number = nowMs,
+  barSeconds: number = INTERVAL_SECONDS[interval],
+): number {
+  const reachFloor = endMs - FIRST_LOAD_MAX_BARS * barSeconds * 1000;
   return Math.max(reachFloor, depthFloorMs(interval, nowMs));
 }
 
@@ -70,11 +76,17 @@ export function firstLoadFloorMs(interval: ChartInterval, nowMs: number, endMs: 
  * Bars a chart's first load asks for, counted back from where its history ends (`endMs`: now,
  * or a past trade's day): FIRST_LOAD_BARS, or enough more to reach `fromMs` (the start of
  * the window it opens framed on) plus FIRST_LOAD_LEAD_BARS, up to FIRST_LOAD_MAX_BARS.
- * Counted end to end in time, so weekends only make the reach longer.
+ * Counted end to end in time, so weekends only make the reach longer. `barSeconds`: the bar
+ * length, for a merged timeframe whose `interval` is its base.
  */
-export function firstLoadBars(interval: ChartInterval, fromMs: number | undefined, endMs: number): number {
+export function firstLoadBars(
+  interval: ChartInterval,
+  fromMs: number | undefined,
+  endMs: number,
+  barSeconds: number = INTERVAL_SECONDS[interval],
+): number {
   if (fromMs === undefined) return FIRST_LOAD_BARS;
-  const toReach = Math.ceil(Math.max(endMs - fromMs, 0) / (INTERVAL_SECONDS[interval] * 1000));
+  const toReach = Math.ceil(Math.max(endMs - fromMs, 0) / (barSeconds * 1000));
   return Math.min(Math.max(toReach + FIRST_LOAD_LEAD_BARS, FIRST_LOAD_BARS), FIRST_LOAD_MAX_BARS);
 }
 

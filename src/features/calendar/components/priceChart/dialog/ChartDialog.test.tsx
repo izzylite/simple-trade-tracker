@@ -39,6 +39,13 @@ jest.mock('contexts/AuthStateContext', () => ({ useAuthState: jest.fn() }));
 jest.mock('../../../hooks/useChartTrades', () => ({ useChartTrades: jest.fn() }));
 jest.mock('../../../services/calendarService', () => ({ getTradeRepository: jest.fn() }));
 jest.mock('../vela/useTradeDrawings', () => ({ useTradeDrawings: jest.fn() }));
+// CRA resets jest.fn implementations before each test: a plain function survives.
+/** The saved timeframe preference the stand-in chart memory reports (null: none). */
+let mockPreferred: string | null = null;
+jest.mock('../vela/chartMemory', () => ({
+  knownPreferredTimeframe: () => mockPreferred,
+  loadPreferredTimeframe: () => Promise.resolve(mockPreferred),
+}));
 jest.mock('../../../utils/priceChartWindow', () => ({
   ...jest.requireActual('../../../utils/priceChartWindow'),
   currentMinuteMs: () => MOCK_NOW,
@@ -295,6 +302,14 @@ describe('ChartDialog opened from the toolbar or a day', () => {
     expect(mockWorkspaceProps!.interval).toBe('1h');
     expect(mockWorkspaceProps!.visibleRange).toBeUndefined();
     expect(getRecentTradeTags).toHaveBeenCalledWith('cal-7', new Date(NOW - 90 * 86_400_000));
+  });
+
+  it('opens on the saved timeframe preference', async () => {
+    mockPreferred = '240';
+    openWith({ calendarId: 'cal-7' });
+    await waitFor(() => expect(mockWorkspaceProps?.symbol).toBe('GBPUSD'));
+    expect([mockWorkspaceProps!.interval, mockWorkspaceProps!.timeframe]).toEqual(['1h', '240']);
+    mockPreferred = null;
   });
 
   it('falls back to EURUSD when the recent trades cannot be read', async () => {

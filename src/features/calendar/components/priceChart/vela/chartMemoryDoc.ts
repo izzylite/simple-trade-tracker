@@ -5,8 +5,8 @@
  *  - Preferences, one set per account (`prefs`): the workspace's shared drawing-tool
  *    settings, favorite tools and timeframes and timezone, and the chart's own look
  *    (renderer config: background, colors, grid, scales), candle style, legend and watermark
- *    toggles, and indicator list. Never its market: a chart opens on its own symbol and
- *    candle size.
+ *    toggles, and indicator list; and the last timeframe the user picked (`timeframe`), which
+ *    the chart dialog opens on when it serves. Never the symbol: a chart opens on its own.
  *  - Drawings, per symbol and per chart kind (`drawingsKey`): the main chart's by symbol, a
  *    day chart's by day and symbol, a trade chart's by trade and symbol. The app's own trade
  *    markers are left out (they are drawn afresh each time).
@@ -41,6 +41,8 @@ type NativeEntry = Indicators['natives'][number];
 export interface SavedPrefs {
   workspace: WorkspacePrefs;
   chart: ChartPrefs;
+  /** The last timeframe the user picked (Vela notation), if any. */
+  timeframe?: string;
 }
 
 /** A drawings document (Vela's `drawings.toJSON()`): only `drawings` is read here. */
@@ -97,7 +99,9 @@ export function prefsOf(state: WorkspaceState): SavedPrefs {
 /** Saved preferences read back; null for anything that is not one (Vela checks the rest). */
 export function parsePrefs(raw: unknown): SavedPrefs | null {
   if (!isRecord(raw) || !isRecord(raw.workspace) || !isRecord(raw.chart)) return null;
-  return { workspace: raw.workspace as WorkspacePrefs, chart: raw.chart as ChartPrefs };
+  const prefs: SavedPrefs = { workspace: raw.workspace as WorkspacePrefs, chart: raw.chart as ChartPrefs };
+  if (typeof raw.timeframe === 'string') prefs.timeframe = raw.timeframe;
+  return prefs;
 }
 
 const isDrawingsDoc = (v: unknown): v is DrawingsDoc => isRecord(v) && Array.isArray(v.drawings);

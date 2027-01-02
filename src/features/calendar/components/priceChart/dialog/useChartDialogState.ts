@@ -14,6 +14,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useTheme } from '@mui/material/styles';
 import type { Vela } from '@luxalgo/vela';
+import { useAuthState } from 'contexts/AuthStateContext';
 import { logger } from 'utils/logger';
 import type { ChartRequest } from '../../../contexts/ChartDialogContext';
 import { useChartTrades } from '../../../hooks/useChartTrades';
@@ -22,6 +23,7 @@ import { DEFAULT_CHART_SYMBOL, pickDefaultChartSymbol } from '../../../utils/def
 import { currentMinuteMs, DAY_MS } from '../../../utils/priceChartWindow';
 import { getPriceChartColors } from '../priceChartStyle';
 import type { ChartMarket } from '../vela/ChartWorkspace';
+import { knownPreferredTimeframe, loadPreferredTimeframe } from '../vela/chartMemory';
 import type { DrawingsScope } from '../vela/chartMemoryDoc';
 import { useTradeDrawings } from '../vela/useTradeDrawings';
 import { chartDialogDrawings, chartDialogTrades } from './chartDialogData';
@@ -42,8 +44,9 @@ const DEFAULT_SYMBOL_LOOKBACK_MS = 90 * DAY_MS;
 export interface ChartDialogState {
   /** The symbol the chart opens on; null when the request has none to chart. */
   symbol: string | null;
-  /** A toolbar request whose default symbol is still loading. */
-  awaitingSymbol: boolean;
+  /** What the chart opens on is still loading: the toolbar's default symbol, or the saved
+   *  timeframe preference (the chart opens straight on it, never switching after). */
+  awaiting: boolean;
   /** The chart's first candle size and framed range. */
   view: InitialView;
   /** Which saved drawings the chart keeps. */
@@ -76,6 +79,29 @@ function useToolbarDefaultSymbol(request: ChartRequest, nowMs: number): string |
     };
   }, [calendarId, nowMs]);
   return loaded;
+}
+
+/**
+ * The account's preferred timeframe: undefined while it is read (only the page session's first
+ * chart waits; later ones know it at once), null when there is none or no account.
+ */
+function usePreferredTimeframe(userId: string | null): string | null | undefined {
+  const [loaded, setLoaded] = useState<{ userId: string; timeframe: string | null } | null>(() => {
+    const known = userId === null ? undefined : knownPreferredTimeframe(userId);
+    return userId !== null && known !== undefined ? { userId, timeframe: known } : null;
+  });
+  useEffect(() => {
+    if (userId === null || knownPreferredTimeframe(userId) !== undefined) return undefined;
+    let live = true;
+    loadPreferredTimeframe(userId).then((timeframe) => {
+      if (live) setLoaded({ userId, timeframe });
+    });
+    return () => {
+      live = false;
+    };
+  }, [userId]);
+  if (userId === null) return null;
+  return loaded?.userId === userId ? loaded.timeframe : undefined;
 }
 
 /** The trades on `market` over the chart's span, as locked drawing specs. */
@@ -112,7 +138,11 @@ export function useChartDialogState(request: ChartRequest): ChartDialogState {
     () => resolveChartRequest(request, nowMs, defaultSymbol),
     [request, nowMs, defaultSymbol]
   );
-  const view = useMemo(() => initialView(resolved, nowMs), [resolved, nowMs]);
+  const preferred = usePreferredTimeframe(useAuthState().user?.id ?? null);
+  const view = useMemo(
+    () => initialView(resolved, nowMs, preferred ?? null),
+    [resolved, nowMs, preferred]
+  );
   const [chart, setChart] = useState<Vela | null>(null);
   // The market the user switched to inside the chart; until then, the one it opened on.
   const [picked, setMarket] = useState<ChartMarket | null>(null);
@@ -127,7 +157,7 @@ export function useChartDialogState(request: ChartRequest): ChartDialogState {
 
   return {
     symbol: resolved.symbol,
-    awaitingSymbol: isToolbarRequest(request) && defaultSymbol === null,
+    awaiting: (isToolbarRequest(request) && defaultSymbol === null) || preferred === undefined,
     view,
     drawingsScope,
     tradesError,

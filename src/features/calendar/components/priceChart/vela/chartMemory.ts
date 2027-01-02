@@ -7,7 +7,9 @@
  * untouched; usually before the first candles land, under the loading skeleton). Save: every
  * workspace `state:changed` (Vela debounces edits by 500 ms) writes what differs from what is
  * saved, and the detach writes once more. A symbol switch saves the old symbol's drawings,
- * clears the chart and loads the new symbol's.
+ * clears the chart and loads the new symbol's. A timeframe switch records the user's pick as
+ * the preferred timeframe (`loadPreferredTimeframe`); the one a chart opens on never does,
+ * since the dialog may have chosen it in place of the preference.
  *
  * Nothing is written for a row whose read failed (it would overwrite the saved state with
  * the defaults), nor an empty drawings row where none is saved (so opening a chart never
@@ -53,6 +55,8 @@ export interface ChartMemoryOptions {
   scope: DrawingsScope;
   /** The symbol the chart opens on. */
   symbol: string;
+  /** The timeframe the chart opens on (Vela notation). */
+  timeframe: string;
   /** The app's own drawings (trade markers): never saved. */
   isAppDrawing(id: string): boolean;
   /** Called once with the Pine scripts the saved indicator list puts on the chart. */
@@ -96,6 +100,32 @@ function write(store: ChartStateStore, userId: string, key: ChartStateKey, state
 }
 
 /**
+ * The preferred timeframe when the session already knows the preferences (read or written),
+ * so a chart can open on it at once; undefined when they have not been read yet.
+ */
+export function knownPreferredTimeframe(userId: string): string | null | undefined {
+  const cached = known.get(cacheKey(userId, PREFS_KEY));
+  if (cached === undefined) return undefined;
+  return cached === null ? null : parsePrefs(JSON.parse(cached))?.timeframe ?? null;
+}
+
+/**
+ * The timeframe the user last picked (Vela notation); null when none is saved or the read
+ * failed. Shares the session's saved rows, so the chart's own restore does not read again.
+ */
+export async function loadPreferredTimeframe(
+  userId: string,
+  store: ChartStateStore = accountStore,
+): Promise<string | null> {
+  try {
+    return parsePrefs(await read(store, userId, PREFS_KEY))?.timeframe ?? null;
+  } catch (err) {
+    logger.warn('Chart memory: preferred timeframe not read', err);
+    return null;
+  }
+}
+
+/**
  * Restore the chart's saved preferences and drawings and keep them saved. Returns the detach
  * (saves once more, stops listening); call it before `ws.destroy()`.
  */
@@ -107,10 +137,16 @@ export function rememberChart(ws: VelaWorkspace, options: ChartMemoryOptions): (
   let prefsReady = false;
   let drawingsSymbol = chartSymbol(options.symbol);
   let drawingsReady = false;
+  let shownTimeframe = options.timeframe;
+  let preferredTimeframe: string | undefined;
+  let picked = false;
 
   const save = () => {
     const state = ws.getState();
-    if (prefsReady) write(store, userId, PREFS_KEY, prefsOf(state));
+    if (prefsReady) {
+      const prefs = prefsOf(state);
+      write(store, userId, PREFS_KEY, preferredTimeframe ? { ...prefs, timeframe: preferredTimeframe } : prefs);
+    }
     if (drawingsReady) {
       write(store, userId, drawingsKey(scope, drawingsSymbol), drawingsOf(state.charts[0], isAppDrawing));
     }
@@ -127,6 +163,7 @@ export function rememberChart(ws: VelaWorkspace, options: ChartMemoryOptions): (
       ? legacyPrefs(userId, legacyStorage)
       : null;
     const prefs = saved ?? legacy;
+    if (!picked) preferredTimeframe = saved?.timeframe;
     const drawings = drawingsRead.status === 'fulfilled' ? parseDrawings(drawingsRead.value) : null;
     if (prefs || drawings) ws.applyState(withSaved(ws.getState(), prefs, drawings));
     prefsReady = prefsRead.status === 'fulfilled';
@@ -160,8 +197,14 @@ export function rememberChart(ws: VelaWorkspace, options: ChartMemoryOptions): (
   };
 
   const offState = ws.on('state:changed', save);
-  const offLoad = chart.on('load:start', ({ symbol, firstLoad }) => {
-    if (!firstLoad) switchDrawings(symbol);
+  const offLoad = chart.on('load:start', ({ symbol, timeframe, firstLoad }) => {
+    if (firstLoad) return;
+    switchDrawings(symbol);
+    if (timeframe === shownTimeframe) return;
+    shownTimeframe = timeframe;
+    preferredTimeframe = timeframe;
+    picked = true;
+    save();
   });
   void restore();
   return () => {
